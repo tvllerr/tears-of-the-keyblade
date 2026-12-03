@@ -37,8 +37,11 @@ and keeps its own from then on.
 
 - KH2 Keyblade combos, hits, flinching, lock-on, levels and EXP, magic, Guard, Dodge Roll, Aerial Dodge, KH2 movement
   and Glide, no fall damage; Keyblade throw and Sealing Blade beam.
-- KH2 pause menu: Status, Abilities, Keyblades, Items, Equipment, Drive Forms. Link's abilities (Ultrahand, Fuse, Ascend,
-  Recall, Autobuild) in the KH2 command menu.
+- KH2 pause menu: Status, Abilities, Keyblades, Items, Equipment, Drive Forms, Customize. Link's abilities (Ultrahand,
+  Fuse, Ascend, Recall, Autobuild) in the KH2 command menu; Sora copies Link's pose while one is in use.
+- KH2 air combos, counter-finishers (Counterguard, Upper Slash, Finishing Leap ...), Berserk Charge and the combo
+  abilities' own effects (Magnet Burst, Explosion ...). Enemies react to every hit as in Legend of Kairi.
+- Magic: Fire, Blizzard, Thunder, Cure, Magnet, Reflect. KH2 Defense lowers the damage Sora takes.
 - Drive Forms: Valor, Wisdom, Limit, Master, Final, Anti.
 - Donald and Goofy (after the paraglider) with their party Limits; summons Chicken Little, Genie and Peter Pan with
   their Limits; Mickey's rescue in big fights.
@@ -71,7 +74,6 @@ Made by **tvllerr**.
 - **TotK Recomp** by Valiantsin Dzerakh and its contributors, and the projects it builds on (see THIRD_PARTY_NOTICES.md).
 - **Legend of Kairi** (Sora in Breath of the Wild), whose KH2 code Tears shares.
 - KINGDOM HEARTS II data comes from the player's own copy; nothing of it is in this repo or the release.
-- Testers: <!-- names, with their OK -->
 
 ## Licence
 MIT, as TotK Recomp. See LICENSE and THIRD_PARTY_NOTICES.md.
