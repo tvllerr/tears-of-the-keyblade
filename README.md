@@ -64,11 +64,22 @@ Open an [issue](../../issues). Say what you did just before it happened, attach 
 looks wrong. Install problems: attach the `build-cache\logs` folder.
 
 ## Credits
+Made by **tvllerr**.
+
+**Contributors:** [Claude](https://claude.com/claude-code) (Anthropic's AI) ported the mod from Legend of Kairi to TotK Recomp (see *Made with Claude* below).
+
 - **TotK Recomp** by Valiantsin Dzerakh and its contributors, and the projects it builds on (see THIRD_PARTY_NOTICES.md).
 - **Legend of Kairi** (Sora in Breath of the Wild), whose KH2 code Tears shares.
 - KINGDOM HEARTS II data comes from the player's own copy; nothing of it is in this repo or the release.
 - Testers: <!-- names, with their OK -->
-- Made with help from Claude (Anthropic). <!-- his call: keep / reword -->
 
 ## Licence
 MIT, as TotK Recomp. See LICENSE and THIRD_PARTY_NOTICES.md.
+
+## Made with Claude
+
+AI was used to make this mod. Tears of the Keyblade was ported from Legend of Kairi (Sora in Breath of the Wild)
+to Tears of the Kingdom with the help of [Claude](https://claude.com/claude-code) (Anthropic's AI) in Claude Code.
+Claude wrote the code (the mod DLL, the changes to TotK Recomp, the installer and the build tools) and reverse
+engineered TotK's internals with Ghidra and live memory reads to find where each Legend of Kairi feature hooks in.
+tvllerr directed the project, playtested the changes in game, and decided how it should look and feel.
