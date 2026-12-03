@@ -12,7 +12,7 @@ Donald and Goofy, summons, Limits, KH2's HUD and menus, on [TotK Recomp](https:/
 > *KINGDOM HEARTS HD 1.5+2.5 ReMIX* (Steam or Epic). Sora's model, moves, sounds and effects are made on your PC from
 > your copy of KINGDOM HEARTS by the installer.
 
-**Coming soon.** Single player. Windows. Early alpha: bugs are expected, reports are welcome.
+Single player. Windows. Early alpha: bugs are expected, reports are welcome.
 
 ## What you need
 - **TotK Recomp 0.5.2-rc1 exactly** (other versions won't work yet), installed with its own installer, game update 1.4.3,
