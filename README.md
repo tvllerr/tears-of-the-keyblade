@@ -1,0 +1,74 @@
+# Tears of the Keyblade
+
+Play *The Legend of Zelda: Tears of the Kingdom* as **Sora from KINGDOM HEARTS II**: Keyblade combos, magic, Drive Forms,
+Donald and Goofy, summons, Limits, KH2's HUD and menus, on [TotK Recomp](https://github.com/valentderah/totk-pc-recomp)
+(the native PC version you build from your own game).
+
+<img src="docs/sora_final_form.gif" width="100%" alt="Tears of the Keyblade: Sora in Final Form doing an air combo with his floating Keyblades at Lookout Landing">
+
+> [!IMPORTANT]
+> Fan project, not affiliated with Nintendo, Square Enix or Disney. **No game files are included.**
+> You need your own *Tears of the Kingdom* (update 1.4.3) set up in TotK Recomp, and your own
+> *KINGDOM HEARTS HD 1.5+2.5 ReMIX* (Steam or Epic). Sora's model, moves, sounds and effects are made on your PC from
+> your copy of KINGDOM HEARTS by the installer.
+
+**Coming soon.** Single player. Windows. Early alpha: bugs are expected, reports are welcome.
+
+## What you need
+- **TotK Recomp 0.5.2-rc1 exactly** (other versions won't work yet), installed with its own installer, game update 1.4.3,
+  and it must start and play on its own.
+- **KINGDOM HEARTS HD 1.5+2.5 ReMIX** on Steam or Epic.
+- About 17 GB free on the drive you unpack to.
+
+## Install
+1. Download the zip from [Releases](../../releases) and unpack it into a folder with a plain name
+   (e.g. `C:\Games\Tears of the Keyblade`), not inside your TotK Recomp folder.
+2. Run **Install Tears of the Keyblade.cmd**. It finds TotK Recomp and KINGDOM HEARTS by itself.
+3. Press **Install** (about 35 minutes). For the first ~15 minutes it runs KINGDOM HEARTS hidden to record Sora's
+   effects: keep Steam / Epic open and don't start KINGDOM HEARTS yourself. If it stops with an error, press Install
+   again; it carries on where it stopped.
+4. Press **Play**, or use *Play Tears of the Keyblade.bat* from then on.
+
+Your TotK Recomp folder, KINGDOM HEARTS and their saves are only read, never changed. Tears copies your TotK saves once
+and keeps its own from then on.
+
+## What's in
+<img src="docs/sora_party_fight.gif" width="100%" alt="Sora fights at Lookout Landing with Donald and Goofy beside him, KH2 command menu and HP gauge on screen">
+
+- KH2 Keyblade combos, hits, flinching, lock-on, levels and EXP, magic, Guard, Dodge Roll, Aerial Dodge, KH2 movement
+  and Glide, no fall damage; Keyblade throw and Sealing Blade beam.
+- KH2 pause menu: Status, Abilities, Keyblades, Items, Equipment, Drive Forms. Link's abilities (Ultrahand, Fuse, Ascend,
+  Recall, Autobuild) in the KH2 command menu.
+- Drive Forms: Valor, Wisdom, Limit, Master, Final, Anti.
+- Donald and Goofy (after the paraglider) with their party Limits; summons Chicken Little, Genie and Peter Pan with
+  their Limits; Mickey's rescue in big fights.
+- Updrafts and campfires lift the Glide; hold R1 to dive.
+- Save points at every shrine; chests teach abilities; prize orbs from enemies; each Keyblade with its own effects.
+
+<img src="docs/sora_magic.gif" width="100%" alt="Sora in a Drive Form casting magic from the KH2 Shortcuts menu (Fire, Blizzard, Thunder, Cure)">
+
+<img src="docs/sora_guest_party.gif" width="100%" alt="Sora running and fighting beside two guest party members">
+
+<img src="docs/sora_ascend_savepoint.gif" width="100%" alt="Link's Ascend through a ceiling, then a KH2 save point outside a shrine">
+
+**Not yet:** Stitch, Tulin's gust lifting the Glide, co-op, TotK versions other than 1.4.3.
+
+## Controls (controller, KH2 layout)
+Cross (A) jump · Circle (B) attack · Square (X) guard / Dodge Roll / hold in the air to glide · Triangle (Y) interact ·
+L1 + face button magic shortcuts · D-pad command menu · L2 (LT) tap lock-on, hold Link's shield ·
+Triangle + R1 throw the Keyblade · R1 while falling or gliding: dive · + KH2 pause menu. Full list: README in the zip.
+
+## Reporting bugs
+Open an [issue](../../issues). Say what you did just before it happened, attach `logs\totk.log` from the Tears folder
+(right after the problem, before playing again), your graphics card + driver version, and a screenshot or clip if it
+looks wrong. Install problems: attach the `build-cache\logs` folder.
+
+## Credits
+- **TotK Recomp** by Valiantsin Dzerakh and its contributors, and the projects it builds on (see THIRD_PARTY_NOTICES.md).
+- **Legend of Kairi** (Sora in Breath of the Wild), whose KH2 code Tears shares.
+- KINGDOM HEARTS II data comes from the player's own copy; nothing of it is in this repo or the release.
+- Testers: <!-- names, with their OK -->
+- Made with help from Claude (Anthropic). <!-- his call: keep / reword -->
+
+## Licence
+MIT, as TotK Recomp. See LICENSE and THIRD_PARTY_NOTICES.md.
