@@ -1,0 +1,40 @@
+# Sora in TotK s319 step 8: Y presses for the KH2 combo (chain A300 -> A302 -> A304, dropped presses, resets), a jump + air swing, a swing while running.
+300 A 4
+450 A 4
+600 A 4
+750 A 4
+900 A 4
+1050 A 4
+1200 A 4
+1350 A 4
+1500 A 4
+1650 A 4
+1800 A 4
+1950 A 4
+2100 A 4
+2250 A 4
+2400 A 4
+2550 A 4
+2700 A 4
+2850 A 4
+3000 A 4
+3150 A 4
+3300 A 4
+3450 A 4
+3600 A 4
+@1 RSTICK 0 0 1
+@2000 Y 120
+@2550 Y 120
+@3450 Y 120
+@3900 Y 120
+@5500 Y 120
+@5800 Y 120
+@6150 Y 120
+@8000 Y 120
+@9500 X 150
+@9700 Y 120
+@11000 LSTICK 0 32767 1500
+@11500 Y 120
+@14000 Y 120
+@14600 Y 120
+@15500 Y 120

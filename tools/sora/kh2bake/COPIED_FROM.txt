@@ -1,0 +1,30 @@
+tools/sora/kh2bake: Sora's files baked on the player's PC from their own KINGDOM HEARTS HD 1.5+2.5 ReMIX (s320 kh2bake)
+
+Tears of the Keyblade never imports from, reads or needs a Legend of Kairi install. These are COPIES:
+
+  sorabuild/         = Legend of Kairi (Sora in BotW) tools/sorabuild, `git show 639685bb:tools/sorabuild/...`
+                       (repo D:/SoraBotW/src/sw-a41, branch sw-a41; sorabuild last changed in 6ef0f26c).
+                       Byte-for-byte: kit.json's source hashes (sb.kit_stale / sb.src_hash) must fit, so never edit it here.
+                       Left out, as Legend of Kairi's tools/installer/mkzip.py SKIP_TOOLS leaves them out of its zip:
+                       config.thispc.json, config.fxrec.json, test_optin.py, test_ours_pins.py, ours_pins.json,
+                       nethorse/horse_install.py, test_pesig.py, logo/dev/*, ragmap/dev/*, sounds/dev/*,
+                       sounds/mine/cmp_part.py, fxrec/cmpfile.sh, fxrec/phf2proof.py, fxrec/phf2rawcmp.py,
+                       kit/rebuild_tools.py.
+  ../installer/kh2find.py = Legend of Kairi tools/installer/installer.py KH2_DIRNAME, KH2_EXE, KH2_BUILDS, check_kh2,
+                       steam_kh2, epic_kh2 (same commit); ../installer/test_kh2find.py = its test_kh2folder.py.
+  the kit (release kit/kh2) = Legend of Kairi kit/mkkit.py output that fits this sorabuild copy:
+                       D:/SoraBotW/sb/s310/rc/kit300 (made 2026-11-26; sb.kit_stale = [] against 639685bb),
+                       without tools/installer_host. mkzip.py --kh2kit <kit> checks the fit.
+
+Ours (not copied):
+  kh2bake.py         runs sorabuild (`<kit>/python/python.exe -E -P kh2bake.py --config <cfg>`) for the files Tears reads
+                     (TEARS_FILES); without a BotW romfs it skips sfx_botwsteps (BotW's footsteps: Tears has none).
+  expect.json        the sha256 pins of the baked files (kbuild.bake_sora checks them, like Legend of Kairi's verify.py
+                     with manifest.thispc.json). Made by pin_expect.py from a real bake. No KH2 bytes, only hashes.
+  pin_expect.py      dev only: writes expect.json from a finished bake's out folder.
+
+Resync with a newer Legend of Kairi sorabuild:
+  1. in D:/SoraBotW/src/<branch>: git archive <commit> tools/sorabuild | extract over sorabuild/ (keep the skip list above);
+  2. make a fitting kit there (kit/mkkit.py), check sb.kit_stale(kit.json) == [];
+  3. bake once from a real KINGDOM HEARTS (kh2bake.py --config, as kbuild.bake_sora writes it), then pin_expect.py;
+  4. update the commit + kit lines above; run tools/sora/installer/run_tests.py.

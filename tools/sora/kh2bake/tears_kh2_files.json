@@ -1,0 +1,4 @@
+{"what": "Tears of the Keyblade's own KH2 files on top of sorabuild's kit/kh2_files.json (kh2bake.py runs kit tool kh2pick with it into the same work/kh2): 00objentry.bin, the model names kb_bake.py needs for the Keyblade rows (s320 menub). Our names + hashes only, no game bytes.",
+ "files": [
+  ["kh2_first/original/00objentry.bin", 182416, "bdff8d46bdb71512792c3bdf352b8c7e1ca8c9aa1ab3c481f0f50f7259ad93a5"]
+ ]}

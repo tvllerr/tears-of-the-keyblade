@@ -76,7 +76,8 @@ Made by **tvllerr**.
 - KINGDOM HEARTS II data comes from the player's own copy; nothing of it is in this repo or the release.
 
 ## Licence
-MIT, as TotK Recomp. See LICENSE and THIRD_PARTY_NOTICES.md.
+MIT, as TotK Recomp. See LICENSE and THIRD_PARTY_NOTICES.md. TotK Recomp's own README is [README-TotKRecomp.md](README-TotKRecomp.md);
+the Legend of Kairi files the mod shares are in [third_party/legend-of-kairi](third_party/legend-of-kairi/SYNC.md).
 
 ## Made with Claude
 

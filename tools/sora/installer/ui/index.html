@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+<title>Tears of the Keyblade</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- the sky: drawn by sky.js (clouds, floating islands, Zonai-style glow rings, drifting motes); all procedural, no image files -->
+<canvas id="bg" aria-hidden="true"></canvas>
+
+<header class="logo" aria-label="Tears of the Keyblade">
+  <svg class="emblem" viewBox="0 0 120 120" aria-hidden="true">
+    <defs>
+      <radialGradient id="eg" cx="50%" cy="50%" r="50%">
+        <stop offset="0" stop-color="#9ffcec" stop-opacity=".95"/>
+        <stop offset=".45" stop-color="#2fe3c4" stop-opacity=".55"/>
+        <stop offset="1" stop-color="#2fe3c4" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fff1b8"/><stop offset=".5" stop-color="#f1c75a"/><stop offset="1" stop-color="#b9862a"/>
+      </linearGradient>
+    </defs>
+    <circle cx="60" cy="60" r="56" fill="url(#eg)"/>
+    <circle cx="60" cy="60" r="40" fill="none" stroke="#5ff5da" stroke-width="2" opacity=".85"/>
+    <circle cx="60" cy="60" r="31" fill="none" stroke="#5ff5da" stroke-width="1" stroke-dasharray="4 5" opacity=".7"/>
+    <!-- a plain key: ring bow, shaft, two teeth -->
+    <g fill="url(#gold)" stroke="#6b4a12" stroke-width="1">
+      <path d="M60 22a13 13 0 1 0 .01 0zM60 29a6 6 0 1 1-.01 0z" fill-rule="evenodd"/>
+      <rect x="57" y="46" width="6" height="50" rx="2"/>
+      <rect x="63" y="80" width="12" height="5" rx="1.5"/>
+      <rect x="63" y="89" width="8" height="5" rx="1.5"/>
+    </g>
+  </svg>
+  <div class="wordmark">
+    <span class="w1">Tears</span><span class="w2">of the</span><span class="w3">Keyblade</span>
+  </div>
+</header>
+
+<main class="panel" id="panel">
+  <i class="orn tl"></i><i class="orn tr"></i><i class="orn bl"></i><i class="orn br"></i>
+  <!-- ============================================================ setup -->
+  <section class="screen" id="s-setup">
+    <h1 id="setup-title">Welcome to Tears of the Keyblade</h1>
+    <p class="lead" id="setup-lead">Sora comes to Hyrule's sky islands. Tears of the Keyblade is built on your PC from your own
+      TotK Recomp and your own KINGDOM HEARTS: it reads them, bakes Sora from your KINGDOM HEARTS files and builds its own copy
+      of the game next to them. It takes about 35 minutes. Your TotK Recomp, your KINGDOM HEARTS and your saves there stay
+      as they are.</p>
+    <div class="cols">
+      <div class="rows">
+        <div class="sect">Your games</div>
+        <button class="row" id="r-totk" data-help="h-totk"><span class="lbl">TotK Recomp folder</span><span class="val" id="v-totk">Choose...</span></button>
+        <button class="row" id="r-kh2" data-help="h-kh2"><span class="lbl">KINGDOM HEARTS HD 1.5+2.5 ReMIX</span><span class="val" id="v-kh2">Choose...</span></button>
+        <div class="sect">Set up</div>
+        <button class="row go" id="r-go" data-help="h-go" disabled><span class="lbl" id="go-lbl">Install Tears of the Keyblade</span><span class="val" id="v-go"></span></button>
+        <button class="row" id="r-credits" data-help="h-credits"><span class="lbl">Credits</span><span class="val">View</span></button>
+        <button class="row" id="r-remove" data-help="h-remove" hidden><span class="lbl">Uninstall</span><span class="val">Remove...</span></button>
+        <p class="note">Everything the installer writes goes into this one folder:<br><span id="root-path" class="path"></span></p>
+      </div>
+      <div class="help">
+        <div class="hp" id="h-totk">
+          <p>The folder <b>TotK Recomp <span class="upv"></span></b> installed the game into (the one with <b>totk.exe</b>), set up
+            with the <b><span class="gv"></span></b> update. Its game files and build tools are only read; nothing in it is changed.</p>
+          <p class="st" id="st-totk"></p>
+        </div>
+        <div class="hp" id="h-kh2">
+          <p>Your <b>KINGDOM HEARTS HD 1.5+2.5 ReMIX</b> folder (Steam or Epic, the one with <b>KINGDOM HEARTS II FINAL
+            MIX.exe</b>). Sora's model, moves, sounds, effects and HUD are baked on this PC from your own KINGDOM HEARTS II
+            files, never downloaded. It is only read; nothing in it is changed.</p>
+          <p class="st" id="st-kh2"></p>
+        </div>
+        <div class="hp" id="h-go">
+          <p>Builds <b>totk.exe</b> with Sora from your TotK Recomp's game code, then copies your settings, shader caches and
+            saves next to it. Single player.</p>
+          <p class="st" id="st-go"></p>
+        </div>
+        <div class="hp" id="h-credits">
+          <p>Who made this, and the free tools it is built with.</p>
+        </div>
+        <div class="hp" id="h-remove">
+          <p>Removes the game this installer built here, Sora's baked files and the shortcuts. Your Tears of the Keyblade
+            saves (<b>profile</b>) stay unless you tick the box. Your TotK Recomp and KINGDOM HEARTS folders are never touched.</p>
+          <label class="tick"><input type="checkbox" id="c-saves"> Also delete my Tears of the Keyblade saves</label>
+          <p><button class="btn warn" id="b-remove" type="button">Uninstall</button></p>
+          <p class="st" id="st-remove"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ progress / done / failed -->
+  <section class="screen" id="s-run" hidden>
+    <h1 id="run-title">Installing Tears of the Keyblade</h1>
+    <div class="card" id="card" hidden>
+      <div class="wt">Tears of the Keyblade</div>
+      <div class="wsub">is ready</div>
+      <button class="btn playbtn" id="b-play" type="button">Play</button>
+    </div>
+    <p class="lead" id="run-lead">You can keep using your PC. If you close this window the install stops, and the next time it
+      carries on where it stopped.</p>
+    <div class="now" id="now"></div>
+    <div class="bar"><div class="fill" id="all-fill"></div></div>
+    <div class="times"><span id="t-el">0:00</span><span id="t-pct"></span></div>
+    <ol class="phases" id="phases"></ol>
+    <div class="err" id="err" hidden></div>
+    <div class="play" id="play" hidden>
+      <p>Start it with the <b>Tears of the Keyblade</b> shortcut in the folder (it starts Play Tears of the Keyblade.bat), or
+        press <b>Add a desktop shortcut</b>. <b>Update Tears of the Keyblade.bat</b> looks for a newer release.</p>
+    </div>
+    <div class="actions">
+      <button class="btn" id="b-log" type="button">Show details</button>
+      <button class="btn" id="b-logs" type="button">Open logs</button>
+      <button class="btn" id="b-folder" type="button" hidden>Open the game folder</button>
+      <button class="btn" id="b-shortcut" type="button" hidden>Add a desktop shortcut</button>
+      <span class="grow"></span>
+      <button class="btn" id="b-back" type="button" hidden>Back</button>
+      <button class="btn warn" id="b-cancel" type="button">Stop</button>
+    </div>
+    <pre class="log" id="log" hidden></pre>
+  </section>
+
+  <!-- ============================================================ credits -->
+  <section class="screen" id="s-credits" hidden>
+    <h1>Credits</h1>
+    <div class="credits" id="credits"></div>
+    <div class="actions"><button class="btn" id="b-lic" type="button">Open licenses</button><span class="grow"></span>
+      <button class="btn" id="b-cback" type="button">Back</button></div>
+  </section>
+</main>
+<div class="ver" id="ver"></div>
+<script src="sky.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+ "people": [
+  {
+   "name": "tvllerr",
+   "role": "Tears of the Keyblade (Sora in Tears of the Kingdom): the mod and this installer. Sora's model and moves come from Legend of Kairi, the same author's Sora in BotW mod."
+  },
+  {
+   "name": "TotK Recomp by valentderah and contributors",
+   "role": "The PC recompilation of Tears of the Kingdom that Tears of the Keyblade is built on.",
+   "license": "MIT"
+  }
+ ],
+ "tools": [
+  {
+   "name": "LLVM / llvm-mingw, Ninja, Python",
+   "role": "Build totk.exe on your PC (from your TotK Recomp's own build kit).",
+   "license": "Apache-2.0 with LLVM exception / Apache-2.0 / PSF"
+  },
+  {
+   "name": "Microsoft Edge",
+   "role": "Shows this page as the installer window."
+  },
+  {
+   "name": "Fira Sans",
+   "role": "The font of this page.",
+   "license": "SIL Open Font License 1.1"
+  }
+ ],
+ "note": "Fan-made and free. Not made by or connected with Nintendo or Square Enix. You need your own copies of the games."
+}

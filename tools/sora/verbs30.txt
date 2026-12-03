@@ -1,0 +1,40 @@
+# Sora in TotK s318 step 3: walk30 + jumps, a let-go from the climb and a jump + paraglide (verb readout run).
+# goes on every 2.5 s of game time from 5 s to 60 s until the save loads. The timed line at the end makes this a
+# script with timed lines: its untimed presses stop when the world clock starts (runtime/input.c script_mixed), so
+# none reaches the world. A script built on this one copies every line, the timed one too.
+300 A 4
+450 A 4
+600 A 4
+750 A 4
+900 A 4
+1050 A 4
+1200 A 4
+1350 A 4
+1500 A 4
+1650 A 4
+1800 A 4
+1950 A 4
+2100 A 4
+2250 A 4
+2400 A 4
+2550 A 4
+2700 A 4
+2850 A 4
+3000 A 4
+3150 A 4
+3300 A 4
+3450 A 4
+3600 A 4
+@1 RSTICK 0 0 1
+@2000 LSTICK 0 32767 8000
+@10000 LSTICK 32767 32767 3000
+@13000 LSTICK 0 32767 6000
+@19000 LSTICK -32767 32767 3000
+@22000 LSTICK 0 32767 8000
+@4000 X 150
+@7000 X 150
+@16000 X 150
+@17000 B 150
+@24000 X 150
+@24600 X 150
+@25200 X 1500
