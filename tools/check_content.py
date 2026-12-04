@@ -15,6 +15,11 @@ from pathlib import Path
 
 MAX_BYTES = 1024 * 1024
 
+# README images under docs/ (gameplay GIFs) may go up to this size instead. They still get the full
+# marker and key-line checks; every other file keeps MAX_BYTES.
+DOCS_IMAGE_SUFFIXES = {".gif", ".png", ".jpg"}
+DOCS_IMAGE_MAX_BYTES = 12 * 1024 * 1024
+
 # Switch containers, executables and game data formats.
 BLOCKED_SUFFIXES = {
     ".xci", ".xcz", ".nsp", ".nsz", ".nca", ".ncz", ".tik", ".cert",
@@ -62,8 +67,11 @@ def problems_for(path: Path, allow_large: bool = False) -> list[str]:
         if GENERATED_MARKER.encode() in path.read_bytes():
             found.append("generated from game code")
         return found
-    if size > MAX_BYTES:
-        found.append(f"{size // 1024} KiB, over the {MAX_BYTES // 1024} KiB limit")
+    limit = MAX_BYTES
+    if path.parts[:1] == ("docs",) and path.suffix.lower() in DOCS_IMAGE_SUFFIXES:
+        limit = DOCS_IMAGE_MAX_BYTES
+    if size > limit:
+        found.append(f"{size // 1024} KiB, over the {limit // 1024} KiB limit")
         return found
     data = path.read_bytes()
     if GENERATED_MARKER.encode() in data:
