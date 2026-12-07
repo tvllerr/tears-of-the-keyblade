@@ -68,8 +68,11 @@ targeting + lock-on, levels and EXP, magic, Guard, the Dodge Roll, KINGDOM HEART
 - Enemies react to the Keyblade as in Legend of Kairi: small ones flinch even mid-attack, finishers throw them back,
   big ones shrug off light hits.
 - KH2 Defense: Sora's level, Link's shield, Defender and Damage Control lower the damage he takes.
-- Blizzard freezes enemies and Thunder shocks them and lifts them into the air (for now TotK's own ice / shock damage
-  comes on top, so these spells are very strong).
+- Blizzard freezes enemies (the ice lasts about 30 s, or until Sora's next hit breaks it) and Thunder shocks and
+  stuns them, as in Legend of Kairi (TotK's own ice / shock damage no longer comes on top).
+- High Jump and Quick Run as in KINGDOM HEARTS II: they grow with Valor Form and Wisdom Form. Quick Run = keep Square (X)
+  held through a Dodge Roll (in Wisdom Form: Square + stick).
+- KH2 menu > Debug Menu: Sora Level, Infinite MP, High Jump and Quick Run levels.
 - Magnet (after 2 temples) and Reflect (after 3 temples) magic; Scan, Leaf Bracer and Magic Lock-On abilities.
 - KH2 menu > Customize: set the 4 L shortcuts.
 - Donald and Goofy join Sora once Link has the paraglider. They fight beside him and use their KH2 voices and sounds.

@@ -76,6 +76,7 @@ static void *t_gpa(HMODULE m, const char *n) {
 #undef kg_init
 #undef kg_tick
 // ---------------------------------------------------------------- side 1: today's file (+ LoK's core)
+#define KG_DEFAULT_ON 0   // (s323: the default moved to LoK's 1; the pinned s320 file's 0 is compared here)
 #include "sora_totk_kbgyro.h"
 
 static uint32_t g_r = 777;

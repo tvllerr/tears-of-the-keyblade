@@ -60,6 +60,7 @@ static int abt_ap_max(void) { return 0; }
 static void abt_init(void) { LOG("abilities: not in this driver (built against a Sora in BotW tree without the s320 menuc hook)"); }
 static void abt_tick(void) {}
 static void abt_unload(void) {}
+static void abt_dev_level(int was, int now, const char *why) { (void)was, (void)now, (void)why; }   // (s323 growth)
 #else
 
 #pragma clang diagnostic push
@@ -84,6 +85,8 @@ static struct {
     uint16_t ptya[AB_CAP];            // the row's stat id (the ptya Ability field), 0 = none
     abm_t m_on, m_seen;               // equipped / seen (LoK AB.on / AB.seen); under All Abilities the debug layer
     abm_t a_on, a_seen;               // the real masks under All Abilities
+    abm_t dev_on, dev_seen;           // (s323 growth, LoK AB.dev_*) the real masks while the Debug Sora Level is on
+    int dev;                          // (s323 growth) the Debug Sora Level is on (LoK SL.devlv > 0)
     int all;                          // Debug "All Abilities"
     abm_t works;                      // rows with an effect in Tears (logged once; the page shows every row as LoK)
     bool works_done, kept;
@@ -225,7 +228,7 @@ static int g_abt_test_lv = 1, g_abt_test_ap = 0;
 static int abt_lv(void) { return g_abt_test_lv < 1 ? 1 : g_abt_test_lv > 99 ? 99 : g_abt_test_lv; }
 static int abt_lv_ap(int lv) { (void)lv; return g_abt_test_ap; }
 #else
-static int abt_lv(void) { int l = TL.on ? TL.lv : 1; return l < 1 ? 1 : l > 99 ? 99 : l; }
+static int abt_lv(void) { int l = TL.on ? tl_rule_lv() : 1; return l < 1 ? 1 : l > 99 ? 99 : l; }
 static int abt_lv_ap(int lv) { return TL_LV[lv - 1].ap; }
 #endif
 // (LoK ab_ap_max) 2 + the level row's AP + aplv x (LV - 1); 999 under All Abilities
@@ -283,13 +286,19 @@ static void abt_log(const char *why) {
     LOG("abilities (%s): LV %d, AP %d/%d, %d learned%s: %s", why, abt_lv(), ab_used(ABT.m_on), abt_ap_max(), ABT.n,
         ABT.all ? " (Debug: All Abilities)" : "", ABT.n ? b : "none");
 }
-static abm_t abt_real_on(void) { return ABT.all ? ABT.a_on : ABT.m_on; }
-static abm_t abt_real_seen(void) { return ABT.all ? ABT.a_seen : ABT.m_seen; }
+// (LoK ab_real_on / ab_real_seen: s323 growth, the Debug Sora Level's stash first)
+static abm_t abt_real_on(void) { return ABT.dev ? ABT.dev_on : ABT.all ? ABT.a_on : ABT.m_on; }
+static abm_t abt_real_seen(void) { return ABT.dev ? ABT.dev_seen : ABT.all ? ABT.a_seen : ABT.m_seen; }
 static void abt_env_save(void) {
 #ifdef _WIN32
     char b[200];
-    snprintf(b, sizeof b, "v1 on=%llu seen=%llu all=%d aon=%llu aseen=%llu", (unsigned long long)ABT.m_on, (unsigned long long)ABT.m_seen,
-             ABT.all, (unsigned long long)ABT.a_on, (unsigned long long)ABT.a_seen);
+    abm_t on = ABT.m_on, seen = ABT.m_seen, aon = ABT.a_on, aseen = ABT.a_seen;
+    if (ABT.dev) {   // (s323 growth, LoK: a hot reload resets the test level to Off: the env keeps the real masks under it)
+        if (ABT.all) on = seen = 0, aon = ABT.dev_on, aseen = ABT.dev_seen;
+        else on = ABT.dev_on, seen = ABT.dev_seen;
+    }
+    snprintf(b, sizeof b, "v1 on=%llu seen=%llu all=%d aon=%llu aseen=%llu", (unsigned long long)on, (unsigned long long)seen,
+             ABT.all, (unsigned long long)aon, (unsigned long long)aseen);
     SetEnvironmentVariableA(ABT_ENV, b);
 #endif
 }
@@ -356,6 +365,36 @@ static int abt_set_all(int val, const char *why) {
     return ABT.all;
 }
 
+// ---- (s323 growth) the Debug Menu's Sora Level (LoK sora_dbgmenu.h dbm_set row 0 + sora_levels.h sl_live_set "devlv" +
+// dbm_lv_layer_ / dbm_ab_pause_ / dbm_ab_apply_). Layers as LoK: real (dev_* while the test level is on) <- the test level
+// (m_*) <- All Abilities (a_* = the layer under it). The test level's level / story rows start unseen, so the next abt_tick's
+// sync learns the ones that level has and equips them in learn order while the AP fits (a real level-up's auto-equip);
+// chest rows, form autos and the rest keep their real bits. was / now = the test level before / after (0 = Off)
+static abm_t abt_lvmask(void) {   // (LoK dbm_lvmask_) the rows any level of this Dream Weapon column or a story level teaches
+    abm_t m = 0;
+    for (int r = 0; r < AB_N; r++)
+        if (ABT.lvup[r][ABT.dream] >= 1) m |= ab_bit(AB_TAB[r].id);
+    if (g_abilfix)
+        for (int i = 0; i < AB_STORY_N; i++) m |= ab_bit(AB_STORY[i].id);
+    return m & ~(g_abt_chest_mask ? g_abt_chest_mask() : 0);
+}
+__attribute__((unused)) static void abt_dev_level(int was, int now, const char *why) {   // (sora_totk_growth.h gr_lv_set)
+    if (!abt_on()) return;
+    int under = ABT.all;   // (dbm_ab_pause_: All Abilities' layer under it back in m_*)
+    if (under) ABT.m_on = ABT.a_on, ABT.m_seen = ABT.a_seen, ABT.all = 0;
+    if (!was && now) ABT.dev_on = ABT.m_on, ABT.dev_seen = ABT.m_seen, ABT.dev = 1;   // (sl_live_set devlv: the stash)
+    if (was && !now) ABT.m_on = ABT.dev_on, ABT.m_seen = ABT.dev_seen, ABT.dev = 0;   // (back to the real masks)
+    if (now) {   // (dbm_lv_layer_)
+        abm_t m = abt_lvmask();
+        ABT.m_on &= ~m, ABT.m_seen &= ~m;
+    }
+    if (under) ABT.a_on = ABT.m_on, ABT.a_seen = ABT.m_seen, ABT.m_on = ABT.m_seen = 0, ABT.all = 1;   // (dbm_ab_apply_)
+    ABT.gen++, ABT.key = -1;
+    abt_env_save();
+    LOG("abilities: %s (%s)%s", now ? "level abilities for the test level: re-derived from the level table" : "the real masks back",
+        why, under ? " (All Abilities stays on over it)" : "");
+}
+
 // ---- the levels sidecar fields (sora_totk_levels.h tl_extra_add): the real masks (never the Debug layer, LoK dbg_restore)
 static void abt_sc_out(FILE *f) {
     fprintf(f, ",\"ab_on\":%llu,\"ab_seen\":%llu", (unsigned long long)abt_real_on(), (unsigned long long)abt_real_seen());
@@ -365,6 +404,10 @@ static void abt_sc_in(const char *json, int found, const char *why) {
     abm_t on = o ? (abm_t)strtoull(o + 8, NULL, 10) : 0, seen = s ? (abm_t)strtoull(s + 10, NULL, 10) : 0;
     abm_t rows = AB_N >= 64 ? ~(abm_t)0 : ((abm_t)1 << AB_N) - 1;
     on &= rows, seen &= rows;
+    if (ABT.dev) {   // (s323 growth, LoK s83b: under the Debug Sora Level the stash = this slot's real masks; the level layer again)
+        abm_t m = abt_lvmask();
+        ABT.dev_on = on, ABT.dev_seen = seen, on &= ~m, seen &= ~m;
+    }
     if (ABT.all) ABT.a_on = on, ABT.a_seen = seen;
     else ABT.m_on = on, ABT.m_seen = seen;
     ABT.loads++, ABT.gen++, ABT.key = -1;

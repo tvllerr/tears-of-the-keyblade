@@ -147,6 +147,11 @@ static struct {
 } RO;
 static bool (*g_roll_ab_hook)(void);   // (s320 menuc, sora_totk_abil.h: the Dodge Roll once learned, LoK roll_learned; NULL = always)
 static bool (*g_glide_wait_hook)(void);   // (s321 outdodge, sora_totk_bdodge.h bd_glide_wait: a Jump press that may be an Aerial Dodge, LoK bd_press first; NULL = never)
+// (s323 growth, sora_totk_growth.h with TOTK_SORA_QRUN=1; NULL = as before) LoK's Quick Run rides the roll (S.special SP_ROLL):
+// motion_ok = a motion that is still the roll's (Quick Run's 203 / 204, LoK qr_tick); form_ok = LoK's roll form gate
+// (sora.c :9387 !fm_in_form() || IN_LIMIT: Wisdom Quick-Runs at once instead)
+static bool (*g_roll_motion_ok)(int motion);
+static bool (*g_roll_form_ok)(void);
 static struct {
     bool mine;           // last update: X is Sora's in the air (blocked from Link)
     bool tried;          // the open tap went out in this hold
@@ -253,7 +258,7 @@ static void moves_tick(int verb, float clock_old, float kh) {
     // ---- the roll
     if (g_roll_on > 0) {
         if (RO.inv > 0 && (RO.inv -= kh) < 0) RO.inv = 0;
-        if (RO.on && S.motion != MOT_ROLL) {   // a guard / swing / hurt reaction took the motion over
+        if (RO.on && S.motion != MOT_ROLL && !(g_roll_motion_ok && g_roll_motion_ok(S.motion))) {   // a guard / swing / hurt reaction took the motion over
             if (g_moveslog) LOG("roll: motion %d took over at world %.2f s", S.motion, t);
             RO.on = false;
         }
@@ -277,7 +282,8 @@ static void moves_tick(int verb, float clock_old, float kh) {
         bool stick0 = g_pad_ok && guard_stick_neutral(g_pad.lx, g_pad.ly);
         bool swing_free = !A.special || (mot_bits(S.mot, S.clock) & RB_FREE);
         RO.can = ph == PH_GROUND && swing_ok(verb) && !S.hold && swing_free && !hurt_owns() && !guard_owns() && !roll_owns() &&
-                 (!g_roll_ab_hook || g_roll_ab_hook());   // (s320 menuc: Dodge Roll learned, sora_totk_abil.h; NULL = always)
+                 (!g_roll_ab_hook || g_roll_ab_hook()) &&   // (s320 menuc: Dodge Roll learned, sora_totk_abil.h; NULL = always)
+                 (!g_roll_form_ok || g_roll_form_ok());     // (s323 growth: LoK's form gate, TOTK_SORA_QRUN; NULL = any form)
         bool press = g_pad_ok && (g_pad.pressed & g_guard_btn) && !stick0;
         bool autop = g_roll_auto_a >= 0 && t >= g_roll_auto_a && t <= g_roll_auto_b && !RO.on;   // (test aid)
         if ((press || autop) && RO.can && !GU.on) {

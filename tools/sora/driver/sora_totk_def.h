@@ -97,7 +97,7 @@ static void def_tick(int v, double t) {
     if (!HD.set || (!g_khdef && !g_hd_dmgctl)) return;
     int32_t life = 0, max = 0;
     if (sora_totk_link_life(&life, &max) != 1) life = max = 0;
-    int pct = 100, lv = 0, dfn = 0, slv = TL.on && TL.lv >= 1 && TL.lv <= 99 ? TL.lv : 1;
+    int pct = 100, lv = 0, dfn = 0, slv = TL.on && tl_rule_lv() >= 1 && tl_rule_lv() <= 99 ? tl_rule_lv() : 1;   // (s323 growth: LoK sl_lv)
     int def = TL_LV[slv - 1].def, shd = gr_shield_bonus();   // (the log's numbers also with no enemy near, as LoK's line)
     if (g_khdef && kh2data_ensure()) {
         SoraTotkEnemy e[8];

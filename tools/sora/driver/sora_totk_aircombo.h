@@ -74,7 +74,7 @@ static bool acb_drives(void) { return g_acb_on && g_move_on && MV.drove; }
 
 // combo.h g_combo_act_hook: KH2's ACTION while the servo drives (LoK ACT_AIR(S.act)) + the press gate
 static int acb_act(bool *press_ok) {
-    g_tgt_jump_h = g_acb_on && g_move_on ? mv_body()->jump_h : KH_JUMP_H;   // (LoK F_JUMP_H: the body in force)
+    g_tgt_jump_h = g_acb_on && g_move_on ? mv_jump_h() : KH_JUMP_H;   // (LoK F_JUMP_H: the body in force; s323 growth: + High Jump)
     g_mv_free_pre = !A.special || (S.mot && (mot_bits(S.mot, S.clock) & RB_FREE));   // (LoK step 2's is_free, before the presses: the wish)
     if (!acb_drives()) return -1;
     if (MV.act != MV_IDLE) return 1;   // (the arc, the hover / glide: LoK ACT_JUMP / 17 / 18)
@@ -96,7 +96,7 @@ static void acb_start(const KhPtya *e, bool air, const float feet[3]) {
     float bd[3] = {0, 0, 0}, radii = 0;
     if (lock) bd[0] = lock->d[0], bd[1] = lock->dy + KH_SORA_PART_H, bd[2] = lock->d[1], radii = lock->radius + KH_SORA_PART_R;
     if (!air) A.d74 = A.d75 = 1;   // (from the ground it restarts the combo count)
-    AcbJump j = acb_jump(e, lock != NULL, bd, radii, lock && lock->air, air, S.face, mv_body()->jump_h, MVP.g, g_acb_air_reach,
+    AcbJump j = acb_jump(e, lock != NULL, bd, radii, lock && lock->air, air, S.face, mv_jump_h(), MVP.g, g_acb_air_reach,
                        MK.body && g_mkhit, lock ? lock->radius : 0);
     if (kh2g_act(MV.act)) {   // (LoK: the swing leaves the glide, ACT_JUMP; sora_totk_kh2glide.h kh2g_tick4's own end)
         LOG("[sora] glide end (a swing / cast, motion %d) at %.3f %.3f %.3f after %.2f s", S.motion, feet[0], feet[1], feet[2], sora_totk_world_s() - KH2G.t0);

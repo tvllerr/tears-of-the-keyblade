@@ -28,8 +28,8 @@
 // KH2 numbers: bake2's params (TOTK_SORA_PARAMS_DIR, body_sora.json "defines", body_<form>.json for a form). A missing
 // value = LoK's compiled one (sora_params.h), LOGGED as a fallback. LoK's own rules (not KH2 numbers): LAND_GOT 0.5,
 // LAND_MIN_REQ 0.5 cm, WALKOFF_DROP 3 cm, the short hop's arc G * 0.5 * 5^2, the climb try's 12 / 24 / 90 presents.
-// Not ported (hand back / later, listed in the report): High Jump levels, the skate, the root yaw (LoK s247 rootyaw: a
-// draw matter). (s321 kh2glide) KH2's own glide: sora_totk_kh2glide.h (TOTK_SORA_KH2GLIDE; 0 = moves.h opens TotK's paraglider).
+// Not ported (hand back / later, listed in the report): the skate, the root yaw (LoK s247 rootyaw: a draw matter).
+// (s323 growth) High Jump levels + Quick Run: sora_totk_growth.h (the g_mv_jump_* / g_mv_qr_* hooks below). (s321 kh2glide) KH2's own glide: sora_totk_kh2glide.h (TOTK_SORA_KH2GLIDE; 0 = moves.h opens TotK's paraglider).
 // (s321 outdodge) the Aerial Dodge: sora_totk_bdodge.h (bd_move_tick in the presses, step 3).
 // (s321 rollfix) ported since: the floor rays of the walk-off guard + the ledge hold (and its root stop, LoK
 // S.edge_swing), the wall (wall_tick) + the air's wall stay, slope_follow's slope max (the exe's ground step), the
@@ -249,6 +249,17 @@ static struct {
 static int g_mv_ac;
 static bool g_mv_free_pre = true;   // (LoK is_free before this update's presses: sora_totk_aircombo.h acb_act sets it)
 static void (*g_mv_land_hook)(const float p[3]);
+// (s323 growth, sora_totk_growth.h; every one NULL = exactly as before) KH2's growth abilities on the servo:
+//   g_mv_jump_h   LoK F_JUMP_H's High Jump (TOTK_SORA_HJUMP): the jump height in force from the body's JUMP_H
+//   g_mv_jump_press  LoK hjanim at the jump press: High Jump's motion 201 and its own take-off frame (*takeoff)
+//   g_mv_qr_press / g_mv_qr_move  LoK sora_qrun.h qr_tick (after the presses) / qr_move (the ACT_IDLE move, after the root
+//                 move) (TOTK_SORA_QRUN); clock_old = this update's motion clock before clock_tick (move_root keeps it)
+static float (*g_mv_jump_h)(float body_h);
+static void (*g_mv_jump_press)(float *takeoff);
+static void (*g_mv_qr_press)(const float dir[2], float sspeed, float ratio, const float p[3]);
+static void (*g_mv_qr_move)(float move[2], float kh, float ratio);
+static float g_mv_clock_old;
+static float mv_jump_h(void) { float h = mv_body()->jump_h; return g_mv_jump_h ? g_mv_jump_h(h) : h; }
 
 static void mv_arc(float h) { MV.air = 0, MV.jh = h, MV.apex = mvk_apex(h, MVP.g), MV.ceiling = false, MV.req_set = false; }
 static void mv_enter_jump(float z_up, bool set_vel) {
@@ -356,6 +367,7 @@ static bool mv_special(void) { return A.special || RO.on || GU.on; }
 static void (*g_mv_special_move)(float move[2], float kh, const float dir[2], float mag, float *face);
 static void move_root(float clock_old) {
     MV.root[0] = MV.root[1] = MV.root[2] = 0;
+    g_mv_clock_old = clock_old;   // (s323 growth: Quick Run's hold at the roll's frame 10, LoK qr_tick's clock_old)
     if (!g_move_on || !MV.drove || !mv_special() || !S.mot || !S.mot->root || S.clock < clock_old) return;
     if (ME.edge_on && A.special && A.swing == ME.edge_swing) return;   // (s321 rollfix, LoK S.edge_swing: held at a ledge)
     float a[3], b[3];
@@ -644,14 +656,16 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
 
     // 3. presses (KH2's order: jump first)
     if ((g_pad.pressed & PAD_X) && MV.act == MV_IDLE && MV.takeoff <= 0 && !MV.air_frames && !A.special && !GU.on && !roll_owns()) {
-        mv_arc(B->jump_h);
+        mv_arc(g_mv_jump_h ? g_mv_jump_h(B->jump_h) : B->jump_h);   // (s323 growth: LoK F_JUMP_H's High Jump; NULL = the body's)
         MV.hvel[0] = dir[0] * speed, MV.hvel[1] = dir[1] * speed;
         MV.takeoff = g_jump_trigger;
+        if (g_mv_jump_press) g_mv_jump_press(&MV.takeoff);   // (s323 growth: LoK hjanim, motion 201's own lift-off frame)
         MV.jump_held = true, MV.jump_released = false, MV.fall_motion = false, MV.jumps++;
-        LOG("[move] jump at %.3f %.3f %.3f (speed %.0f cm/f, height %.0f cm, apex %.1f KH frames)", p[0], p[1], p[2], speed, B->jump_h, MV.apex);
+        LOG("[move] jump at %.3f %.3f %.3f (speed %.0f cm/f, height %.0f cm, apex %.1f KH frames)", p[0], p[1], p[2], speed, MV.jh, MV.apex);
     }
     bd_move_tick(dir, sspeed, z_up, p, kh);   // (s321 outdodge: Jump again in the air = KH2's Aerial Dodge, TOTK_SORA_BDODGE; off = nothing)
     kh2g_press(p, z_up, sspeed, t);             // (s321 kh2glide: the glide button armed in the jump ACTION, the start past the apex)
+    if (g_mv_qr_press) g_mv_qr_press(dir, sspeed, ratio, p);   // (s323 growth: LoK qr_tick after the roll press, TOTK_SORA_QRUN)
 
     // 4. the ACTION tick
     if (MV.act == MV_JUMP) {
@@ -701,6 +715,7 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
             MV.root_cm = sqrtf(MV.root[0] * MV.root[0] + MV.root[2] * MV.root[2]);
             if (RO.on) MV.roll_cm += MV.root_cm;
         }
+        if (g_mv_qr_move) g_mv_qr_move(move, kh, ratio);   // (s323 growth: LoK qr_move, the dash's braked velocity; it sets MV.vel)
         MV.req_set = false, MV.ng = false;
         MV.ground_z = z_up, MV.ground_move = sqrtf(move[0] * move[0] + move[1] * move[1]);
         MW.cmd[0] = move[0], MW.cmd[1] = move[1];   // (s321 rollfix: mv_wall_tick judges it against the body's move next update)

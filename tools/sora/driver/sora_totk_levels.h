@@ -94,7 +94,12 @@ static uint32_t tl_enemy_exp(int kh) {
     return SL_LVPM[kh - 1].exp > 0 ? SL_LVPM[kh - 1].exp : 1;
 }
 // Sora's Strength for the KH2 damage formula (sora_totk_hits.h sl_hit): the level row's, or LV 1's while off
-static int tl_sora_str(void) { return TL.on ? TL_LV[TL.lv - 1].str : SL_SORA_STR; }
+// (s323 growth, LoK SL.devlv + sl_lv(): the Debug Menu's Sora Level, sora_totk_growth.h) 1..99 = the rules (Str, Mag, Def,
+// the spell tier, AP + the level's abilities, the Drive max, the Status page) act as that level; TL.lv / EXP / the sidecar
+// stay the real ones (EXP's curve too, LoK sl_curve_exp(.., SL.lv)). 0 = Off = the real level (exactly as before)
+static int g_tl_devlv;
+static int tl_rule_lv(void) { return g_tl_devlv > 0 && g_tl_devlv <= 99 ? g_tl_devlv : TL.lv; }
+static int tl_sora_str(void) { return TL.on ? TL_LV[tl_rule_lv() - 1].str : SL_SORA_STR; }
 
 // ---- the state: hot-reload env + sidecar files
 static void tl_env_save(void) {

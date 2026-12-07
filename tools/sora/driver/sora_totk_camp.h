@@ -565,7 +565,7 @@ static void camp_unload(void) {
 #ifndef TC_HOST_TEST
 // the update's snapshot of Sora's level (sora_totk_levels.h TL; LV 1 while levels are off)
 static void camp_in_levels(TcIn *in) {
-    in->lv = TL.on ? TL.lv : 1;
+    in->lv = TL.on ? tl_rule_lv() : 1;   // (s323 growth: LoK camp_vals sl_lv(), the Debug Sora Level)
     if (in->lv < 1 || in->lv > 99) in->lv = 1;
     const TlLevel *s = &TL_LV[in->lv - 1];
     in->exp = TL.on ? TL.exp : 0, in->next_exp = tl_next(in->lv);

@@ -546,6 +546,7 @@ __declspec(dllimport) void sora_draw_actor_pose(int id, int slot, float clock, c
 static void plimit_pvoice(int member, int vtbl, const float at[3]) { if (psfx_on()) psfx_voice(member, vtbl, 0, at); }
 #include "sora_totk_sumlimit.h" // (s321 s2: the summon Limits FPS Mode / Ohana! / Never Land / Genie's, LoK sora_summon_fps / ohana / nl / gl.h; TOTK_SORA_SUMLIMIT)
 #include "sora_totk_def.h"      // (s322 hurtdef: KH2 Defense on Link's incoming damage, LoK sl_def_tick; TOTK_SORA_KHDEF / _DEFENDER / _DMGCTL default 1)
+#include "sora_totk_growth.h"   // (s323 growth: KH2's High Jump + Quick Run levels as LoK, the Debug rows 0 / 6 / 15 / 16 / 18 / 19; TOTK_SORA_HJUMP / _QRUN)
 #include "sora_totk_magic2.h"   // (s322 magic2: KH2's Magnet + Reflect, Scan / Leaf Bracer / Magic Lock-On, LoK sora_magic2.h + sora_abil_use.h; TOTK_SORA_MAGNET / _REFLECT default 1, the abilities 0)
 static bool kbfx_mickey_body(void) { return MK.body; }   // (s321 kbfx: LoK IN_MICKEY for sora_totk_kbfx.h)
 static bool kbfx_mickey_fx(void) { return g_mkfx != 0; }
@@ -571,7 +572,7 @@ static void pick_motion(int verb) {
     if (RO.on) return;       // (s320 moves: the Dodge Roll owns it; moves_tick ends it)
     switch (ph) {
     case PH_JUMP:
-        if (was != PH_JUMP) change_motion(MOT_JUMP, 0), S.clock = 0, why = "verb Jump: KH2's Jump from frame 0";
+        if (was != PH_JUMP) change_motion(gw_jump_motion(), 0), S.clock = 0, why = "verb Jump: KH2's Jump from frame 0";   // (s323 growth: High Jump = 201, LoK hjanim)
         // sora.c: Fall KH_APEX_EARLY KH frames before the apex (GUESS: Link's rise below KH_G * 5 frames, or sinking)
         else if (!move_drives() && S.motion == MOT_JUMP && S.clock > 8 && V.vy * 100.0f / KH_FPS < KH_G * KH_APEX_EARLY)
             fall_motion(8), why = "apex: Fall 5 KH frames early";
@@ -598,7 +599,7 @@ static void pick_motion(int verb) {
     default: {
         // Land: Link's Land verb, or ground again right after the air / a climb's let-go (KH2: Land at once)
         if ((verb == 32 || verb == 124 || air_before) && S.motion != MOT_LAND && !S.hold &&
-            (S.motion == MOT_JUMP || S.motion == MOT_FALL || glide2_motion(S.motion))) {
+            (S.motion == MOT_JUMP || S.motion == MOT_HIGH_JUMP || S.motion == MOT_FALL || glide2_motion(S.motion))) {   // (s323 growth: + 201, LoK :9513)
             change_motion(MOT_LAND, 0), why = verb == 32 || verb == 124 ? "verb Land" : "ground after the air";
             break;
         }
@@ -660,7 +661,7 @@ __declspec(dllexport) void sora_mod_frame(void) {
     // (s320 fixrev, review #1: orbs_init in the chain, after levels (TL.on) + drive (g_orb_drive_gain): its "munny" sidecar
     // hook exists before the first world update reads the slot's sidecar; orbs_tick's lazy start stays as a guard)
     // (fixrev #8: g_combo_kb_hook = the Keyblade's own Combo Plus / Air Combo Plus, always, LoK ab_combo_lim)
-    if (!g_calls++) init_once(), combo_init(), hits_init(), hurt_init(), tgt_init(), levels_init(), magic_init(), kbt_init(), g_combo_kb_hook = kbt_combo_lim, kbm_init(), abt_init(), cht_init(), guard_init(), moves_init(), mimic_init(), camp_init(), abilcmd_init(), items_init(), drive_init(), orbs_init(), seek_init(), kbthrow_init(), kbthrow_chain(), kbbeam_init(), nofall_init(), move_init(), gear_init(), kbtog_init(), bstance_init(), outfit_init(), bdodge_init(), airhold_init(), ribbon_init(), kbribbon_init(), kbfx_init(), dream_init(), light_init(), invsora_init(), padhip_init(), mickey_init(), party_init(), summon_init(), plimit_init(), g_pl_pvoice = plimit_pvoice, sumlimit_init(), abilfx_init(), aircombo_init(), def_init(), cust_init(), t0_init(), magic2_init();
+    if (!g_calls++) init_once(), combo_init(), hits_init(), hurt_init(), tgt_init(), levels_init(), magic_init(), kbt_init(), g_combo_kb_hook = kbt_combo_lim, kbm_init(), abt_init(), cht_init(), guard_init(), moves_init(), mimic_init(), camp_init(), abilcmd_init(), items_init(), drive_init(), orbs_init(), seek_init(), kbthrow_init(), kbthrow_chain(), kbbeam_init(), nofall_init(), move_init(), gear_init(), kbtog_init(), bstance_init(), outfit_init(), bdodge_init(), airhold_init(), ribbon_init(), kbribbon_init(), kbfx_init(), dream_init(), light_init(), invsora_init(), padhip_init(), mickey_init(), party_init(), summon_init(), plimit_init(), g_pl_pvoice = plimit_pvoice, sumlimit_init(), abilfx_init(), aircombo_init(), def_init(), cust_init(), t0_init(), magic2_init(), growth_init();
     if (!g_ready) return;
     float p[3];
     double t = sora_totk_world_s();
@@ -793,6 +794,7 @@ __declspec(dllexport) void sora_mod_frame(void) {
     cht_tick(t, wf);   // (s320 chestabil: the chest sweep + rewards, Second Chance / Once More armed; before abt_tick)
     mk_tick(t, wf, kt_free, v, p, kh), dmk_tick();   // (s321 m1: Mickey's rescue, LoK: right after ca_survive; TOTK_SORA_MICKEY)
     dream_col();  // (s321 dream: the level abilities' column = the Dream Weapon picked, LoK sl_dream; picker off = nothing)
+    growth_tick(wf);   // (s323 growth: the Debug rows' per-update work (Infinite MP's refill, the Sora Level's TEST AID), LoK dbm_world_tick; before abt_tick)
     abt_tick();   // (s320 menuc: abilities learned + auto-equipped for the level / load in force, TOTK_SORA_ABIL=1)
     drive_tick(v, wf, clock_old, p, kh, t);   // (s320 drive: the Drive command, CHANGEFORM -> the form, its gauge, Wisdom's shots; before pick_motion)
     ah_tick(kh, (wf & 2) != 0);   // (s321 airhold: the held enemies on KH2's curves, after every hit of this update; off = nothing)
@@ -881,6 +883,7 @@ __declspec(dllexport) void sora_mod_unload(void) {
     abilfx_unload();
     cust_unload(), t0_unload();   // (s322 cust: the summary lines)
     mg2_unload();   // (s322 magic2: Magnet's pulled enemies let go, LoK)
+    me_unload();   // (s323 review S3: magicelem's start-damage gates back)
     seek_unload();
     orbs_unload();
     sumlimit_unload();   // (s321 s2: a running summon Limit ends: the camera, the pane and the reticle back)

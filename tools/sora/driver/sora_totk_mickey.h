@@ -319,7 +319,7 @@ static void mk_load_params(void) {
 // LoK mk_str_delta: Mickey's Str minus Sora's at this LV (hits.h sl_hit adds it through g_hit_str_hook while he is out)
 static int mk_str_delta(void) {
     if (!MK.active || !MK.body || !g_mkstr || !MK.str_ok) return 0;
-    int l = TL.on ? TL.lv : 1;
+    int l = TL.on ? tl_rule_lv() : 1;   // (s323 growth: LoK sl_lv, the Debug Sora Level)
     l = l < 1 ? 1 : l > 99 ? 99 : l;
     return MK.str[l - 1] - tl_sora_str();
 }

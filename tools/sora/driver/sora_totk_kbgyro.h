@@ -17,8 +17,8 @@
 // as LoK; the user's hand list checks them).
 // The right stick (LoK kbthrowstick, default 1): an update whose right stick is past TOTK_SORA_KBGYRO_STICKDZ (25) % sends no
 // gyro motion (the game's own stick camera turns the aim; that update's samples are used up, no jump on letting go).
-// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_KBGYRO=1 (default 0 until the user tried it in Tears;
-// LoK kbthrowgyro)   _SENS=<%> (100, negative = the other way)   _SENSY=<%> (100)   _STICK=0 (1)   _STICKDZ=<%> (25)   _LOG=0 (1)
+// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_KBGYRO=0|1 (default KG_DEFAULT_ON = 1 since s323, LoK
+// kbthrowgyro 1; was 0 until a hand test; the Debug Menu's Gyro Aim row toggles it, sora_totk_growth.h)   _SENS=<%> (100, negative = the other way)   _SENSY=<%> (100)   _STICK=0 (1)   _STICKDZ=<%> (25)   _LOG=0 (1)
 // (s321 share2) The math (KgState = runtime/input.h MotionState, the samples -> degrees turn, the stick test, degrees -> counts,
 // the heading wrap) is LoK's own runtime/sora_kbgyro_core.h, compiled from SORA_BOTW_SRC through -I (no copy here;
 // recon/s321/S321_HELPER_SHARE2.md). Tears' own parts stay here: the exe calls, no vertical mouse scale / invert (passed in as
@@ -27,7 +27,10 @@
 #pragma once
 #include "sora_kbgyro_core.h"   // (s321 share2: LoK's math, sw-a41 runtime/)
 
-static int g_kg_on = 0, g_kg_sens = 100, g_kg_sensy = 100, g_kg_log = 1, g_kg_stick = 1, g_kg_dead = 25;
+#ifndef KG_DEFAULT_ON
+#define KG_DEFAULT_ON 0   // (s323 user: OFF in 0.1.1 until his hand test with a gyro pad; LoK has 1, the Debug row turns it on)
+#endif
+static int g_kg_on = KG_DEFAULT_ON, g_kg_sens = 100, g_kg_sensy = 100, g_kg_log = 1, g_kg_stick = 1, g_kg_dead = 25;
 static struct {
     bool tried, was, warned;
     int (*read)(KgState *, int);

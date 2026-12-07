@@ -47,6 +47,60 @@ int main(void) {
     // no element = no request
     me_req_start(&r, 0, 5);
     CHECK(r.phase == MER_IDLE && me_req_step(&r, 0, 0) == MEA_NONE, "no element idle");
+    // ---- (s323 NODMG) the lc +0x1780 start-damage gates: freeze bit 15, shock bit 10 (main+0x327968)
+    CHECK(me_gate_bit(ME_ICE) == 0x8000u && me_gate_bit(ME_ELECTRIC) == 0x400u && me_gate_bit(0) == 0, "gates: freeze 0x8000, shock 0x400");
+    // nothing cleared = never a put-back, whatever happens
+    me_req_start(&r, ME_ICE, 15);
+    CHECK(r.gate == 0 && r.hold == 0, "start: no gate pending");
+    a = me_req_step(&r, 14, 0);
+    CHECK(a == MEA_SET && me_gate_step(&r, a) == 0, "set without a cleared gate: nothing");
+    a = me_req_step(&r, 14, 0);
+    CHECK(a == MEA_TAKEN && me_gate_step(&r, a) == 0 && r.hold == 0, "taken without a gate: nothing");
+    // gate cleared at the set: back ME_NODMG_HOLD updates after the take, exactly once
+    me_req_start(&r, ME_ELECTRIC, 15);
+    a = me_req_step(&r, 14, 0);
+    CHECK(a == MEA_SET, "set");
+    r.gate = me_gate_bit(ME_ELECTRIC);   // (the driver cleared it)
+    CHECK(me_gate_step(&r, a) == 0, "not back at the set");
+    a = me_req_step(&r, 14, 2);
+    CHECK(a == MEA_NONE && me_gate_step(&r, a) == 0, "not back while the request waits");
+    a = me_req_step(&r, 14, 0);
+    CHECK(a == MEA_TAKEN && me_gate_step(&r, a) == 0 && r.hold == ME_NODMG_HOLD, "taken: hold starts");
+    n = 0;
+    int back = 0;
+    while (!back && n < 50) back = me_gate_step(&r, me_req_step(&r, 4, 0)), n++;
+    CHECK(back && n == ME_NODMG_HOLD, "back %d updates after the take (got %d)", ME_NODMG_HOLD, n);
+    r.gate = 0;   // (the driver's me_gate_back)
+    CHECK(me_gate_step(&r, me_req_step(&r, 4, 0)) == 0, "once only");
+    // a request the game never takes: the gate goes back at once with the clear
+    me_req_start(&r, ME_ICE, 10);
+    a = me_req_step(&r, 8, 0);
+    r.gate = me_gate_bit(ME_ICE);
+    int got = 0;
+    for (n = 0; n < 20 && !got; n++) got = me_gate_step(&r, a = me_req_step(&r, 8, 4));
+    CHECK(got && a == MEA_CLEAR, "never taken: back with the clear (action %d)", a);
+    // a new start drops nothing silently: me_req_start resets the pending gate (the driver puts it back first)
+    r.gate = 0x8000u, r.hold = 2;
+    me_req_start(&r, ME_ICE, 10);
+    CHECK(r.gate == 0 && r.hold == 0, "start resets the gate fields");
+    // ---- (s323 NODMG ice) a freeze through the chemistry: pending there = still our request; consumed = taken
+    CHECK(me_chem_req(1, ME_REQ_FREEZE) == ME_REQ_FREEZE && me_chem_req(3, ME_REQ_FREEZE) == ME_REQ_FREEZE, "pending = set");
+    CHECK(me_chem_req(0, ME_REQ_FREEZE) == 0, "consumed = taken");
+    me_req_start(&r, ME_ICE, 15);
+    CHECK(me_req_step(&r, 5, me_chem_req(0, ME_REQ_FREEZE)) == MEA_SET, "chem: landed -> set");
+    CHECK(me_req_step(&r, 5, me_chem_req(1, ME_REQ_FREEZE)) == MEA_NONE, "chem: still pending -> wait");
+    CHECK(me_req_step(&r, 5, me_chem_req(0, ME_REQ_FREEZE)) == MEA_TAKEN, "chem: consumed -> taken");
+    me_req_start(&r, ME_ICE, 15);
+    me_req_step(&r, 5, 0);
+    a = MEA_NONE, n = 0;
+    while (a == MEA_NONE && n < 50) a = me_req_step(&r, 5, me_chem_req(1, ME_REQ_FREEZE)), n++;
+    CHECK(a == MEA_CLEAR && n == ME_TAKE_WAIT, "chem: never consumed -> clear after %d (got %d)", ME_TAKE_WAIT, n);
+    // ---- (s323 NODMG ice) Sora's next landed hit thaws our ice once TotK's ForbidFrozenBreak timer is out
+    CHECK(me_icebreak(1, 14, 13, 0.0f) == 1, "landed after the forbid window: break");
+    CHECK(me_icebreak(1, 14, 13, 3.0f) == 0, "inside ForbidFrozenBreak: no break");
+    CHECK(me_icebreak(1, 14, 14, 0.0f) == 0, "no life loss: no break");
+    CHECK(me_icebreak(0, 14, 13, 0.0f) == 0, "not our ice: TotK's own");
+    CHECK(me_icebreak(1, 14, -1, 0.0f) == 0, "life unreadable: nothing");
     printf("magicelem_test: %d / %d passed\n", g_n - g_fail, g_n);
     return g_fail != 0;
 }

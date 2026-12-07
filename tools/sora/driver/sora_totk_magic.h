@@ -130,7 +130,8 @@ static MpState MP = {100, 100, 0, 0};
 static float g_mp_charge_time = 3000;   // prty MpChargeTime, KH frames (03system.bin@0x17CFC, VERIFIED s320)
 static bool mp_charging(void) { return mpc_charging(&MP); }
 // re:0x3D3CF0: below 0 -> MP Charge (exactly 0 left: no charge). Returns 1 when the charge started.
-static int mp_change(int delta) { return mpc_change(&MP, delta, g_mp_charge_time); }
+static bool (*g_mp_inf)(void);   // (s323 growth: the Debug Menu's Infinite MP, LoK dbm_inf_mp: a spend costs nothing; NULL = as before)
+static int mp_change(int delta) { return delta < 0 && g_mp_inf && g_mp_inf() ? 0 : mpc_change(&MP, delta, g_mp_charge_time); }
 // re:0x3C0DE0: at 0 the charge ends with full MP. Returns 1 when it ended.
 static int mp_tick(float kh) { return mpc_tick(&MP, kh); }
 // the cost a cast takes (sora.c: Cure = all MP and one more, so the charge starts)
@@ -331,8 +332,8 @@ static int mg_lv(void) { int l = g_mg_level ? g_mg_level() : 1; return l < 1 ? 1
 static int mg_mag(void) { return g_mg_mag ? g_mg_mag() : MG_SORA_MAG; }
 // (wired in magic_init: sora_totk_levels.h is included before this file) Sora's LV + KH2 Magic from his level
 // (TL_LV = KH2 lvup, VERIFIED there), LV 1 / Mag 6 while TOTK_SORA_LEVELS is off; spell kills credit EXP as blade kills
-static int mg_tl_lv(void) { return TL.on ? TL.lv : 1; }
-static int mg_tl_mag(void) { return TL.on && TL.lv >= 1 && TL.lv <= 99 ? TL_LV[TL.lv - 1].mag : MG_SORA_MAG; }
+static int mg_tl_lv(void) { return TL.on ? tl_rule_lv() : 1; }   // (s323 growth: tl_rule_lv = the Debug Sora Level, LoK sl_lv)
+static int mg_tl_mag(void) { return TL.on && tl_rule_lv() >= 1 && tl_rule_lv() <= 99 ? TL_LV[tl_rule_lv() - 1].mag : MG_SORA_MAG; }
 
 static int g_mg_on = 1, g_mg_air = 1, g_cure_q = 8, g_bliz_home = 1;  // magic default ON since s320 (check PASS; user: L = KH2 shortcuts, d-pad = command menu)
 static float g_bliz_r = 500, g_bliz_turn = 0.07f;   // (LoK s59 assist: cm, rad per KH frame)

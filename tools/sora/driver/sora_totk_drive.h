@@ -301,6 +301,7 @@ static struct {
     uint32_t points;  // total points gained (log / test)
 } DG;
 static int dg_max(void) {
+    if (g_tl_devlv > 0) return DG_MAX_CAP;   // (s323 growth: LoK dg_max's devlv -> DG_MAX_DEV 9 = BONUS_DRIVE_MAX)
     int m = DG_MAX_BASE + fm_lv_bonus();
     return m > DG_MAX_CAP ? DG_MAX_CAP : m;
 }
