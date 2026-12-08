@@ -15,8 +15,17 @@
 //     then, when mgr+0x480 (Link's EquipmentUser) is set, main+0x1b72ec4(eu, slot 0 weapon / 4 shield) lets go of the
 //     actor in that slot (only when one is there and its state allows it: main+0x31cf00) so the EquipmentUser builds the
 //     newly equipped one from the pouch. Returns 1 when the pouch took it.
-//   Pouch types (main+0xd61a80 / main+0x20c0750): 0 weapon, 1 bow, 2 arrow, 3 shield, 4 armour, ... Only 0 and 3 are
-//     taken here (Legend of Kairi's Equipment page has a weapon tab and a Shield row; its armour rows are a later step).
+//   Pouch types (main+0xd61a80 / main+0x20c0750): 0 weapon, 1 bow, 2 arrow, 3 shield, 4 armour, ... Only 0, 1, 3 and (s323)
+//     4 are taken here (Legend of Kairi's Equipment page: a weapon tab, a Shield row and the Head / Body / Legs armour rows).
+//     (s323 bow) 1 = the bow: main+0x20a1128's case 1 calls main+0x20a871c, then lets go of EquipmentUser slot 3 (VERIFIED
+//     static, the s321 bstance decompile sb/s321/bstance/gh/out/n3.c). Only the driver's TEST AID uses it (TOTK_SORA_BOW_TEST_EQUIP:
+//     a test save with bows but none equipped); no menu row (Legend of Kairi has no bow row).
+//     (s323 armour) 4 = armour (LoK eqarmor: sw-a41 sora_camp.h armor_equip_ask(4 + slot), sora_armfix.h armfix_equip):
+//     main+0x20a1128's case 4 returns main+0x20a8e54(mgr, index, copy) and lets go of NO EquipmentUser slot (VERIFIED
+//     static, sb/s323/worldrecon/ghidra/out/pequip.c + parmor.c). 0x20a8e54 reads Pouch.Armor.Content[index] (300 entries),
+//     takes a conflicting worn piece off (main+0x20a9a28(mgr, 4, worn, copy, 0, 1)), finds the slot from the piece's
+//     PouchSort tag (PouchSort_Armor_Head / _Upper / _Lower), writes Pouch.Armor.EquipIndexes.<slot> = index and marks the
+//     pouch dirty. TotK keeps one EquipIndex per slot, so LoK's armfix (several worn marks per slot) has nothing to repair.
 // Safety: game thread only (inside the player update: kern_cpu() is that thread's guest Cpu, else -1 "not now", as LoK's
 // "outside linkpos_frame"); the manager must be a game object and its EquipmentUser must be Link's own ([[Link + 0x228] +
 // 0x230], sora_world_win.c's player) or empty; the Cpu is saved and put back around the call (sora_totk_set_life's way),
@@ -46,7 +55,8 @@ static uint8_t g_pq_save[sizeof(Cpu)];   // game thread only
 static unsigned g_pq_n;
 
 SORA_API int sora_totk_pouch_equip(int type, int index) {
-    if (rt_game_version != 143 || (type != 0 && type != 3) || index < 0 || index >= 40) return -3;
+    if (rt_game_version != 143 || (type != 0 && type != 1 && type != 3 && type != 4) || index < 0 || index >= (type == 4 ? 300 : 40))
+        return -3;   // (s323 armour: Pouch.Armor.Content holds 300 entries, the others 40)
     Cpu *c = kern_cpu();
     if (!c) return -1;   // (not the game thread: the driver tries again in the next update)
     uint64_t pp = q(MOD_MAIN_BASE + POUCH_MGR_GOT), mgr = q(pp), player = sora_world_player();
@@ -66,7 +76,7 @@ SORA_API int sora_totk_pouch_equip(int type, int index) {
     memcpy(c, g_pq_save, sizeof(Cpu));
     g_pq_n++;
     rt_logf("[sora-equip] #%u: type %d (%s) index %d -> %s (pouch manager %llx, Link's EquipmentUser %llx%s)\n", g_pq_n,
-            type, type ? "shield" : "weapon", index, (r & 1) ? "taken" : "refused by TotK (empty / already equipped)",
+            type, type == 4 ? "armour" : type == 3 ? "shield" : type == 1 ? "bow" : "weapon", index, (r & 1) ? "taken" : "refused by TotK (empty / already equipped)",
             (unsigned long long)mgr, (unsigned long long)link_eu, eu ? "" : ", none in the manager: the pouch only");
     return (int)(r & 1);
 }
@@ -81,10 +91,19 @@ SORA_API int sora_totk_pouch_equip(int type, int index) {
 //   main+0x1b70a04 (eu, slot, 0, 0, 0, 0, 1) = Link's EquipmentUser lets go of the actor in that slot: what the BSA node
 //     OneShotChangeEquipmentForPouch (main+0x2508804) does when the pouch's EquipIndex is < 0 (slot 4 = shield, 0 weapon,
 //     3 bow). Only with hand = 1, and only for the manager's own EquipmentUser (= Link's, checked as in the equip).
+// (s323 armour) LoK linkpos_pouch_unequip(4..6) for the eqarmor rows' "None": types 4 / 5 / 6 here = armour slot Head /
+//   Upper / Lower (LoK's BotW pouch types; TotK has ONE armour pouch type, 4). Each calls TotK's own per-slot take-off
+//   main+0x20aa9d4 (Head) / 0x20aaae4 (Upper) / 0x20aabf4 (Lower) (mgr, copy, write): it reads Pouch.Armor.EquipIndexes.<slot>
+//   (member 0x5777012 / 0xedb97ebf / 0xeecbbe92) and, when >= 0, calls main+0x20a9a28(mgr, 4, that index, copy, 0, write);
+//   it returns nothing (void). TotK's equipment sync main+0x20ac7cc calls the same three (VERIFIED static,
+//   sb/s323/worldrecon/ghidra/out/aunq.c + esync.c; the Upper / Lower bodies by disassembly, s323 armour). hand is not used:
+//   no EquipmentUser slot holds armour (case 4 of the equip lets go of none either).
 #define POUCH_UNEQUIP 0x20a9a28ull
 #define EU_RELEASE 0x1b70a04ull
+static const uint64_t ARMOUR_OFF[3] = {0x20aa9d4ull, 0x20aaae4ull, 0x20aabf4ull};
+SORA_API int sora_totk_pouch_caps(void) { return (1 | 2 | 8 | 16) | ((8 | 16 | 32 | 64) << 8); }
 SORA_API int sora_totk_pouch_unequip(int type, int hand) {
-    if (rt_game_version != 143 || type != 3) return -3;
+    if (rt_game_version != 143 || type < 3 || type > 6) return -3;
     Cpu *c = kern_cpu();
     if (!c) return -1;
     uint64_t pp = q(MOD_MAIN_BASE + POUCH_MGR_GOT), mgr = q(pp), player = sora_world_player();
@@ -95,6 +114,14 @@ SORA_API int sora_totk_pouch_unequip(int type, int hand) {
     uint64_t s = (c->sp - 0x400) & ~15ull;
     if (!ok(s - 0x100, 0x200)) return -1;
     c->sp = s;
+    if (type >= 4) {   // (s323 armour)
+        rt_call(c, MOD_MAIN_BASE + ARMOUR_OFF[type - 4], 3, mgr, (uint64_t)0xffffffffu, (uint64_t)1);
+        memcpy(c, g_pq_save, sizeof(Cpu));
+        g_pq_n++;
+        rt_logf("[sora-equip] #%u: unequip type %d (armour %s) -> called TotK's take-off main+%#llx (pouch manager %llx)\n", g_pq_n, type,
+                type == 4 ? "Head" : type == 5 ? "Upper" : "Lower", (unsigned long long)ARMOUR_OFF[type - 4], (unsigned long long)mgr);
+        return 1;
+    }
     uint64_t r = rt_call(c, MOD_MAIN_BASE + POUCH_UNEQUIP, 6, mgr, (uint64_t)(uint32_t)type, (uint64_t)0, (uint64_t)0xffffffffu,
                          (uint64_t)0, (uint64_t)1);
     memcpy(c, g_pq_save, sizeof(Cpu));

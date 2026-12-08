@@ -45,6 +45,7 @@
 #include "restbl.h"
 #include "sha256.h"
 #include "sora_prompts.h"   // (Sora in TotK s320 prompts) the KH2 layout's prompts' folders
+#include "sora_logo.h"      // (Sora in TotK s324 logo) the title logo (sora_logo_overlay)
 #ifdef _WIN32
 #include "sora_input.h"     // sora_input_layout_on
 #endif
@@ -1075,6 +1076,26 @@ static void camera_overlay(void) {
     if (ok && serve_generated(CAMPACK, base, out, out_n, "camera", "camera speed", keeps)) cam_pack_served();
 }
 
+// (Sora in TotK s324 logo) TotK's two layout archives with the western title logo, with the Tears of the Keyblade logo
+// (runtime/sora_logo.h, sora_logo.c), served like the camera pack: the base is what serves each one (the port's folder, a
+// mod, the RomFS), the dictionary the RomFS's own. Off (TOTK_SORA_LOGO=0) or no logo file: nothing changes.
+static void sora_logo_overlay(void) {
+    static const char *const arcs[] = {"UI/LayoutArchive/Common.Product.140.Nin_NX_NVN.blarc.zs",
+                                        "UI/LayoutArchive/Title.Product.140.Nin_NX_NVN.blarc.zs"};
+    static const char keeps[] = "TotK's title logo stays";
+    if (!sora_logo_init(index_dir)) return;
+    for (int k = 0; k < 2; k++) {
+        Overlay *base, *dic_base;
+        size_t n, dn, out_n = 0;
+        void *in = read_served(arcs[k], &base, &n, keeps), *out = NULL;
+        void *dic = in ? read_served("Pack/ZsDic.pack.zs", &dic_base, &dn, keeps) : NULL;
+        int ok = in && dic && sora_logo_build(arcs[k], in, n, dic, dn, &out, &out_n);
+        free(in);
+        free(dic);
+        if (ok) serve_generated(arcs[k], base, out, out_n, "sora-logo", "the Tears of the Keyblade logo", keeps);
+    }
+}
+
 // The button prompts' folders (input_prompts_folder) and whether each had a manifest next to romfs-index.bin at start;
 // the one the settings asked for at start, the one overlay_init loaded (NULL: the game's own prompts) and why the first
 // did not load (ROMFS_PROMPTS_*). The menu compares them with the settings in effect (ui/menu.cpp prompts_note).
@@ -1349,6 +1370,7 @@ static void overlay_init(void) {
     lw_count_end(LW_FILES);
     heapdef_overlay();
     camera_overlay();
+    sora_logo_overlay();   // (Sora in TotK s324 logo)
     added_init();
     if (noverlay) qsort(overlays, noverlay, sizeof *overlays, overlay_order);
     for (size_t k = 1; k < noverlay; k++)   // overlay_contest left one per file; the generated ones replace in place

@@ -10,8 +10,8 @@
 //     Valor's 10000+ and Master's 40000+ rows, which LoK never reads).
 //   sora_ffx.h ffx_air_trail (fairfx 1): in Final with no special playing (jump / fall / land / glide), a motion whose slot
 //     has a blade bake = both ribbons with Final's own windows; only with Final's own rows (ffx 1 + the s93 rows).
-// Not ported (TotK's s319 exe left them out for base Sora too): kbspan (the Keyblade's own length), the finisher's root
-// yaw, each Keyblade's own ribbon look (both ribbons = the Kingdom Key's kb00_trail), kbfx_shed.
+// (s323 wall) kbspan (the Keyblade's own length) + the finisher's root yaw: sora_totk_kbspan.h (kbspan_seg / rootyaw_at).
+// Each Keyblade's own look and the shed: sora_totk_kbribbon.h / sora_totk_kbfx.h.
 // The exe draws: runtime/sora_fx_win.c sora_fx_swing_blades / sora_fx_trail_open / sora_fx_find (s321 polish exports,
 // found by GetProcAddress: an older exe = sora_fx_swing as before, one log line). Base Sora (no form) = sora_fx_swing,
 // exactly the s319 call.
@@ -24,6 +24,7 @@
 //   TOTK_SORA_RIBBON_LOG=1   one line per (form, slot, window open / closed) change (capped)
 // Included by sora_totk.c after sora_totk_form.h (FM, fm_hit_blades) and sora_totk_hits.h (blade_world).
 #pragma once
+static float kbspan_seg(int blade, float seg[6]);   // (s323 wall, sora_totk_kbspan.h: LoK kbspan_seg; key off = unchanged)
 
 #ifndef RB_DEFAULT
 #define RB_DEFAULT 1
@@ -106,7 +107,8 @@ static bool ribbon_swing(const float feet[3]) {
     if (hs[0] || hs[1]) {
         bool w = rb_window(f, S.mot->slot, S.clock);
         for (int b = 0; b < 2; b++)
-            if (hs[b] && hs[b]->nseg) blade_world(hs[b], S.clock, feet, S.face, KH_SCALE, seg + b * 6), on[b] = w, nb = b + 1;
+            if (hs[b] && hs[b]->nseg)
+                blade_world(hs[b], S.clock, feet, S.face + rootyaw_at(S.clock), KH_SCALE, seg + b * 6), kbspan_seg(b, seg + b * 6), on[b] = w, nb = b + 1;   // (s323 wall: LoK rootyaw + kbspan)
     }
     if (!nb) air = false;
     RB.swing(slot, S.clock, S.face, KH_SCALE, nb, seg, on);

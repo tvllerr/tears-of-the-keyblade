@@ -9,7 +9,7 @@
 // spheres), in the bake's row order (row = alt - 1 = the owned-mask bit = the itempic cell = the camp_text key). Legend
 // of Kairi's own logic (kb_set / kb_swap / kb_own_fix / kb_pack ...) runs on it unchanged.
 //
-// What it does with TOTK_SORA_KB=1 (default 0 = OFF: the Kingdom Key as before: Str SL_KEY_STR, Mag MG_KEY_MAG, the body's
+// What it does with TOTK_SORA_KB=1 (default 1 = ON; 0 = OFF: the Kingdom Key as before: Str SL_KEY_STR, Mag MG_KEY_MAG, the body's
 // own Keyblade, no sidecar field, the menu's Equipment row refused):
 //   - the Equipment page (sora_totk_camp.h) lists the owned Keyblades for the main hand and (s320 drive2, with the Drive
 //     Forms on) Valor's left hand; a pick = kbt_set_v / kbt_swap_v (LoK kb_set_v / kb_swap_v): one copy per Keyblade,
@@ -68,6 +68,7 @@ static int kbt_all(void) { return 0; }
 static void kbt_init(void) { LOG("keyblades: not in this driver (built against a Sora in BotW tree without the s320 menub hook)"); }
 static void kbt_tick(void) {}
 static void kbt_unload(void) {}
+static int kbt_tip_cm(int id) { (void)id; return 0; }   // (s323 wall: no bake rows = no tip, the ribbon as baked)
 #ifndef KBT_HOST_TEST
 static bool kbt_reach_hit(const HitWin *win, int blade, const float prev[6], const float now[6], const float pos[3], float br, float bh, float wrad) {
     (void)win, (void)blade;
@@ -105,6 +106,7 @@ static struct {
     KbtSph sph[KB_CAP][KBT_SPH];
     uint8_t nsph[KB_CAP];
     bool kh2[KB_CAP];                // a KH2 Keyblade (false: ours, the Kingdom Key's spheres)
+    uint8_t tip[KB_CAP];             // (s323 wall) the model's tip marker, cm (the bake's "tip"; 0 = none: ours / an older bake)
     int kb[KB_SLOTS];                // the equipped ones (main = the hand; Valor hidden, holds Star Seeker at the start)
     uint32_t own;                    // the owned mask as saved (bit i = KB_TAB[i])
     int all, kbs[KB_SLOTS];          // Debug "Unlock Keyblades"; the equipped ones when it went on
@@ -152,6 +154,8 @@ static bool kbt_row(const char *r, int i, char *why, size_t n) {
     if (!kbt_jstr(r, "name", KBT.names[i], sizeof KBT.names[i])) { snprintf(why, n, "row %d: no name", i); return false; }
     const char *k = kd_member(r, "kh2");
     KBT.kh2[i] = k && !strncmp(k, "true", 4);
+    long tip = 0;   // (s323 wall: optional, kb_bake.py since s323; an older bake has none = 0, sora_totk_kbspan.h keeps the baked ribbon)
+    KBT.tip[i] = kd_member(r, "tip") && kd_int(r, "tip", 1, 255, &tip) ? (uint8_t)tip : 0;
     const char *p = kd_member(r, "reach");
     int ns = 0;
     if (!p || *p != '[') { snprintf(why, n, "row %d: no reach", i); return false; }
@@ -176,6 +180,14 @@ static void kbt_clear(void) {
     memset(KB_TAB, 0, sizeof KB_TAB);
     g_kb_n = 0;
     memset(KBT.nsph, 0, sizeof KBT.nsph);
+    memset(KBT.tip, 0, sizeof KBT.tip);
+}
+// (s323 wall, sora_totk_kbspan.h) Keyblade item id -> its model's tip marker in cm (LoK sora_kbspan.h KBSPAN_TAB, read from the
+// bake here); 0 = no row / no tip (ours, an older bake): the caller keeps the baked ribbon
+__attribute__((unused)) static int kbt_tip_cm(int id) {   // (used by sora_totk_kbspan.h; the host tests include this file alone)
+    for (int i = 0; i < g_kb_n && i < KB_CAP; i++)
+        if (KB_TAB[i].id == id) return KBT.tip[i];
+    return 0;
 }
 static int kbt_parse(const char *b, char *why, size_t wn) {
     long v;

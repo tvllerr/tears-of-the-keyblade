@@ -50,7 +50,8 @@
 //                KH2 glide (sw-a41 runtime/sora.c, the S32 port) glides on Sora's servo instead, sora_totk_kh2glide.h;
 //                TotK's paraglider is never opened by it. This path = TOTK_SORA_KH2GLIDE=0 or the servo off.
 // Settings (sora_totk_cfg: env, else totk.ini without "TOTK_"): TOTK_SORA_ROLL=0|1, TOTK_SORA_GLIDE=0|1 (defaults
-// ROLL_DEFAULT / GLIDE_DEFAULT 0; 0 = exactly the driver without this file), TOTK_SORA_ROLLSTAM=<0..1000> (0 = free),
+// ROLL_DEFAULT / GLIDE_DEFAULT 0, but the roll is ROLL_LAYOUT_DEFAULT 1 under the KH2 layout and the glide follows
+// TOTK_SORA_MOVE, both ON in today's build; 0 = exactly the driver without this file), TOTK_SORA_ROLLSTAM=<0..1000> (0 = free),
 // TOTK_SORA_ROLLINV=<KH frames 0..120>, TOTK_SORA_GLIDE_CLOSE=<button>, TOTK_SORA_MOVESLOG=0|1 (per-event lines).
 // Test aids: TOTK_SORA_ROLL_AUTO=<from>-<to> (world s: a roll starts every update one can, stick or not, as if X were
 // tapped; proofs of the i-frames and the stamina-out rule only, never KH2's timing), TOTK_SORA_STAM_TEST=<world s>:<value> sets Link's green stamina to value once at that world second (proof

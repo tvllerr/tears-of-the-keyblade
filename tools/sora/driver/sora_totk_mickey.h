@@ -34,8 +34,16 @@
 // Not ported (Tears has no twin): Roxas (no rescue as Roxas), the duel / revive / co-op exclusions, BotW's ragdoll mode 2
 // (g_mkrag: Tears' guard drop has one mode), the hop stop gap g_mk_stop / mk_keep (TotK keeps the body on the ground: a
 // ground swing never leaves it), his own
-// hit sparks (mk_hit: hits.h sora_fx_hit has no hook), the party (P1: g_mk_party_off is wired when it merges), Mickey's
-// mimic (climb / swim pose with ragmap/mickey.bin: stage 2; until then Mickey mode ends on a mimic state, GUESS fallback).
+// hit sparks (mk_hit: hits.h sora_fx_hit has no hook), the party (P1: g_mk_party_off is wired when it merges).
+// (s324 mickey2, gap audit I1) Mickey's puppet = LoK sora.c s118 mkrig: in Link's own states (the mimic's classes: climb /
+// swim / down / ride / power / other / event / dive) Mickey takes Link's pose on HIS rig (LoK runtime/sora_ragmap_mickey.h,
+// unchanged; the KH2 numbers from data/ragmap/mickey.bin, baked from the player's KH2 files) through sora_totk_mimic.h's
+// g_mimic_rig_pick (LoK RIG_CUR), his pelvis at Link's pelvis height x his root height / Sora's (LoK auto, ~0.39), or
+// TOTK_SORA_MKYSC % (LoK mkysc); while Link swims TOTK_SORA_MKSWIM % (LoK mkswim 100; GUESS: Tears' swim class = LoK's
+// swim latch). The rescue goes on through those states as in LoK. Keys: TOTK_SORA_MKPUP (LoK mkpup 1; compiled
+// MK_PUP_DEFAULT; 0 = before s324: Mickey mode ENDS on any mimic state, the old GUESS fallback), TOTK_SORA_MKYSC (-1 = auto),
+// TOTK_SORA_MKSWIM (100), TOTK_SORA_RAGMAP_MICKEY=<path> (default: mickey.bin next to TOTK_SORA_RAGMAP, else
+// D:/SoraBotW/data/ragmap/mickey.bin). Its lines ("[mickey] puppet ...") go with TOTK_SORA_MKLOG.
 #pragma once
 #include <math.h>
 #include <stdbool.h>
@@ -114,6 +122,16 @@ static int mk_gauge_step(int *gauge, float *gfrac, float x, int gmax) {
     if (*gauge >= gmax) { *gauge = gmax; return 2; }
     return *gauge / 100 > b0 ? 1 : 0;
 }
+// (s324 mickey2) LoK sora.c rag_retarget s118: the pelvis height scale on Mickey's rig = his root height / Sora's (bind, cm;
+// 1 when Sora's is unknown); mkysc >= 0 = that percent; else while he swims mkswim percent
+static float mk_pup_ysc(float mk_root_y, float sora_root_y, int ysc_pct, int swim_pct, bool swim) {
+    float y = sora_root_y > 0 ? mk_root_y / sora_root_y : 1;
+    if (ysc_pct >= 0) y = (float)ysc_pct / 100;
+    else if (swim) y = (float)swim_pct / 100;
+    return y;
+}
+// (s324 mickey2) a mimic state while Mickey is out: true = Mickey mode ends (the pre-s324 fallback: no puppet rig in use)
+static bool mk_mimic_ends(bool mimic_on, bool pup_on) { return mimic_on && !pup_on; }
 // the choice's cursor / answer (LoK mc_input): up / down toggle, confirm = 1 + cursor, the back button = an error
 // sound only; < 250 ms after it opened nothing counts. Returns: -1 none, 0 cursor moved, 1 / 2 the answer, 3 the error
 static int mk_choice_press(int *cur, bool up, bool down, bool ok, bool back, double age_ms) {
@@ -127,6 +145,25 @@ static int mk_choice_press(int *cur, bool up, bool down, bool ok, bool back, dou
 }
 
 #ifndef MK_HOST_TEST
+// ---- (s324 mickey2) Mickey's puppet rig: LoK's own joint map (runtime/sora_ragmap_mickey.h, on the driver's -I list; a vendored
+// tree without it = no puppet, the old fallback) + LoK's RagRig g_rig_mk
+#ifndef MK_PUP_DEFAULT
+#define MK_PUP_DEFAULT 1   // (s324 mickey2: ON after the live PASS mk2_pup1 / mk2_pup2 = LoK's mkpup 1)
+#endif
+#if defined(__has_include)
+#if __has_include("sora_ragmap_mickey.h")
+#include "sora_ragmap_mickey.h"
+#define MK_HAVE_RIG 1
+#endif
+#endif
+static int g_mkpup = MK_PUP_DEFAULT, g_mkysc = -1, g_mkswim = 100;   // (LoK s118 mkpup / mkysc / mkswim)
+#ifdef MK_HAVE_RIG
+static RagRig g_rig_mk = {.map = sora_ragmap_mickey, .nmap = MICKEY_RAGMAP_N, .parent = mk_rag_parent, .nbones = MICKEY_RAG_BONES,
+                          .nbody = MICKEY_RAG_BODY_BONES, .kb_parent = MICKEY_RAG_KB_PARENT, .head_mesh = MICKEY_J_HEAD_MESH,
+                          .root = MICKEY_J_ROOT, .head = MICKEY_J_HEAD, .ankle_l = MICKEY_J_ANKLE_L, .palm_l = MICKEY_J_PALM_L,
+                          .palm_r = MICKEY_J_PALM_R, .mid_l = MICKEY_J_FINGER_MID_L, .mid_r = MICKEY_J_FINGER_MID_R, .bind = mk_rag_bind_pos};
+_Static_assert(MICKEY_RAG_BONES <= RAG_MASKW && MICKEY_RAG_BONES <= POSE_BUF_BONES && MICKEY_RAGMAP_N <= RAG_MAXMAP, "Mickey's rig fits");
+#endif
 // ---- keys (LoK's live keys and defaults; TOTK_SORA_MICKEY ON after the s321 m1 live PASS, memory "Verified = default ON")
 static int g_mickey = 1, g_mk_any, g_mk_chance = -1, g_mk_dmg = 50, g_mk_log = 1, g_mk_anim = 1, g_mkflinch = 1, g_mkstr = 1;
 static int g_mk_hitmul = 4, g_mk_passive = 2, g_mkball = 1, g_mk_dchg = 75, g_mk_pearl_pow = 40, g_mk_mpregen = 5, g_mkfx = 1;
@@ -206,6 +243,9 @@ static struct {
     bool face_said, pane_said;
     unsigned rescues_n, heals_n, potions_n, pearls_n, dcharges_n, hits_n;   // (summary)
     TlkTab tl;               // (s322 lokgaps) body_mickey.json turn_lock (LoK mickey_turn_lock)
+    int pup_said;            // (s324 mickey2) the mimic class last logged on his rig
+    double pup_t;
+    unsigned pups_n;
 } MK = {.face_last = -1, .pane_last = -1, .dch_h = {-1, -1}, .bfx_h = {-1, -1, -1, -1, -1, -1}};
 // the hooks this file chains (the previous holder is called when Mickey is not out)
 static const KhPtya *(*g_mk_prev_select)(uint32_t bits, bool air);
@@ -354,11 +394,13 @@ static bool mk_assets_ok(void) {
     }
     return MK.actor > 0 && MK.nmots > 0 && MK.nhits > 0 && MK.nptya > 0;
 }
+static bool mk_pup_on(void);
 static void mk_motion_reset(void) {   // (LoK rox_motion_reset: the next pick starts fresh on the new skeleton)
     A.special = SP_NONE, A.after = false, A.d74 = A.d75 = 0, A.hit = false;
     HU.on = HU.blow = HU.landing = HU.after = false;
     S.motion = -1, S.clock = 0, S.mot = NULL, S.hold = false;
     g_gblend = -1, g_glast_ok = false;
+    if (mk_pup_on()) MI.have = false;   // (s324 mickey2: a mimic pose held from the other skeleton is never drawn on this one)
 }
 static void mk_enter_body(void) {
     if (!mk_assets_ok()) {
@@ -953,6 +995,31 @@ static void mk_dchg_loop(void) {
     if (S.clock >= hi - 0.01f && hi > lo) S.clock = lo + fmodf(S.clock - lo, hi - lo);
 }
 
+// (s324 mickey2) sora_totk_mimic.h g_mimic_rig_pick: Mickey's rig + LoK's pelvis scale while his body is out (LoK RIG_CUR)
+static RagRig *mk_rig_pick(int cls, float *ysc) {
+#ifdef MK_HAVE_RIG
+    if (!MK.body || !g_mkpup || !g_rig_mk.ok) return NULL;
+    *ysc = mk_pup_ysc(mk_rag_bind_pos[MICKEY_J_ROOT][1], sora_rag_bind_pos[SORA_J_ROOT][1], g_mkysc, g_mkswim, cls == MC_SWIM);
+    double now = qpc_ms();
+    if (cls != MK.pup_said || (MI.cls == MC_NONE && now - MK.pup_t > 2000)) {
+        MK.pup_said = cls, MK.pup_t = now, MK.pups_n++;
+        MK_LOG("[mickey] puppet: Link's pose on Mickey's rig (class %s, verb %d), pelvis height x%.2f (%s)", cls > 0 && cls < MC_N ? MC_NAME[cls] : "?",
+               sora_totk_verb(), *ysc, g_mkysc >= 0 ? "mkysc" : cls == MC_SWIM ? "mkswim" : "auto: his root / Sora's");
+    }
+    return &g_rig_mk;
+#else
+    (void)cls, (void)ysc, (void)mk_pup_ysc;
+    return NULL;
+#endif
+}
+static bool mk_pup_on(void) {
+#ifdef MK_HAVE_RIG
+    return g_mkpup && g_rig_mk.ok && g_mimic_rig_pick == mk_rig_pick;
+#else
+    return false;
+#endif
+}
+
 static void mk_bind(void) {
     if (MK.bound) return;
     MK.bound = true;
@@ -1102,7 +1169,7 @@ static void mk_tick(double t, unsigned wf, bool fp, int verb, const float feet[3
         }
     }
     if (life <= 0 || (wf & 2)) { mk_end("Link died / loading"); return; }
-    if (MI.cls != MC_NONE) { mk_end("a mimic state (climb / swim / ride ...): Mickey's mimic is stage 2, GUESS fallback"); return; }
+    if (mk_mimic_ends(MI.cls != MC_NONE, mk_pup_on())) { mk_end("a mimic state (climb / swim / ride ...): no puppet rig (TOTK_SORA_MKPUP=0 or no mickey.bin), the pre-s324 GUESS fallback"); return; }
     bool tri = fp && g_pad_ok && (g_pad.held & MG_X), sq = fp && g_pad_ok && (g_pad.held & MG_Y);
     bool tri_press = tri && !MK.tri_prev, sq_press = sq && !MK.sq_prev;
     MK.tri_prev = tri, MK.sq_prev = sq;
@@ -1166,6 +1233,31 @@ static bool mk_ch_arms(void) {
 #endif
 }
 
+// (s324 mickey2) LoK rag_load_all's Mickey part: data/ragmap/mickey.bin into his rig; the mimic's rig hook on success
+static void mk_pup_init(void) {
+    MK.pup_said = -1;
+#ifdef MK_HAVE_RIG
+    if (!g_mkpup) { LOG("[mickey] puppet off (TOTK_SORA_MKPUP=0, compiled %d; LoK mkpup 1): a mimic state ends Mickey mode (pre-s324)", MK_PUP_DEFAULT); return; }
+    char path[520];
+    const char *e = sora_totk_cfg("TOTK_SORA_RAGMAP_MICKEY"), *why = "";
+    if (e && *e) snprintf(path, sizeof path, "%s", e);
+    else if ((e = sora_totk_cfg("TOTK_SORA_RAGMAP")) && *e) {   // (the launcher's ragmap\sora.bin: mickey.bin sits next to it, kh2bake ragmap_build)
+        snprintf(path, sizeof path, "%s", e);
+        char *sl = strrchr(path, '/'), *bs = strrchr(path, '\\');
+        if (bs && (!sl || bs > sl)) sl = bs;
+        snprintf(sl ? sl + 1 : path, sizeof path - (size_t)(sl ? sl + 1 - path : 0), "mickey.bin");
+    } else snprintf(path, sizeof path, "D:/SoraBotW/data/ragmap/mickey.bin");
+    g_rig_mk.ok = sora_ragmap_load(path, MICKEY_RAG_BONES, mk_rag_parent, mk_rag_bind_pos, sora_ragmap_mickey, MICKEY_RAGMAP_N, &why) != 0;
+    if (g_rig_mk.ok && g_mimic > 0) g_mimic_rig_pick = mk_rig_pick;
+    float y0 = mk_pup_ysc(mk_rag_bind_pos[MICKEY_J_ROOT][1], sora_rag_bind_pos[SORA_J_ROOT][1], -1, g_mkswim, false);
+    LOG("[mickey] puppet %s (TOTK_SORA_MKPUP, LoK mkpup): ragmap %s: %s; pelvis x%.2f (%s), swim %d%%; mimic %s", mk_pup_on() ? "ON" : "OFF", path,
+        g_rig_mk.ok ? "loaded" : why, g_mkysc >= 0 ? (float)g_mkysc / 100 : y0, g_mkysc >= 0 ? "mkysc" : "auto: his root / Sora's", g_mkswim,
+        g_mimic > 0 ? "on" : "OFF (TOTK_SORA_MIMIC=0: no puppet)");
+#else
+    if (g_mkpup) LOG("[mickey] puppet OFF: this driver was built without LoK's sora_ragmap_mickey.h (vendored tree too old: run tools/sora/sync_lok.sh)");
+#endif
+}
+
 static void mickey_init(void) {
     if (MK.inited) return;
     MK.inited = true;
@@ -1188,6 +1280,9 @@ static void mickey_init(void) {
     MK_KEY("TOTK_SORA_MKLOG", g_mk_log);
     MK_KEY("TOTK_SORA_MKFLINCH", g_mkflinch);
     MK_KEY("TOTK_SORA_MKANIM", g_mk_anim);
+    MK_KEY("TOTK_SORA_MKPUP", g_mkpup);     // (s324 mickey2, LoK mkpup)
+    MK_KEY("TOTK_SORA_MKYSC", g_mkysc);     // (LoK mkysc: -1 auto)
+    MK_KEY("TOTK_SORA_MKSWIM", g_mkswim);   // (LoK mkswim)
     char aids[200] = "";
     int na = 0;
 #define MK_AID(name, var) if ((e = sora_totk_cfg(name)) && *e) var = atoi(e), na += snprintf(aids + na, sizeof aids - (size_t)na, " %s=%s", &(name)[10], e)
@@ -1221,6 +1316,7 @@ static void mickey_init(void) {
     if (GetEnvironmentVariableA(MK_DBG_ENV, b, sizeof b) && sscanf(b, "mk=%d mp=%d", &a, &c) == 2 && a)
         DMK.any = 1, DMK.any_prev = c != 0, g_mk_any = 1, LOG("[dbgmenu] hot reload: mickey any enemy 1");
 #endif
+    mk_pup_init();   // (s324 mickey2: his puppet rig, TOTK_SORA_MKPUP)
     // the hooks (chained: the earlier holders keep working while Mickey is not out)
     g_mk_prev_select = g_ptya_select, g_ptya_select = mk_ptya_select;
     g_mk_prev_blades = g_hit_blades, g_hit_blades = mk_hit_blades;
@@ -1258,7 +1354,8 @@ static void mickey_unload(void) {
     }
     if (MK.guard_set && MK.active) MK.guard_set(0);
     pj_free(&g_mk_atkp);
-    LOG("[mickey] rescues %u, Healing Lights %u, Hi-Potions %u, Pearls %u, D-Charges %u, his hits %u", MK.rescues_n, MK.heals_n,
-        MK.potions_n, MK.pearls_n, MK.dcharges_n, MK.hits_n);
+    if (g_mimic_rig_pick == mk_rig_pick) g_mimic_rig_pick = NULL;   // (s324 mickey2)
+    LOG("[mickey] rescues %u, Healing Lights %u, Hi-Potions %u, Pearls %u, D-Charges %u, his hits %u, puppet starts %u", MK.rescues_n, MK.heals_n,
+        MK.potions_n, MK.pearls_n, MK.dcharges_n, MK.hits_n, MK.pups_n);
 }
 #endif   // MK_HOST_TEST

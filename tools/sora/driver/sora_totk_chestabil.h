@@ -9,7 +9,16 @@
 // list of those hashes is NOT compiled in: the installer reads it from the player's own romfs (tools/sora/installer/
 // chests.py -> sora-data/world/totk_chests.txt, "TKCH 1"), the launcher points TOTK_SORA_CHESTS_FILE at it; else
 // <exe dir>/sora-data/world/totk_chests.txt, else the dev copy D:/SoraBotW/data/world/totk_chests.txt. The 166 shrine
-// chests are not in Bool64bitKey (their storage is not found yet): Tears counts the field chests only (LOKPLAN Q10).
+// chests are not in Bool64bitKey (LOKPLAN Q10). (s324 chests2, gapaudit K1) They are GameData Struct "IsTreasureBoxOpen"
+// (murmur3 0xce0c4dfe, 222 members: the 166 shrine chests + 55 TBox_Dungeon_* chests outside the shrines + 1 more): member =
+// murmur3 of the chest's instance Hash in decimal, its value = the Bool "IsTreasureBoxOpen.<decimal Hash>" (murmur3 of that
+// name: VERIFIED for 166 of 166 against GameDataList.Product.140; the Bool's ResetType 80 = the field chests' Bool64bitKey
+// one). LoK counts its shrine chests too (CDungeon_TBox_*). TOTK_SORA_CHESTSHRINE=1 (default 1 = LoK, since the s324 live
+// PASS): a list row counts as open when its Bool64bitKey OR that Bool is set, and the list's "SmallDungeon" rows (chests.py
+// since s324) are kept; 0 = exactly as before (SmallDungeon rows left out, Bool64bitKey only). Bool 1 = opened: the saves
+// agree (tk_dl_para / _rito / _towers, all past the Great Sky Island: exactly In-isa Shrine's small-key chest; tk_dl_100: 106
+// shrine chests; the early Sky Island saves: none). The 11 TBox_Dungeon_* field chests open in tk_dl_100 have their Bool set
+// but NOT their Bool64bitKey (live: 429 -> 546 = +106 +11), so the Bool is those chests' real store too.
 // The read: the exe's sora_totk_gdt_b64 (runtime/sora_ability_win.c, a read-only binary search of GameDataMgr's sorted
 // Bool64bitKey array, the getter main+0x2ab6d34's own walk). LoK's sweep pace: CH_PER_UPDATE keys an update, one full
 // sweep, then CH_EVERY world seconds of rest.
@@ -35,6 +44,7 @@
 // abilities are only learnable (as LoK: the Abilities page lists them).
 //
 // Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_CHESTABIL=1 (default 1 since s321, LoK's default 1; 0 = exactly as before: no reads, Guard / Dodge Roll at LV 1, no clamp),
+// TOTK_SORA_CHESTSHRINE=0 (s324, default 1: 0 = the shrine chests do not count, as before s324),
 // TOTK_SORA_CHESTFX=0 (no Second Chance / Once More), TOTK_SORA_CHESTFIRST=0 (LoK's "set chestfirst 0": chest #1 =
 // Second Chance, Guard + the roll at LV 1), TOTK_SORA_CHESTLOG=1 (a line every sweep), TOTK_SORA_CHESTFAKE=<n> (test aid:
 // pretend n chests are open; LoK chestfake), TOTK_SORA_CHESTS_FILE=<path> (0 = no list = no chests).
@@ -71,14 +81,19 @@ static void cht_unload(void) {}
 #define CH_EVERY CA_EVERY            // world s between sweeps (LoK's, 3)
 #define CH_PARASAIL 0x3ab92852u   // murmur3("IsGet.Parasail"), Bool (recon/s320 R11: TotK's paraglider)
 #define CH_AREAS 8
+#define CH_SHRINE_AREA "SmallDungeon"   // (s324 chests2) chests.py's area of the shrine chests (Banc/SmallDungeon)
+#define CH_OPEN_STRUCT "IsTreasureBoxOpen"   // (s324 chests2) GameData Struct 0xce0c4dfe; Bool "IsTreasureBoxOpen.<decimal Hash>"
 
 typedef int (*ChB64Fn)(uint64_t key, int *v);
 typedef int (*ChU32Fn)(int type, uint32_t hash, uint32_t *v);
 static struct {
     int on, fx, first, log, fake;     // keys (fake < 0 = the real count)
+    int shrine;                       // (s324 chests2) TOTK_SORA_CHESTSHRINE: the IsTreasureBoxOpen Bools count too
     // the list
     uint64_t *hash;
     uint8_t *area;
+    uint32_t *bh;                     // (s324 chests2, shrine on) per row: murmur3("IsTreasureBoxOpen.<decimal Hash>"); NULL = off
+    int n_skip;                       // (s324 chests2, shrine off) SmallDungeon rows left out
     int n, n_area;
     char area_name[CH_AREAS][16];
     int area_n[CH_AREAS];
@@ -101,7 +116,7 @@ static struct {
     int (*surv_count)(int *what);
     int surv_seen;
     unsigned given, popups, none_said;
-} CH = {.on = 1, .fx = 1, .first = 0, .fake = -1};   // (user s321: ON, roll at LV 1 = LoK's "chestfirst 0")
+} CH = {.on = 1, .fx = 1, .first = 0, .fake = -1, .shrine = 1};   // (user s321: ON, roll at LV 1 = LoK's "chestfirst 0"; s324 chests2: shrine chests ON after the live PASS, LoK)
 
 // ---- the chest list (TKCH 1: '#' lines, then "<16 hex> <area>" per line)
 static int ch_area_idx(const char *s, size_t n) {
@@ -113,16 +128,47 @@ static int ch_area_idx(const char *s, size_t n) {
     return CH.n_area++;
 }
 static void ch_list_free(void) {
-    free(CH.hash), free(CH.area);
-    CH.hash = NULL, CH.area = NULL, CH.n = CH.n_area = 0;
+    free(CH.hash), free(CH.area), free(CH.bh);
+    CH.hash = NULL, CH.area = NULL, CH.bh = NULL, CH.n = CH.n_area = CH.n_skip = 0;
     memset(CH.area_n, 0, sizeof CH.area_n);
+}
+// (s324 chests2) murmur3_32, seed 0 (GameData's name hash; = sora_totk_kbmile.h km_mm3, kept here so the host test needs no kbmile)
+static uint32_t ch_mm3(const char *s) {
+    const uint8_t *p = (const uint8_t *)s;
+    size_t n = strlen(s);
+    uint32_t h = 0, k;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        k = (uint32_t)p[i] | (uint32_t)p[i + 1] << 8 | (uint32_t)p[i + 2] << 16 | (uint32_t)p[i + 3] << 24;
+        k *= 0xcc9e2d51u, k = k << 15 | k >> 17, k *= 0x1b873593u;
+        h ^= k, h = h << 13 | h >> 19, h = h * 5 + 0xe6546b64u;
+    }
+    k = 0;
+    size_t r = n & 3;
+    if (r == 3) k ^= (uint32_t)p[i + 2] << 16;
+    if (r >= 2) k ^= (uint32_t)p[i + 1] << 8;
+    if (r >= 1) k ^= p[i], k *= 0xcc9e2d51u, k = k << 15 | k >> 17, k *= 0x1b873593u, h ^= k;
+    h ^= (uint32_t)n;
+    h ^= h >> 16, h *= 0x85ebca6bu, h ^= h >> 13, h *= 0xc2b2ae35u, h ^= h >> 16;
+    return h;
+}
+static int ch_shrine_rows(void) {   // the list's SmallDungeon rows
+    for (int k = 0; k < CH.n_area; k++)
+        if (!strcmp(CH.area_name[k], CH_SHRINE_AREA)) return CH.area_n[k];
+    return 0;
+}
+static uint32_t ch_open_bool(uint64_t hash) {   // the Bool "IsTreasureBoxOpen.<decimal Hash>" of one chest
+    char s[48];
+    snprintf(s, sizeof s, CH_OPEN_STRUCT ".%llu", (unsigned long long)hash);
+    return ch_mm3(s);
 }
 // -> the count (0 = none), -1 = not a TKCH 1 file / a bad line
 static int ch_list_parse(const char *b) {
     ch_list_free();
     if (strncmp(b, "# TKCH 1", 8)) return -1;
     CH.hash = (uint64_t *)malloc(sizeof(uint64_t) * CH_MAX), CH.area = (uint8_t *)malloc(CH_MAX);
-    if (!CH.hash || !CH.area) { ch_list_free(); return -1; }
+    if (CH.shrine) CH.bh = (uint32_t *)malloc(sizeof(uint32_t) * CH_MAX);
+    if (!CH.hash || !CH.area || (CH.shrine && !CH.bh)) { ch_list_free(); return -1; }
     for (const char *p = b; *p;) {
         const char *e = p + strcspn(p, "\r\n");
         if (*p != '#' && e > p) {
@@ -130,8 +176,14 @@ static int ch_list_parse(const char *b) {
             uint64_t h = strtoull(p, &x, 16);
             if (x != p + 16 || (*x != '\t' && *x != ' ') || !h || CH.n >= CH_MAX) { ch_list_free(); return -1; }
             while (*x == '\t' || *x == ' ') x++;
-            int a = ch_area_idx(x, (size_t)(e - x));
-            CH.hash[CH.n] = h, CH.area[CH.n] = (uint8_t)a, CH.area_n[a]++, CH.n++;
+            size_t an = (size_t)(e - x);
+            if (!CH.shrine && an == sizeof CH_SHRINE_AREA - 1 && !memcmp(x, CH_SHRINE_AREA, an)) {   // (s324: key off = as before)
+                CH.n_skip++;
+            } else {
+                int a = ch_area_idx(x, an);
+                if (CH.bh) CH.bh[CH.n] = ch_open_bool(h);
+                CH.hash[CH.n] = h, CH.area[CH.n] = (uint8_t)a, CH.area_n[a]++, CH.n++;
+            }
         }
         p = e;
         while (*p == '\r' || *p == '\n') p++;
@@ -270,6 +322,7 @@ static void cht_init(void) {
     if ((e = sora_totk_cfg("TOTK_SORA_CHESTFIRST")) && *e) CH.first = *e != '0';
     if ((e = sora_totk_cfg("TOTK_SORA_CHESTLOG")) && *e) CH.log = *e == '1';
     if ((e = sora_totk_cfg("TOTK_SORA_CHESTFAKE")) && *e) CH.fake = atoi(e) < 0 ? -1 : atoi(e);
+    if ((e = sora_totk_cfg("TOTK_SORA_CHESTSHRINE")) && *e) CH.shrine = *e == '1';
     if (!CH.on) { LOG("[chestabil] off (TOTK_SORA_CHESTABIL=1 = TotK's chests teach KH2 abilities, LoK sora_chestabil.h)"); return; }
     if (!abt_on() || !TL.on) {
         LOG("[chestabil] OFF: needs TOTK_SORA_ABIL=1 and TOTK_SORA_LEVELS (abilities %s, levels %s)", abt_on() ? "on" : "off", TL.on ? "on" : "off");
@@ -297,6 +350,12 @@ static void cht_init(void) {
         CH.fx ? (CH.surv_set ? "the exe clamp" : "no clamp in this exe (no effect)") : "off (TOTK_SORA_CHESTFX=0)", CH.first,
         CH.fake >= 0 ? ", TEST chestfake" : "", kept ? "state kept over the hot reload" : "state from the save's sidecar");
     if (CH.b64) LOG("[chestabil] sweep pace: %d keys an update, then %.0f world s of rest", CH_PER_UPDATE, CH_EVERY);
+    if (CH.shrine)   // (s324 chests2: lines only when the key is on or the list has shrine rows; off + an old list = today's lines)
+        LOG("[chestabil] shrine chests ON (TOTK_SORA_CHESTSHRINE=1): a chest counts when its Bool64bitKey or its GameData Bool "
+            CH_OPEN_STRUCT ".<Hash> is set (%d " CH_SHRINE_AREA " rows in the list); Bool reader %s", ch_shrine_rows(),
+            CH.u32 ? "sora_totk_gdt_u32" : "NONE (no sora_totk_gdt_u32 in this exe: Bool64bitKey only)");
+    else if (CH.n_skip)
+        LOG("[chestabil] %d " CH_SHRINE_AREA " (shrine) chests in the list left out (TOTK_SORA_CHESTSHRINE=1 counts them, LoK)", CH.n_skip);
 }
 static void cht_rest(void) { CH.i = CH.open = CH.found = 0; }   // (the world gone: a half sweep is dropped)
 // every update in the world, after levels_tick (the sidecar) and before abt_tick; t = world s, wf = sora_totk_world_flags
@@ -309,7 +368,12 @@ static void cht_tick(double t, unsigned wf) {
     for (int k = 0; k < CH_PER_UPDATE && CH.i < CH.n; k++, CH.i++) {
         int v = 0;
         if (CH.i == 0) CH.open1 = -1;
-        if (CH.b64(CH.hash[CH.i], &v)) CH.found++, CH.open += v != 0;
+        int got = CH.b64(CH.hash[CH.i], &v);
+        if (!v && CH.bh && CH.u32) {   // (s324 chests2, CHESTSHRINE=1: the shrine chests' Bool, also the 55 TBox_Dungeon_* outside)
+            uint32_t bv = 0;
+            if (CH.u32(0 /* SORA_GDT_BOOL */, CH.bh[CH.i], &bv) == 1) got = 1, v = bv != 0;
+        }
+        if (got) CH.found++, CH.open += v != 0;
         if (v && CH.open1 < 0) CH.open1 = CH.i;
     }
     if (CH.i < CH.n) return;

@@ -9,7 +9,7 @@
 // bit = the camp_text key). Legend of Kairi's own logic (ab_learned / ab_sync / ab_toggle / ab_limits / ab_boost ...) runs
 // on it unchanged; its named abilities are rows of that table (sora_abil.h AB_ROW_ID_).
 //
-// What it does with TOTK_SORA_ABIL=1 (default 0 = OFF: exactly as before, the menu's Abilities row refused):
+// What it does with TOTK_SORA_ABIL=1 (default 1 = ON; 0 = OFF: exactly as before, the menu's Abilities row refused):
 //   - learned by level (LoK ab_order): the level table column of the Dream Weapon (TOTK_SORA_DREAM 0 sword / 1 shield /
 //     2 staff, default 0 = LoK's default), then the story rows of that level (the bake's GUESS levels; Guard / Scan /
 //     Aerial Recovery / Dodge Roll at LV 1: LoK g_chestfirst 0, no chests in Tears), then (s320 fixrev, review #6) Auto

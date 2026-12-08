@@ -80,6 +80,11 @@ typedef struct SoraTkQuad SoraHudQuad;
 // q == NULL hides them now. While they show, KH2's HUD (sora_hud_win.c) draws nothing: the menu owns the screen.
 // The stale rule counts presents, not time or player updates: TotK's pause stops the player update, the present runs on.
 SORA_HUD_API void sora_hud_quads(const struct SoraTkQuad *q, int n);
+// (s323 screens, Legend of Kairi's sora_hud_notice, s183 kairi-diag) One small text notice (the "Sora can't be drawn" line):
+// quads in the same KH2 512 x 416 frame as sora_hud_quads (texture ids above), drawn LAST, over the menu and its text,
+// whether or not a menu shows; it does not hide KH2's HUD. Copied (<= 512, more are dropped); gone 3 presents after the last
+// call (TOTK_SORA_QUADS_STALE), so a caller resends every frame; n <= 0 or q == NULL hides it now. Looked up by name.
+SORA_HUD_API void sora_hud_notice(const struct SoraTkQuad *q, int n);
 // 1 = itempic.bin is loaded (tex 3 quads draw); 0 = not (yet): it loads on the first present that draws quads, so ask
 // again later; -1 = missing / bad / TOTK_SORA_ITEMPIC=0 (tex 3 never draws).
 SORA_HUD_API int sora_hud_itempic_ready(void);

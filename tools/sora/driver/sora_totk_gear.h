@@ -27,8 +27,14 @@
 // AdditionalGuardPower (TotK's own number for a fused shield not checked in game), + the GuardUp(Plus) value.
 // GUESS: the reach = the weapon's own body shape (gear.py zmin / zmax, LoK wpn_len's floors), the fused material not added.
 //
-// Not ported (no TotK bridge yet: questions in recon/s321/S321_HELPER_GEAR.md): wearing an armour piece from the KH2 menu
-// (LoK eqarmor): refused (error sound, log) until the game can be told. (s321 polish) The Shield row's None = LoK
+// (s323 armour) Wearing / taking off an armour piece from the KH2 menu = LoK eqarmor (sw-a41 sora_camp.h armor_equip_ask(4 +
+// slot), sora_camp_equip.h's pickers: "None" first = take it off) through the exe's sora_totk_pouch_equip(4, entry) /
+// sora_totk_pouch_unequip(4 + slot) (TotK's own armour equip / per-slot take-off, runtime/sora_equip_win.c), the same ask /
+// tick as a weapon (one pending request per row). Key TOTK_SORA_EQ_ARMOR (default GR_EQARM_DEFAULT 1 since the s323 live PASS;
+// 0 = LoK's s120 show-only rows, exactly as before s323);
+// an exe without sora_totk_pouch_caps (armour) keeps the rows show-only. LoK's armfix (several worn marks per slot) is N/A:
+// TotK keeps one EquipIndex per slot. TEST AID TOTK_SORA_GEAR_TEST=<s>:h|b|l<entry> (-1 = None) picks on the Head / Body /
+// Legs row. (s321 polish) The Shield row's None = LoK
 // linkpos_pouch_unequip through the exe's sora_totk_pouch_unequip (TotK's own pouch unequip, as its pause menu; the same
 // ask / tick as an equip; TOTK_SORA_UNEQUIP_HAND=0|1 = also let go of Link's slot-4 actor, default GR_UNHAND_DEFAULT; an exe
 // without the export refuses None as before); TEST AID TOTK_SORA_GEAR_TEST=<s>:s-1 picks None; LoK's Roxas / Mickey bodies. (s321 gear2: the weapon in Sora's hand + its wear, below.)
@@ -39,10 +45,10 @@
 // refused as before. TOTK_SORA_GEAR_TEST=<world s>:w<entry>|s<entry>[,...] = TEST AID (never for players): that pick
 // through the page's own out path (gr_camp_out) at that world second.
 //
-// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_GEAR=1 (default 0 = OFF: no reads, the page and the
-// hits exactly as before) = the table + the Armor rows + the Shield row; TOTK_SORA_SHIELD_DEF=1 (default 0) = the shield's
+// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_GEAR=1 (default 1 = ON; 0 = OFF: no reads, the page and the
+// hits exactly as before) = the table + the Armor rows + the Shield row; TOTK_SORA_SHIELD_DEF=1 (default 1) = the shield's
 // Guard / 10 in Sora's Def (LoK shielddef; shown on the Status / Equipment Def and, since s322 hurtdef, in Link's incoming hits: sora_totk_def.h); TOTK_SORA_WPN=1
-// (default 0) = the TotK Weapons tab + Sora swings the equipped weapon (LoK wpn); TOTK_SORA_GEAR_FILE=<path> (the launcher's
+// (default 1, LoK g_wpn_on) = the TotK Weapons tab + Sora swings the equipped weapon (LoK wpn); TOTK_SORA_GEAR_FILE=<path> (the launcher's
 // sora-data\world\totk_gear.txt; else <exe dir>/sora-data/world/totk_gear.txt, then dev D:/SoraBotW/data/world/totk_gear.txt);
 // TOTK_SORA_WPACE=<pct> (65, LoK's GUESS damage pace), TOTK_SORA_WPNFAKE=<W row + 1> (test aid, LoK wpnfake: pretend that
 // weapon is equipped), TOTK_SORA_GEAR_LOG=1 (every refresh).
@@ -141,6 +147,11 @@ typedef struct {
 #define GR_GUARDUP 0x37eae30fu        // "GuardUp"
 #define GR_GUARDUPPLUS 0x0b3c94e5u    // "GuardUpPlus"
 #define GR_WMAX 40                    // weapon / shield pouch entries (GameData array size 40)
+#define GR_AMAX 48                    // (s323 armour) pieces listed per armour slot (LoK CP_AR_MAX)
+#define GR_ATOTAL 300                 // Pouch.Armor.Content entries (GameData array size 300)
+#ifndef GR_EQARM_DEFAULT
+#define GR_EQARM_DEFAULT 1            // (s323 armour) TOTK_SORA_EQ_ARMOR: 1 = LoK eqarmor 1 (s323 live PASS on tk_dl_100); 0 = the s120 show-only rows
+#endif
 #ifndef GR_UNHAND_DEFAULT
 #define GR_UNHAND_DEFAULT 0           // (s321 polish) sora_totk_pouch_unequip's hand argument
 #endif
@@ -264,6 +275,11 @@ static struct {
     char arm_name[3][24], arm_actor[3][48];
     int arm_def[3], arm_n;
     uint8_t arm_unk[3];
+    // (s323 armour, TOTK_SORA_EQ_ARMOR) each slot's pieces the table knows, pouch order (LoK sora_camp.h armor_pouch_list);
+    // aunk[slot] = 1: the worn piece is not in the list (unknown / past GR_AMAX / the pouch unread): None refused there
+    int an[3];
+    struct { int idx, def; uint8_t eq; char name[24], actor[24]; } al[3][GR_AMAX];
+    uint8_t aunk[3];
 } GS;
 static char g_wpn_last[48];   // the last equipped weapon's actor (a NEW one switches g_wpn_use back to 1, LoK s128)
 // (s321 bstance) LoK sora_wpn.h g_wpn_ask: one pending equip from the KH2 menu (type 0 weapon / 3 shield, the pouch entry)
@@ -275,11 +291,43 @@ typedef int (*GrUnequipFn)(int type, int hand);
 static GrUnequipFn g_gr_unequip;
 static int g_gr_unhand = GR_UNHAND_DEFAULT;
 static const GrIO *g_gr_io;     // the pouch reads for the request's check (the glue's GameData reads)
-static struct { bool on; int type, idx, tries; char actor[48], name[48]; } GQ;
-static struct { int widx, sidx; } GO = {-1, -1};   // shown as equipped on the page while the request is pending (LoK's marks)
+typedef struct { bool on; int type, idx, tries; char actor[48], name[48]; } GrReq;
+static GrReq GQ;       // the weapon / shield request
+static GrReq GQA[3];   // (s323 armour) one per armour row (type 4 + slot): Head and Body picked in one menu visit both apply
+static struct { int widx, sidx, aidx[3]; } GO = {-1, -1, {-1, -1, -1}};   // shown as equipped on the page while the request is pending (LoK's marks)
+static int g_gr_eqarm = GR_EQARM_DEFAULT;   // (s323 armour) TOTK_SORA_EQ_ARMOR
+// (s323 armour) the exe's sora_totk_pouch_caps (bit t = equip takes pouch type t, bit 8 + t = unequip takes t); an exe without it:
+// equip 0 / 1 / 3, unequip 3 (the armour rows stay show-only)
+static int g_gr_caps = 0x0b | 0x08 << 8;
+// the armour rows pick (LoK cp_eq_has_ar's v->ar_on): the key on and the exe can wear (type 4) and take off (4..6) armour
+static bool gr_arm_can(void) { return g_gr_eqarm && g_gr_equip && g_gr_unequip && (g_gr_caps & 0x10) && (g_gr_caps & 0x70 << 8) == 0x70 << 8; }
+static const char *const GR_ASLOT[3] = {"Head", "Body", "Legs"};
 static bool g_gr_refresh_now;   // a request was taken: the next gear_tick reads the pouch at once
 static int g_gr_hits;         // (s321 gear2) landed weapon hits not worn yet (LoK wpn_wear(1) per enemy hit; gear_hand wears them)
 
+// (s323 armour) LoK sora_camp.h armor_pouch_list for the three slots: Pouch.Armor.Content in pouch order, the pieces the table
+// knows (empty entries skipped; 32 empty in a row end it: TotK keeps the pouch packed), worn = that slot's EquipIndex
+static void gr_armor_lists(const GrIO *io) {
+    int cnt = io->count(GP_ANAME), weq[3], empty = 0;
+    if (cnt > GR_ATOTAL) cnt = GR_ATOTAL;
+    for (int a = 0; a < 3; a++) GS.an[a] = 0, GS.aunk[a] = 0, weq[a] = gr_equip_index(io, GP_AHEAD + a);
+    for (int i = 0; i < cnt && empty < 32; i++) {
+        char b[64];
+        if (!io->gets(GP_ANAME, i, b) || !b[0]) { empty++; continue; }
+        empty = 0;
+        const GrArm *r = gr_arm(b);
+        if (!r || r->slot < 0 || r->slot > 2 || GS.an[r->slot] >= GR_AMAX) continue;
+        int a = r->slot, n = GS.an[a]++;
+        GS.al[a][n].idx = i, GS.al[a][n].def = r->def, GS.al[a][n].eq = i == weq[a];
+        snprintf(GS.al[a][n].name, sizeof GS.al[a][n].name, "%s", r->name[0] ? r->name : r->actor);
+        snprintf(GS.al[a][n].actor, sizeof GS.al[a][n].actor, "%s", r->actor);
+    }
+    for (int a = 0; a < 3; a++) {   // (LoK s288: a worn piece not in the list = its None is refused)
+        bool in = weq[a] < 0;
+        for (int k = 0; k < GS.an[a] && !in; k++) in = GS.al[a][k].idx == weq[a];
+        GS.aunk[a] = !in || cnt <= 0;
+    }
+}
 // one refresh of the snapshot from the pouch (LoK: wpn_equipped / shield_def_bonus / armor_worn / the pouch lists)
 static void gr_refresh(const GrIO *io) {
     GS.nw = gr_pouch(io, false, GS.wl, GR_WMAX);
@@ -293,8 +341,10 @@ static void gr_refresh(const GrIO *io) {
     }
     GS.has_shd = gr_equipped(io, true, &GS.shd) && GS.shd.s;
     GS.arm_n = gr_armor(io, GS.arm_name, GS.arm_def, GS.arm_actor, GS.arm_unk);
+    if (g_gr_eqarm) gr_armor_lists(io);   // (s323 armour: key off = no extra reads)
     GS.ok = true;
     if (!GQ.on) GO.widx = GO.sidx = -1;   // (s321 bstance: no request pending, the pouch's own marks are the truth again)
+    for (int a = 0; a < 3; a++) if (!GQA[a].on) GO.aidx[a] = -1;   // (s323 armour)
     if (GS.has_wpn && strcmp(g_wpn_last, GS.wpn.actor)) {   // (LoK s128 user: equipping a NEW weapon in the game switches Sora to it)
         if (g_wpn_last[0]) g_wpn_use = 1;
         snprintf(g_wpn_last, sizeof g_wpn_last, "%s", GS.wpn.actor);
@@ -307,9 +357,16 @@ static bool gr_wpn_active(void) { return g_gr_on && g_wpn_on && g_wpn_use && g_g
 
 // (s321 bstance) LoK wpn_equip_ask / armor_equip_ask(3, ...): the menu picked pouch entry idx of type 0 (weapon) / 3 (shield)
 static void gr_equip_ask(int type, int idx, const char *actor, const char *name) {
-    GQ.on = true, GQ.type = type, GQ.idx = idx, GQ.tries = 0;
-    snprintf(GQ.actor, sizeof GQ.actor, "%s", actor ? actor : "");
-    snprintf(GQ.name, sizeof GQ.name, "%s", name ? name : GQ.actor);
+    GrReq *q = type >= 4 && type <= 6 ? &GQA[type - 4] : &GQ;   // (s323 armour: its own request per row)
+    q->on = true, q->type = type, q->idx = idx, q->tries = 0;
+    snprintf(q->actor, sizeof q->actor, "%s", actor ? actor : "");
+    snprintf(q->name, sizeof q->name, "%s", name ? name : q->actor);
+    if (type >= 4 && type <= 6) {   // (s323 armour: LoK armor_equip_ask(4 + slot, ...))
+        GO.aidx[type - 4] = idx < 0 ? -2 : idx;
+        if (idx < 0) GR_LOG("[armor] eqarmor: None picked in the KH2 menu for the %s row (take the piece off)", GR_ASLOT[type - 4]);
+        else GR_LOG("[armor] eqarmor: %s (%s, pouch entry %d) picked in the KH2 menu for the %s row", q->name, q->actor, idx, GR_ASLOT[type - 4]);
+        return;
+    }
     if (type == 0) GO.widx = idx;
     else GO.sidx = idx < 0 ? -2 : idx;   // (s321 polish: -2 = None picked, shown at once)
     if (idx < 0) GR_LOG("[shield] eqshield: None picked in the KH2 menu (take the shield off)");
@@ -318,24 +375,33 @@ static void gr_equip_ask(int type, int idx, const char *actor, const char *name)
 // LoK wpn_equip_tick: now = the menu's own try; else the update's (gear_tick). The entry must still hold that actor (LoK -3).
 // -> the exe's answer: 1 taken, 0 TotK said no, -1 not now (kept for the next updates, 30 tries), -2 no pouch / Link, -3 the
 // item is not in the pouch any more, -9 no exe export; 0 = nothing pending
-static int gr_equip_tick(bool now) {
-    if (!GQ.on) return 0;
-    const char *tag = GQ.type ? "[shield] eqshield" : "[wpn] eqtabs";
+static int gr_req_tick(GrReq *q, bool now) {
+    if (!q->on) return 0;
+    bool ar = q->type >= 4 && q->type <= 6;   // (s323 armour: an armour row, slot q->type - 4)
+    const char *tag = ar ? "[armor] eqarmor" : q->type ? "[shield] eqshield" : "[wpn] eqtabs";
     char b[64];
-    int r = GQ.idx < 0 ? (g_gr_unequip ? g_gr_unequip(GQ.type, g_gr_unhand) : -9)   // (s321 polish: None = LoK linkpos_pouch_unequip)
+    int r = q->idx < 0 ? (g_gr_unequip ? g_gr_unequip(q->type, g_gr_unhand) : -9)   // (s321 polish: None = LoK linkpos_pouch_unequip; armour: 4 + slot)
           : !g_gr_equip ? -9
-          : g_gr_io && (!g_gr_io->gets(GQ.type ? GP_SNAME : GP_WNAME, GQ.idx, b) || strcmp(b, GQ.actor)) ? -3
-          : g_gr_equip(GQ.type, GQ.idx);
+          : g_gr_io && (!g_gr_io->gets(ar ? GP_ANAME : q->type ? GP_SNAME : GP_WNAME, q->idx, b) || strcmp(b, q->actor)) ? -3
+          : g_gr_equip(ar ? 4 : q->type, q->idx);
     if (r == -1 && now) { GR_LOG("%s: not now (paused menu): TotK applies it when the game runs again", tag); return r; }
-    if (r == -1 && ++GQ.tries < 30) return r;   // (not on the game thread yet: try again)
-    GR_LOG("%s: %s %s -> %s", tag, GQ.idx < 0 ? "unequip" : "equip", GQ.idx < 0 ? "(None)" : GQ.actor, r == 1 ? "done (TotK's own calls)" : r == 0 ? "TotK said no (an empty entry / already equipped)"
+    if (r == -1 && ++q->tries < 30) return r;   // (not on the game thread yet: try again)
+    GR_LOG("%s: %s %s -> %s", tag, q->idx < 0 ? "unequip" : "equip", q->idx < 0 ? "(None)" : q->actor, r == 1 ? "done (TotK's own calls)" : r == 0 ? "TotK said no (an empty entry / already equipped)"
            : r == -2 ? "no pouch manager / Link" : r == -3 ? "the item is not in the pouch any more" : r == -9 ? "no exe export" : "refused by the exe");
-    if (r == 1 && GQ.type == 0) g_wpn_use = 1;
+    if (r == 1 && q->type == 0) g_wpn_use = 1;
     if (r == 1) g_gr_refresh_now = true;
-    else if (GQ.type == 0) GO.widx = -1;
+    else if (ar) GO.aidx[q->type - 4] = -1;
+    else if (q->type == 0) GO.widx = -1;
     else GO.sidx = -1;
-    GQ.on = false;
+    q->on = false;
     return r;
+}
+static int gr_equip_tick(bool now) { return gr_req_tick(&GQ, now); }
+// (s323 armour) the update's tries of every pending request (gear_tick)
+static bool gr_reqs_on(void) { return GQ.on || GQA[0].on || GQA[1].on || GQA[2].on; }
+static void gr_reqs_tick(void) {
+    gr_equip_tick(false);
+    for (int a = 0; a < 3; a++) gr_req_tick(&GQA[a], false);
 }
 
 // ---- the KH2 Equipment page values (LoK camp_vals' gear part; CpVals = sora_camp_page.h's)
@@ -343,11 +409,27 @@ static int gr_equip_tick(bool now) {
 static void gr_fill_vals(CpVals *v) {
     if (!g_gr_on) return;
     int sum = 0;
-    v->ar_on = 0, v->arm_n = 3;   // (eqarmor's three rows, shown only: Tears cannot wear a piece from the menu yet)
-    for (int a = 0; a < 3; a++) {
-        snprintf(v->arm_name[a], sizeof v->arm_name[a], "%s", GS.arm_name[a]), v->arm_def[a] = GS.arm_def[a];
-        sum += GS.arm_def[a];
+    v->ar_on = 0, v->arm_n = 3;   // (eqarmor's three rows; shown only unless TOTK_SORA_EQ_ARMOR + the exe can, s323 armour)
+    for (int a = 0; a < 3; a++) snprintf(v->arm_name[a], sizeof v->arm_name[a], "%s", GS.arm_name[a]), v->arm_def[a] = GS.arm_def[a];
+    if (gr_arm_can()) {   // (s323 armour: LoK camp_vals' eqarmor block: each slot's pieces, the worn one marked; the pick pending shown)
+        v->ar_on = 1;
+        for (int a = 0; a < 3; a++) {
+            int n = GS.an[a] < CP_AR_MAX ? GS.an[a] : CP_AR_MAX;
+            v->ar_n[a] = n, v->ar_unk[a] = GS.aunk[a];
+            for (int k = 0; k < n; k++) {
+                v->ar_item[a][k] = (uint64_t)GS.al[a][k].idx, v->ar_def[a][k] = (uint8_t)(GS.al[a][k].def > 255 ? 255 : GS.al[a][k].def);
+                v->ar_eq[a][k] = GS.al[a][k].eq;
+                snprintf(v->ar_name[a][k], sizeof v->ar_name[a][k], "%s", GS.al[a][k].name);
+                snprintf(v->ar_actor[a][k], sizeof v->ar_actor[a][k], "%s", GS.al[a][k].actor);
+            }
+            if (GO.aidx[a] == -2) snprintf(v->arm_name[a], sizeof v->arm_name[a], "None"), v->arm_def[a] = 0;
+            for (int k = 0; GO.aidx[a] != -1 && k < n; k++) {
+                v->ar_eq[a][k] = v->ar_item[a][k] == (uint64_t)GO.aidx[a];
+                if (v->ar_eq[a][k]) snprintf(v->arm_name[a], sizeof v->arm_name[a], "%s", v->ar_name[a][k]), v->arm_def[a] = v->ar_def[a][k];
+            }
+        }
     }
+    for (int a = 0; a < 3; a++) sum += v->arm_def[a];
     v->st[0].def += sum + gr_shield_bonus();   // (LoK: level Def + the worn armour (shown: TotK applies it) + shielddef)
     v->wpn_on = g_wpn_on && g_gr_base && GS.has_wpn, v->wpn_use = g_wpn_use != 0;
     v->wpn_name[0] = v->wpn_actor[0] = 0, v->wpn_atk = v->wpn_life = v->wpn_life_max = 0;
@@ -443,6 +525,25 @@ static int gr_pick(CpOut *out, CpVals *v) {
         } else GR_LOG("[shield] camp: Shield -> %s (already equipped)", k >= 0 ? v->sh_name[k] : "None");
         out->sh_set = 0;
     }
+    if (out->ar_set > 0 && out->ar_set <= 3 && v->ar_on) {   // (s323 armour: LoK camp_frame's eqarmor block, armor_equip_ask(4 + slot, ...))
+        int a = out->ar_set - 1, k = out->ar_idx, cur = -1;
+        for (int j = 0; j < v->ar_n[a]; j++) if (v->ar_eq[a][j]) cur = j;
+        bool worn = strcmp(v->arm_name[a], "None") != 0;
+        if (k >= v->ar_n[a] || k < -1) refused = 1, GR_LOG("[armor] camp: %s row: a bad entry %d refused", GR_ASLOT[a], k);
+        else if (k >= 0 && k == cur) GR_LOG("[armor] camp: %s -> %s (already worn)", GR_ASLOT[a], v->ar_name[a][k]);
+        else if (k < 0 && !worn) GR_LOG("[armor] camp: %s -> None (nothing worn)", GR_ASLOT[a]);
+        else if (k < 0 && v->ar_unk[a]) {   // (LoK s288: the page refuses it first)
+            refused = 1;
+            GR_LOG("[armor] camp: %s None refused: the worn piece is not in the list (take it off in TotK's own menu)", GR_ASLOT[a]);
+        } else {
+            if (k >= 0) gr_equip_ask(4 + a, (int)v->ar_item[a][k], v->ar_actor[a][k], v->ar_name[a][k]);
+            else gr_equip_ask(4 + a, -1, "", "None");
+            int r = gr_req_tick(&GQA[a], true);
+            if (r != 1 && r != -1) refused = 1;
+            else GR_LOG("[armor] camp: %s -> %s (Defense %d)", GR_ASLOT[a], k >= 0 ? v->ar_name[a][k] : "None", k >= 0 ? v->ar_def[a][k] : 0);
+        }
+        out->ar_set = 0;
+    }
     if (out->ar_set) GR_LOG("[armor] camp: armor slot %d refused (shown only)", out->ar_set - 1), out->ar_set = 0, refused = 1;
     return refused;
 }
@@ -460,7 +561,8 @@ static bool gr_camp_out(CpOut *out) {
 }
 // the camp hooks on (gear_init; the host test): the Shield row, the Armor rows (CpVals.arm_n), the tab with TOTK_SORA_WPN
 static void gr_camp_hooks(void) {
-    g_eqshield = 1, g_eqarmor = 0;   // (camp_init set the BotW parts off; eqarmor 0 = LoK's s120 show-only rows)
+    g_eqshield = 1, g_eqarmor = g_gr_eqarm != 0;   // (camp_init set the BotW parts off; eqarmor 0 = LoK's s120 show-only rows; s323 armour:
+                                                   // 1 = the pickers, but only when gr_arm_can(): CpVals.ar_on)
     g_eqtabs = g_wpn_on;
     g_tc_gear_on = gr_camp_on, g_tc_gear_vals = gr_camp_vals, g_tc_gear_out = gr_camp_out;
 }
@@ -614,7 +716,7 @@ static void gr_test_init(void) {
     for (const char *p = e; p && *p && g_ngrt < 4;) {
         char *end;
         double t = strtod(p, &end);
-        if (end == p || *end != ':' || (end[1] != 'w' && end[1] != 's')) break;
+        if (end == p || *end != ':' || !end[1] || !strchr("wshbl", end[1])) break;   // (s323 armour: h / b / l = Head / Body / Legs)
         g_grt[g_ngrt].t = t, g_grt[g_ngrt].kind = end[1], g_grt[g_ngrt].idx = (int)strtol(end + 2, &end, 10), g_ngrt++;
         p = *end == ',' ? end + 1 : end;
     }
@@ -633,20 +735,31 @@ static void gr_test_tick(void) {
         if (g_grt[i].kind == 'w') {
             for (int k = 0; k < TC.v.bw_n && n < 0; k++) n = TC.v.bw_item[k] == (uint64_t)g_grt[i].idx ? k : -1;
             out.wpn_set = 1, out.bw_pick = n + 1;
-        } else {
+        } else if (g_grt[i].kind == 's') {
             for (int k = 0; k < TC.v.sh_n && n < 0; k++) n = TC.v.sh_item[k] == (uint64_t)g_grt[i].idx ? k : -1;
             out.sh_set = 1, out.sh_idx = n;
+        } else {   // (s323 armour)
+            int a = g_grt[i].kind == 'h' ? 0 : g_grt[i].kind == 'b' ? 1 : 2;
+            for (int k = 0; k < TC.v.ar_n[a] && n < 0; k++) n = TC.v.ar_item[a][k] == (uint64_t)g_grt[i].idx ? k : -1;
+            out.ar_set = a + 1, out.ar_idx = n;
         }
         char rows[400];
         int k = 0;
         rows[0] = 0;
-        for (int j = 0; j < TC.v.bw_n && k < 300; j++)
+        for (int j = 0; !out.ar_set && j < TC.v.bw_n && k < 300; j++)   // (s323 armour: an armour pick lists only its slot's rows)
             k += snprintf(rows + k, sizeof rows - (size_t)k, " w%d %s%s", (int)TC.v.bw_item[j], TC.v.bw_actor[j], TC.v.bw_eq[j] ? "*" : "");
-        for (int j = 0; j < TC.v.sh_n && k < 300; j++)
+        for (int j = 0; !out.ar_set && j < TC.v.sh_n && k < 300; j++)
             k += snprintf(rows + k, sizeof rows - (size_t)k, " s%d %s%s", (int)TC.v.sh_item[j], TC.v.sh_actor[j], j == TC.v.sh_cur ? "*" : "");
-        LOG("gear TEST AID: world %.2f s: the KH2 page picks %s pouch entry %d (row %d of %d); rows (* = equipped):%s", t,
-            g_grt[i].kind == 'w' ? "TotK Weapons tab" : "Shield row", g_grt[i].idx, n, g_grt[i].kind == 'w' ? TC.v.bw_n : TC.v.sh_n, rows);
-        if (n >= 0 || (g_grt[i].kind == 's' && g_grt[i].idx < 0)) gr_camp_out(&out), g_grt_dump_at = t + 2;   // (s321 polish: s-1 = None)
+        if (out.ar_set)
+            for (int j = 0; j < TC.v.ar_n[out.ar_set - 1] && k < 300; j++)
+                k += snprintf(rows + k, sizeof rows - (size_t)k, " %c%d %s%s", g_grt[i].kind, (int)TC.v.ar_item[out.ar_set - 1][j], TC.v.ar_actor[out.ar_set - 1][j],
+                              TC.v.ar_eq[out.ar_set - 1][j] ? "*" : "");
+        LOG("gear TEST AID: world %.2f s: the KH2 page picks %s pouch entry %d (row %d of %d); rows (* = equipped):%s%s", t,
+            g_grt[i].kind == 'w' ? "TotK Weapons tab" : g_grt[i].kind == 's' ? "Shield row" : out.ar_set == 1 ? "Head row" : out.ar_set == 2 ? "Body row" : "Legs row",
+            g_grt[i].idx, n, g_grt[i].kind == 'w' ? TC.v.bw_n : g_grt[i].kind == 's' ? TC.v.sh_n : TC.v.ar_n[out.ar_set - 1], rows,
+            out.ar_set && !TC.v.ar_on ? " (the armour rows are show only: TOTK_SORA_EQ_ARMOR=0 or an old exe)" : "");
+        bool armour = out.ar_set != 0;   // (s323 armour: no gear-slot dump after an armour pick; the "[armor] worn" line shows it)
+        if (n >= 0 || (g_grt[i].kind != 'w' && g_grt[i].idx < 0)) gr_camp_out(&out), g_grt_dump_at = armour ? -1 : t + 2;   // (s321 polish: s-1 = None; s323: h/b/l-1)
         break;
     }
 #endif
@@ -659,6 +772,7 @@ static void gear_init(void) {
     if ((e = sora_totk_cfg("TOTK_SORA_WPACE")) && *e) g_wpace = atoi(e) < 1 ? 1 : atoi(e) > 400 ? 400 : atoi(e);
     if ((e = sora_totk_cfg("TOTK_SORA_WPNFAKE")) && *e) g_wpn_fake = atoi(e);
     if ((e = sora_totk_cfg("TOTK_SORA_GEAR_LOG")) && *e) g_gr_log = *e == '1';
+    if ((e = sora_totk_cfg("TOTK_SORA_EQ_ARMOR")) && *e) g_gr_eqarm = *e == '1';   // (s323 armour)
     if (!g_gr_on) { LOG("gear off (TOTK_SORA_GEAR=1 = Link's TotK armour / shield / weapons on KH2's Equipment page)"); return; }
     HMODULE exe = GetModuleHandleA(NULL);
     GX.gdm = (uint64_t (*)(void))(void *)GetProcAddress(exe, "sora_totk_gdm");
@@ -672,6 +786,8 @@ static void gear_init(void) {
     if (g_wpn_on) g_hit_wpn_reach = gr_hit_reach, g_hit_wpn_dmg = gr_hit_dmg, tl_extra_add("wpnuse", gr_sc_out, gr_sc_in);
     g_gr_equip = (GrEquipFn)(void *)GetProcAddress(exe, "sora_totk_pouch_equip"), g_gr_io = &g_gx_io;   // (s321 bstance)
     g_gr_unequip = (GrUnequipFn)(void *)GetProcAddress(exe, "sora_totk_pouch_unequip");   // (s321 polish)
+    int (*caps)(void) = (int (*)(void))(void *)GetProcAddress(exe, "sora_totk_pouch_caps");   // (s323 armour)
+    if (caps) g_gr_caps = caps();
     if ((e = sora_totk_cfg("TOTK_SORA_UNEQUIP_HAND")) && *e) g_gr_unhand = *e != '0';
     gr_test_init();
     LOG("gear ON: %s (%d weapons, %d shields, %d armour pieces, %d fuse materials); Armor rows + Shield row, shield Def %s, "
@@ -683,13 +799,16 @@ static void gear_init(void) {
     LOG("[shield] Shield row None from the KH2 menu: %s", g_gr_unequip ? (g_gr_unhand ? "ON (TotK's own pouch unequip + Link's EquipmentUser lets go of slot 4)"
                                                                        : "ON (TotK's own pouch unequip, as its pause menu)")
                                                          : "off: this exe has no sora_totk_pouch_unequip (NEEDS EXE RELINK): None is refused");
+    LOG("[armor] wear / take off from the KH2 menu (LoK eqarmor): %s", gr_arm_can() ? "ON (the Head / Body / Legs pickers, None first; TotK's own armour equip + per-slot take-off)"
+                                                                     : !g_gr_eqarm ? "off (TOTK_SORA_EQ_ARMOR=1): the Armor rows are show only"
+                                                                                   : "off: this exe has no armour equip (sora_totk_pouch_caps, NEEDS EXE RELINK): the Armor rows are show only");
 }
 
 // every player update in the world (game thread): the snapshot every 250 ms, the change lines
 static void gear_tick(bool world) {
     if (!g_gr_on || !world) return;
     static double next;
-    if (GQ.on && gx_bind()) gr_equip_tick(false);   // (s321 bstance: a KH2 menu pick the paused menu could not equip yet, LoK wpn_tick)
+    if (gr_reqs_on() && gx_bind()) gr_reqs_tick();   // (s321 bstance: a KH2 menu pick the paused menu could not equip yet, LoK wpn_tick; s323: + the armour rows)
     gr_test_tick();                                  // (s321 bstance: TEST AID, off by default)
     if (g_gr_refresh_now) g_gr_refresh_now = false, next = 0;
     double now = qpc_ms();

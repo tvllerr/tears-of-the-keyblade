@@ -42,7 +42,7 @@ static DWORD t_getenv(LPCSTR n, LPSTR b, DWORD sz) { (void)n; size_t k = strlen(
 #define SetEnvironmentVariableA t_setenv
 #define GetEnvironmentVariableA t_getenv
 typedef struct { uint64_t actor; uint32_t id; int32_t state; float pos[3]; float dist; int32_t life, max_life; char name[48]; } SoraTotkEnemy;
-typedef struct { uint64_t actor; uint32_t id; int32_t max_life; uint8_t kh_level; } SlCredit;
+typedef struct { uint64_t actor; uint32_t id; int32_t max_life; uint8_t kh_level, tab, pct, flags; uint16_t exp; } SlCredit;   // (s323 worldlv: + tab / pct / flags / exp)
 static SlCredit g_cr;
 static const SlCredit *sl_credit(const SoraTotkEnemy *e) { g_cr.actor = e->actor, g_cr.id = e->id; return &g_cr; }
 static double g_now;

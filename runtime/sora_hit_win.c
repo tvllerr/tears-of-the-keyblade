@@ -46,6 +46,8 @@ typedef struct {
     int32_t damage, type, intensity;
     float pos[3], dir[3];
     unsigned stamp;
+    uint64_t attrs;   // (s323 worldobj, sora_totk_hit2) info +0x68 DamageAttributes mask; 0 = none (sora_totk_hit)
+    uint32_t elem;    // (s323 worldobj, sora_totk_hit2) info +0x70 element bits; 0 = none (sora_totk_hit)
 } Hit;
 
 static SRWLOCK g_lock = SRWLOCK_INIT;
@@ -93,8 +95,48 @@ static void watch_after(uint64_t lc) {
 // main+0x36515f3), damage in life points (an enemy's own units; Link's are quarter hearts). pos = the hit point (GUESS:
 // info +0x38), dir = the hit direction (GUESS: info +0x50); either may be NULL (0 = not given). Returns 1 when queued,
 // 0 when the queue is full or the actor is not live. Any thread; delivered in the target's next Life job.
-SORA_API int sora_totk_hit(uint64_t actor, uint32_t id, int damage, int type, int intensity, const float pos[3],
-                           const float dir[3]) {
+// (s324 wake round 2, set sorafull, page +0xf10) the actors the per-actor calc main+0x41bb20 must run in full although
+// their actor+0x3fc bits 0..1 ask for the reduced path main+0x41cab0 (no Life update there): Sora's world-object
+// targets, from the hit's queueing until FULL_KEEP player updates after its delivery (the reaction / fall / break).
+#define HOST_SORA_FULL (RT_PATCH_PAGE + 0xf10)
+#define FULL_SLOTS 8
+#define FULL_KEEP 90
+static _Atomic uint64_t g_fa[FULL_SLOTS];
+static atomic_uint g_fu[FULL_SLOTS];   // until (sora_totk_updates)
+static atomic_int g_fon;               // 0 = no actor ever marked (the hook only loads)
+static void full_mark(uint64_t actor, unsigned until) {
+    unsigned now = sora_totk_updates();
+    int pick = -1;
+    for (int i = 0; i < FULL_SLOTS; i++) {
+        uint64_t a = atomic_load(&g_fa[i]);
+        if (a == actor) { pick = i; break; }
+        if (pick < 0 && (!a || (int)(atomic_load(&g_fu[i]) - now) < 0)) pick = i;
+    }
+    if (pick < 0) return;
+    atomic_store(&g_fu[pick], until);
+    atomic_store(&g_fa[pick], actor);
+    atomic_store_explicit(&g_fon, 1, memory_order_release);
+}
+static void sora_full_hook(Cpu *c) {
+    uint64_t a = c->x[9];
+    uint32_t b = *(const volatile uint8_t *)(uintptr_t)(a + 0x3fc);   // (the replaced ldrb w9, [x9, #0x3fc])
+    if ((b & 3) && atomic_load_explicit(&g_fon, memory_order_acquire)) {
+        unsigned now = sora_totk_updates();
+        for (int i = 0; i < FULL_SLOTS; i++)
+            if (atomic_load_explicit(&g_fa[i], memory_order_relaxed) == a && (int)(atomic_load(&g_fu[i]) - now) >= 0) {
+                if (g_diag) {
+                    static uint64_t last;
+                    if (last != a) last = a, rt_logf("[sora-full] actor 0x%llx +0x3fc %#x: full calc (bits 0..1 cleared)\n",
+                                                     (unsigned long long)a, b);
+                }
+                b &= ~3u;
+                break;
+            }
+    }
+    c->x[9] = b;
+}
+static int hit_queue(uint64_t actor, uint32_t id, int damage, int type, int intensity, const float pos[3],
+                     const float dir[3], uint64_t attrs, uint32_t elem) {
     if (!readable(actor + 0x10, 0x18) || q32(actor + 0x10) != id || q32(actor + 0x24) - 7u < 5u) return 0;
     if (damage <= 0 || type <= 0 || type > 31) return 0;
     unsigned now = sora_totk_updates();
@@ -110,10 +152,27 @@ SORA_API int sora_totk_hit(uint64_t actor, uint32_t id, int damage, int type, in
         h->actor = actor, h->id = id, h->damage = damage, h->type = type, h->intensity = intensity, h->stamp = now;
         if (pos) memcpy(h->pos, pos, sizeof h->pos);
         if (dir) memcpy(h->dir, dir, sizeof h->dir);
+        h->attrs = attrs, h->elem = elem;
     }
     atomic_store(&g_n, n);
     ReleaseSRWLockExclusive(&g_lock);
+    if (ok && (q32(actor + 0x3fc) & 3)) full_mark(actor, now + KEEP_UPDATES + 1);
     return ok;
+}
+SORA_API int sora_totk_hit(uint64_t actor, uint32_t id, int damage, int type, int intensity, const float pos[3],
+                           const float dir[3]) {
+    return hit_queue(actor, id, damage, type, intensity, pos, dir, 0, 0);
+}
+// (s323 worldobj, D:/SoraBotW/recon/s323/S323_HELPER_WORLDRECON.md section 0) sora_totk_hit with the two info fields the
+// game's own hit records carry and sora_totk_hit leaves 0: attrs = the u64 DamageAttributes mask at info +0x68 (bit =
+// the enum index, text main+0x3665d80: Sharp 19, Sweep 20, TreeCut 22, EnviromentDestruction 36; VERIFIED static: the
+// record builder main+0x1cd263c fills it from the record's +0x1b0) and elem = the element bits at info +0x70 (Fire 1,
+// Ice 2, Electric 4, Water 0x10; same function). A standing tree's damage rule NullifyDamageOutsideSettings (romfs) only
+// lets a hit through with Sharp + Sweep (below 2.3 m), TreeCut, a Bomb or EnviromentDestruction. attrs 0 + elem 0 =
+// exactly sora_totk_hit. Same returns as sora_totk_hit. Read by tools/sora/driver/sora_totk_world.h by name.
+SORA_API int sora_totk_hit2(uint64_t actor, uint32_t id, int damage, int type, int intensity, uint64_t attrs, uint32_t elem,
+                            const float pos[3], const float dir[3]) {
+    return hit_queue(actor, id, damage, type, intensity, pos, dir, attrs, elem);
 }
 
 // The pool unit of a proc (the ActorLink's +8; valid when unit+0x48 == id, main+0x1b2f20).
@@ -148,6 +207,8 @@ static void deliver(Cpu *c, uint64_t lc, const Hit *h) {
     memcpy(I + 0x50, h->dir, 12);                      // record +0x4c (GUESS direction)
     *(int32_t *)(I + 0x5c) = h->intensity;             // record +0x91
     *(uint32_t *)(I + 0x60) = 1u << h->type;           // record +0x90 as a mask
+    *(uint64_t *)(I + 0x68) = h->attrs;                // (s323 worldobj) DamageAttributes mask (0 = sora_totk_hit's)
+    *(uint32_t *)(I + 0x70) = h->elem;                 // (s323 worldobj) element bits (0 = sora_totk_hit's)
     *(int32_t *)(I + 0x78) = h->type;                  // record +0x90
     *(uint32_t *)(I + 0xb0) = 0x7fc00000;              // NaN = not given (the damage step's default)
     *(uint32_t *)(I + 0xbc) = 0x7fc00000;
@@ -173,9 +234,9 @@ static void deliver(Cpu *c, uint64_t lc, const Hit *h) {
         LONG v;
         do v = *w; while (InterlockedCompareExchange(w, (v & ~6) | 4, v) != v);
     }
-    rt_logf("[sora-hit] actor 0x%llx id 0x%x: %d damage type %d intensity %d -> calc sum %d state %u\n",
+    rt_logf("[sora-hit] actor 0x%llx id 0x%x: %d damage type %d intensity %d -> calc sum %d state %u%s\n",
             (unsigned long long)h->actor, h->id, h->damage, h->type, h->intensity, (int32_t)q32(lc + 0x1a8),
-            q32(lc + 0x250) >> 16 & 0xff);
+            q32(lc + 0x250) >> 16 & 0xff, h->attrs || h->elem ? " (hit2: attrs / elem set)" : "");
     memcpy(c, &save, offsetof(Cpu, tpidr));
 }
 
@@ -404,6 +465,77 @@ static void hurt_scale(uint64_t lc) {
             (int32_t)q32(lc + 0x1a8), (int32_t)q32(lc + 0x1230), pct, (int32_t)q32(q64(lc + 0x1830) + 8));
 }
 
+// (s324 wake, D:/SoraBotW/recon/s324/S324_HELPER_WAKE.md) Waking a sleeping world actor (a tree, a sign: out of every
+// calc job list, its +0x5b4 frozen, so a queued hit goes stale). The actor is a BaseProc: +0x24 state (4 calc, 5 asleep
+// with reasons, 6 paused, 7..11 going away), +0x28 request word (bit 17 delete, 21 sleep, 22 wake, bits 11..16 sleep
+// reasons). The game's own "clear sleep reasons" main+0x1b4884(proc, mask) (VERIFIED static: clears mask << 11; state 5
+// with none left -> wake request + the BaseProcMgr state-update list; locks its recursive mutex mgr+0x3a0 off the manager's
+// threads; the game calls it from inside calc jobs, e.g. main+0x63a590 from job main+0x1951660). The next state update
+// (main+0x54cb00) runs onWake, sets state 4 and adds the jobs back. sora_totk_wake only queues; the sorahit hook (a guest
+// job thread) makes the call. Never called = this hook does one atomic load more and nothing else.
+#define FN_PROC_WAKE (MAIN + 0x1b4884)
+#define WAKE_SLOTS 8
+typedef struct {
+    uint64_t actor;
+    uint32_t id;
+    atomic_int st;   // 0 free, 1 queued, 2 being done, 3 being filled
+} Wake;
+static Wake g_wq[WAKE_SLOTS];
+static atomic_int g_wn;
+// 1 = queued, 0 = nothing to do (awake, or no sleep reason), -1 = not live (id / going away / delete request),
+// -2 = another non-calc state (6 paused etc., not handled), -3 = queue full. Any thread.
+SORA_API int sora_totk_wake(uint64_t actor, uint32_t id) {
+    if (!readable(actor + 0x10, 0x20) || q32(actor + 0x10) != id) return -1;
+    uint32_t st = q32(actor + 0x24), fl = q32(actor + 0x28);
+    if (st - 7u < 5u || (fl >> 17 & 1)) return -1;
+    if (st == 4) return 0;
+    if (st != 5) return -2;
+    if (!((fl >> 11) & 0x3f) || (fl >> 22 & 1)) return 0;   // no reason left / a wake already requested
+    for (int i = 0; i < WAKE_SLOTS; i++)   // already queued
+        if (atomic_load(&g_wq[i].st) == 1 && g_wq[i].actor == actor && g_wq[i].id == id) return 1;
+    for (int i = 0; i < WAKE_SLOTS; i++) {
+        int exp = 0;
+        if (!atomic_compare_exchange_strong(&g_wq[i].st, &exp, 3)) continue;
+        g_wq[i].actor = actor, g_wq[i].id = id;
+        atomic_fetch_add(&g_wn, 1);
+        atomic_store_explicit(&g_wq[i].st, 1, memory_order_release);
+        return 1;
+    }
+    return -3;
+}
+// TEST AID: the BaseProc words out[0] +0x24 state, [1] +0x28 flags, [2] +0x2c, [3] +0x444, [4] +0x3fc, [5] +0x5b4.
+// 1 = read, 0 = not readable.
+SORA_API int sora_totk_proc_words(uint64_t actor, uint32_t out[6]) {
+    static const uint32_t off[6] = {0x24, 0x28, 0x2c, 0x444, 0x3fc, 0x5b4};
+    if (!out || !readable(actor, 0x5b8)) return 0;
+    for (int i = 0; i < 6; i++) out[i] = q32(actor + off[i]);
+    return 1;
+}
+static void wake_run(Cpu *c) {
+    for (int i = 0; i < WAKE_SLOTS; i++) {
+        int exp = 1;
+        if (!atomic_compare_exchange_strong(&g_wq[i].st, &exp, 2)) continue;
+        uint64_t a = g_wq[i].actor;
+        uint32_t id = g_wq[i].id;
+        if (readable(a + 0x10, 0x20) && q32(a + 0x10) == id) {
+            uint32_t st = q32(a + 0x24), fl = q32(a + 0x28), mask = (fl >> 11) & 0x3f;
+            if (st == 5 && !(fl >> 17 & 1) && mask) {
+                Cpu save;
+                memcpy(&save, c, offsetof(Cpu, tpidr));   // x0..x30, sp, pc, nzcv (as deliver)
+                c->sp = ((c->sp - 0x400) & ~15ull) - 0x100;
+                uint64_t r = rt_call(c, FN_PROC_WAKE, 2, a, (uint64_t)mask);
+                memcpy(c, &save, offsetof(Cpu, tpidr));
+                rt_logf("[sora-wake] actor 0x%llx id %u state 5 flags 0x%x mask 0x%x -> %d (flags now 0x%x)\n",
+                        (unsigned long long)a, id, fl, mask, (int)(r & 1), q32(a + 0x28));
+            } else {
+                rt_logf("[sora-wake] actor 0x%llx id %u: no call (state %u flags 0x%x)\n", (unsigned long long)a, id, st, fl);
+            }
+        }
+        atomic_fetch_sub(&g_wn, 1);
+        atomic_store_explicit(&g_wq[i].st, 0, memory_order_release);
+    }
+}
+
 static void sora_hit_hook(Cpu *c) {
     unsigned seen = atomic_fetch_add_explicit(&g_calls, 1, memory_order_relaxed);
     if (!seen) {
@@ -422,6 +554,7 @@ static void sora_hit_hook(Cpu *c) {
     if (g_guard_drop) guard_drop(c, c->x[0]);
     hurt_scale(c->x[0]);   // (s322 hurtdef: KH2 Defense on Link's incoming damage, LoK; pct 100 = returns at once, as before)
     survive_clamp(c, c->x[0]);   // (s320 chestabil: Second Chance / Once More; mask 0 = returns at once, as before)
+    if (atomic_load_explicit(&g_wn, memory_order_acquire)) wake_run(c);   // (s324 wake: nothing queued = skipped)
     if (!atomic_load_explicit(&g_n, memory_order_acquire)) return;
     uint64_t lc = c->x[0], actor = q64(lc + 0x18), comps = actor ? q64(actor + 0x228) : 0;
     if (!comps || q64(comps + 0x2f8) != lc) return;
@@ -464,6 +597,10 @@ static void sora_hit_hook(Cpu *c) {
     if (got && g_hitlog)   // follow this actor's next Life updates (watch_after)
         g_w_life = (int32_t)q32(q64(lc + 0x1830) + 8), g_w_verb = actor_verb(actor), g_w_left = WATCH_UPDATES, g_w_lc = lc;
     for (int i = 0; i < got; i++) deliver(c, lc, &mine[i]);
+    if (got && atomic_load_explicit(&g_fon, memory_order_acquire)) {   // (s324 sorafull: keep it in full calc a while)
+        for (int i = 0; i < FULL_SLOTS; i++)
+            if (atomic_load(&g_fa[i]) == actor) { full_mark(actor, now + FULL_KEEP); break; }
+    }
 }
 
 __attribute__((constructor)) static void sora_hit_register(void) {
@@ -476,6 +613,7 @@ __attribute__((constructor)) static void sora_hit_register(void) {
     g_guard_drop = !(GetEnvironmentVariableA("TOTK_SORA_GUARD_DROP", v, sizeof v) && v[0] == '0');   // default ON since s320 (check PASS)
     if (g_guard_drop) rt_logf("[sora-guard] TOTK_SORA_GUARD_DROP=1: a guarded hit on Link is dropped before his Life update\n");
     rt_register_host(HOST_SORA_HIT, sora_hit_hook);
+    rt_register_host(HOST_SORA_FULL, sora_full_hook);
 }
 
 #endif

@@ -34,7 +34,7 @@
 // whoever adds forms must refuse the throw in one), the duel (du_throw), the Limit fx toggle, live keys (env at start).
 //
 // Settings (sora_totk_cfg: env, else totk.ini without TOTK_), LoK's live keys as env:
-//   TOTK_SORA_KBTHROW=1 (default 0 until proven in Tears; LoK kbthrow)   _MP=<MP> (10)   _DMG=<% of Power> (50)
+//   TOTK_SORA_KBTHROW=1 (default 1 = LoK kbthrow; 0 = off)   _MP=<MP> (10)   _DMG=<% of Power> (50)
 //   _OUT=<KH frames out> (24)   _LOG=0 (1)   _AIM=0 (1: the camera's line, up / down too)   _CONE=<deg> (30)
 //   TOTK_SORA_FORMS_DIR (the installer's sora-data\forms; dev default D:/SoraBotW/data/forms)
 //   TOTK_SORA_PARAMS_DIR (the installer's sora-data\params; dev default D:/SoraBotW/data/params)

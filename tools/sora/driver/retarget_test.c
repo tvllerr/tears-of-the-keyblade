@@ -93,9 +93,11 @@ static int g_nglue;
     static bool name##_r;                                       \
     if (!name##_r) name##_r = true, g_glue[g_nglue++] = name##_glue;
 static void mimic_retarget_tail_new(float *g_mpose, float (*L)[3], float hu[3], float hl[3], int nb, bool form, MiS *mi) {
+    RagRig *rg = &g_mrig;   // (s324 mickey2: Sora's rig + ysc 1 when no guest rig is picked = the lines below as before)
+    float ysc = 1.0f;
 GLUEB(g_ret,
-    rgc_retarget(&g_mrig, (const float (*)[3])L, hu, hl, g_mpose, nb, form, 1.0f, MI.head_on, &MI.err, &MI.turn);   // (LoK rag_retarget_core, form: the blade on 86)
-    mimic_keyblade_hide(g_mpose, &g_mrig);
+    rgc_retarget(rg, (const float (*)[3])L, hu, hl, g_mpose, nb, form, ysc, MI.head_on, &MI.err, &MI.turn);   // (LoK rag_retarget_core, form: the blade on 86; s324 mickey2: a guest's rig + ysc)
+    mimic_keyblade_hide(g_mpose, rg);
     if (form) mimic_keyblade2_hide(g_mpose, SORA_RAG_BONES, nb);   // (LoK keyblade2_hide)
 )
 }

@@ -43,7 +43,9 @@ static DWORD t_getenv(LPCSTR n, LPSTR b, DWORD sz) { size_t k = strlen(g_envv[g_
 static const char *g_cfg_on, *g_cfg_fx, *g_cfg_first, *g_cfg_log, *g_cfg_fake, *g_cfg_file;
 static const char *sora_totk_cfg(const char *n) {
     return !strcmp(n, "TOTK_SORA_CHESTABIL") ? g_cfg_on : !strcmp(n, "TOTK_SORA_CHESTFX") ? g_cfg_fx : !strcmp(n, "TOTK_SORA_CHESTFIRST") ? g_cfg_first
-         : !strcmp(n, "TOTK_SORA_CHESTLOG") ? g_cfg_log : !strcmp(n, "TOTK_SORA_CHESTFAKE") ? g_cfg_fake : !strcmp(n, "TOTK_SORA_CHESTS_FILE") ? g_cfg_file : NULL;
+         : !strcmp(n, "TOTK_SORA_CHESTLOG") ? g_cfg_log : !strcmp(n, "TOTK_SORA_CHESTFAKE") ? g_cfg_fake : !strcmp(n, "TOTK_SORA_CHESTS_FILE") ? g_cfg_file
+         : !strcmp(n, "TOTK_SORA_CHESTSHRINE") ? "0"   // (s324 chests2: the pinned s320 file has no shrine chests; key off = it, exactly)
+         : NULL;
 }
 // the abilities (sora_totk_abil.h's part this header uses), rows from a MADE-UP bake
 #include "sora_abil.h"   // (LoK's, -DSORA_AB_RUNTIME: AB_TAB filled below)
@@ -236,16 +238,34 @@ static void core_tests(void) {
     CHECK(cac_fx_mask(ab_bit(1020)) == 2);
 }
 
-static char g_list_path[MAX_PATH];
-static void write_list(int n) {
-    char d[MAX_PATH];
-    GetTempPathA(sizeof d, d);
-    snprintf(g_list_path, sizeof g_list_path, "%stotk_chestabil_test_list.txt", d);
-    FILE *f = fopen(g_list_path, "wb");
+static char g_list_path[MAX_PATH], g_exe_list[MAX_PATH], g_exe_dirs[2][MAX_PATH];
+static void write_one(const char *path, int n) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
     fputs("# TKCH 1\r\n# a made-up list: hashes " "a000000000000000 + i\n", f);
     static const char *const A[] = {"Sky", "Surface", "Depths"};
     for (int i = 0; i < n; i++) fprintf(f, "%016llx\t%s\n", (unsigned long long)(HBASE + (uint64_t)i), A[i % 3]);
     fclose(f);
+}
+static void write_list(int n) {
+    char d[MAX_PATH];
+    GetTempPathA(sizeof d, d);
+    snprintf(g_list_path, sizeof g_list_path, "%stotk_chestabil_test_list.txt", d);
+    write_one(g_list_path, n);
+    // (s324 fixups) the missing-path scenarios fall back to <exe dir>/sora-data/world/totk_chests.txt, then to the dev copy
+    // D:/SoraBotW/data/world/totk_chests.txt: the same made-up list next to the test exe keeps the user's real list (166
+    // shrine rows since s324, which key CHESTSHRINE 0 leaves out and the s320 oracle counts) out of the differential
+    char exe[MAX_PATH];
+    DWORD k = GetModuleFileNameA(NULL, exe, sizeof exe);
+    char *s = k > 0 && k < sizeof exe ? strrchr(exe, '\\') : NULL, *s2 = k > 0 && k < sizeof exe ? strrchr(exe, '/') : NULL;
+    if (s2 > s) s = s2;
+    if (!s) return;
+    *s = 0;
+    snprintf(g_exe_dirs[0], sizeof g_exe_dirs[0], "%s/sora-data", exe);
+    snprintf(g_exe_dirs[1], sizeof g_exe_dirs[1], "%s/sora-data/world", exe);
+    CreateDirectoryA(g_exe_dirs[0], NULL), CreateDirectoryA(g_exe_dirs[1], NULL);
+    snprintf(g_exe_list, sizeof g_exe_list, "%s/totk_chests.txt", g_exe_dirs[1]);
+    write_one(g_exe_list, n);
 }
 
 static void differential(int scenarios) {
@@ -341,6 +361,7 @@ int main(int argc, char **argv) {
     core_tests();
     differential(argc > 1 ? atoi(argv[1]) : 300);
     remove(g_list_path);
+    if (*g_exe_list) remove(g_exe_list), RemoveDirectoryA(g_exe_dirs[1]), RemoveDirectoryA(g_exe_dirs[0]);
     printf("chestabil_test: %d/%d passed\n", runs - fails, runs);
     return fails ? 1 : 0;
 }

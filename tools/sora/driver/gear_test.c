@@ -147,6 +147,7 @@ static const char FX[] =
     "A\tTest_Helm\t0\t3\tTest Helm\n"
     "A\tTest_Mail\t1\t5\tTest Mail\n"
     "A\tTest_Boots\t2\t2\tTest Boots\n"
+    "A\tTest_Cap\t0\t1\tTest Cap\n"   // (s323 armour: a second head piece)
     "A\tTest_Bad\t7\t9\tBad Slot\n"
     "M\tTest_Rock\t6\t2\tTest Rock\n"
     "X\tjunk\n";
@@ -204,7 +205,7 @@ static void test_table(void) {
     CHECK(gt_parse(bad) == -1 && GT.nw == 0, "not TKGR 1: refused");
     CHECK(gt_parse(NULL) == -1, "no file: refused");
     CHECK(fx_load(), "fixture read");
-    CHECK(GT.nw == 6 && GT.ns == 2 && GT.na == 3 && GT.nm == 1, "rows W %d S %d A %d M %d (bad slot + junk dropped)", GT.nw, GT.ns, GT.na, GT.nm);
+    CHECK(GT.nw == 6 && GT.ns == 2 && GT.na == 4 && GT.nm == 1, "rows W %d S %d A %d M %d (bad slot + junk dropped)", GT.nw, GT.ns, GT.na, GT.nm);
     const GrWpn *w = gr_wpn("Test_Sword_A");
     CHECK(w && w->type == 0 && w->attack == 10 && w->life == 20 && w->mul == 100 && feq(w->zmin, -0.3f) && feq(w->zmax, 0.9f) && !w->kb &&
           !strcmp(w->name, "Test Sword A"), "CRLF row read (%s)", w ? w->name : "-");
@@ -495,13 +496,16 @@ static void test_no_wpn(void) {
 static int f_eq_ans, f_eq_calls, f_eq_type, f_eq_idx;
 static int f_equip(int type, int idx) {
     f_eq_calls++, f_eq_type = type, f_eq_idx = idx;
-    if (f_eq_ans == 1) p_i[type ? GP_SEQ : GP_WEQ][0] = idx;
+    if (f_eq_ans == 1 && type == 4) {   // (s323 armour: TotK picks the slot from the piece itself)
+        const GrArm *r = gr_arm(p_s[GP_ANAME][idx]);
+        if (r) p_i[GP_AHEAD + r->slot][0] = idx;
+    } else if (f_eq_ans == 1) p_i[type ? GP_SEQ : GP_WEQ][0] = idx;
     return f_eq_ans;
 }
 static int f_un_ans, f_un_calls, f_un_type, f_un_hand;
 static int f_unequip(int type, int hand) {
     f_un_calls++, f_un_type = type, f_un_hand = hand;
-    if (f_un_ans == 1) p_i[GP_SEQ][0] = -1;
+    if (f_un_ans == 1) p_i[type >= 4 && type <= 6 ? GP_AHEAD + type - 4 : GP_SEQ][0] = -1;
     return f_un_ans;
 }
 static void test_menu_equip(void) {
@@ -600,6 +604,133 @@ static void test_menu_equip(void) {
     kb_off();
 }
 
+// (s323 armour) LoK eqarmor: the Head / Body / Legs pickers wear a piece / take it off through the exe's armour equip
+// (sora_totk_pouch_equip(4, entry), sora_totk_pouch_unequip(4 + slot)); key TOTK_SORA_EQ_ARMOR + the exe's caps
+static void test_menu_armour(void) {
+    kb_fixture();
+    kb_on();
+    reset(true);
+    gear_reset(1, 1, 1);
+    pouch_std();
+    arm(3, "Test_Cap");
+    // key off: no list reads, show only (as before)
+    g_gr_eqarm = 0;
+    gr_refresh(&FIO);
+    gr_camp_hooks();
+    tc_vals(&TC.v, &TC.snap);
+    CHECK(GS.an[0] == 0 && !TC.v.ar_on && g_eqarmor == 0 && TC.v.arm_n == 3 && TC.v.st[0].def == 8, "key off: no lists, show only (Def %d: no snapshot yet = level Def 0)", TC.v.st[0].def);
+    g_gr_eqarm = 1, g_gr_caps = 0x0b | 0x08 << 8;   // an exe without the armour caps
+    g_gr_equip = f_equip, g_gr_unequip = f_unequip, g_gr_io = &FIO, f_eq_ans = 1, f_un_ans = 1, f_eq_calls = f_un_calls = 0;
+    gr_refresh(&FIO);
+    CHECK(GS.an[0] == 2 && GS.an[1] == 1 && GS.an[2] == 1 && GS.al[0][0].idx == 1 && GS.al[0][0].eq && GS.al[0][1].idx == 3 &&
+          !GS.al[0][1].eq && !GS.al[1][0].eq && GS.al[2][0].eq && !GS.aunk[0] && !GS.aunk[1] && !GS.aunk[2],
+          "lists: head Helm* Cap, body Mail, legs Boots* (%d %d %d)", GS.an[0], GS.an[1], GS.an[2]);
+    gr_camp_hooks();
+    tc_vals(&TC.v, &TC.snap);
+    CHECK(!TC.v.ar_on && g_eqarmor == 1, "an exe without the armour caps: show only");
+    g_gr_caps = 0x1b | 0x78 << 8;
+    tc_vals(&TC.v, &TC.snap);
+    CHECK(TC.v.ar_on && TC.v.ar_n[0] == 2 && TC.v.ar_eq[0][0] && !TC.v.ar_eq[0][1] && TC.v.ar_def[0][1] == 1 && TC.v.ar_item[0][1] == 3 &&
+          !strcmp(TC.v.ar_name[0][1], "Test Cap") && !strcmp(TC.v.ar_actor[1][0], "Test_Mail") && TC.v.st[0].def == 8,
+          "caps: the pickers' values (Def %d)", TC.v.st[0].def);
+    page_to_equipment();
+    slot_to(CP_EQ_ARM + 0);
+    CHECK(TC.page.eq_slot == CP_EQ_ARM + 0, "on the Head row (%d)", TC.page.eq_slot);
+    pres(CP_BTN_A), pres_n(20);
+    CHECK(TC.page.sub == 2 && TC.page.eq_pick == CP_EQ_AR + 0, "head picker on the Helm (%d)", TC.page.eq_pick);
+    logs_clear();
+    pres(CP_BTN_DOWN), pres(CP_BTN_A), pres_n(20);   // the Cap (pouch entry 3)
+    CHECK(f_eq_calls == 1 && f_eq_type == 4 && f_eq_idx == 3 && strcmp(f_last_se, "error") && p_i[GP_AHEAD][0] == 3,
+          "the Cap: one equip call, type 4 entry 3 (calls %d type %d idx %d se %s)", f_eq_calls, f_eq_type, f_eq_idx, f_last_se);
+    CHECK(logged("[armor] eqarmor: Test Cap (Test_Cap, pouch entry 3) picked in the KH2 menu for the Head row") &&
+          logged("[armor] eqarmor: equip Test_Cap -> done (TotK's own calls)") && logged("[armor] camp: Head -> Test Cap (Defense 1)"), "the eqarmor log lines");
+    gr_refresh(&FIO), tc_vals(&TC.v, &TC.snap);
+    CHECK(!strcmp(GS.arm_actor[0], "Test_Cap") && TC.v.ar_eq[0][1] && !TC.v.ar_eq[0][0] && TC.v.st[0].def == 3 + 1 + 2 + 3,
+          "the pouch read: the Cap worn, Def 3 + 1 + 2 + shield 3 (%d)", TC.v.st[0].def);
+    // the same piece again: nothing to do
+    CpOut out;
+    memset(&out, 0, sizeof out);
+    out.ar_set = 1, out.ar_idx = 1, f_eq_calls = 0;
+    logs_clear();
+    gr_camp_out(&out);
+    CHECK(!f_eq_calls && out.se != CP_SE_ERROR && logged("Head -> Test Cap (already worn)"), "the worn piece again: no call");
+    // Legs None through the page: one unequip call type 6
+    if (TC.page.sub == 2) pres(CP_BTN_B), pres_n(20);
+    slot_to(CP_EQ_ARM + 2);
+    pres(CP_BTN_A), pres_n(20);
+    CHECK(TC.page.sub == 2 && TC.page.eq_pick == CP_EQ_AR + 0, "legs picker on the Boots (%d)", TC.page.eq_pick);
+    logs_clear();
+    pres(CP_BTN_UP), pres(CP_BTN_A), pres_n(20);
+    CHECK(f_un_calls == 1 && f_un_type == 6 && p_i[GP_ABOTTOM][0] == -1 && strcmp(f_last_se, "error") && logged("[armor] eqarmor: unequip (None) -> done"),
+          "Legs None: unequip call type 6 (calls %d type %d)", f_un_calls, f_un_type);
+    gr_refresh(&FIO), tc_vals(&TC.v, &TC.snap);
+    CHECK(!GS.arm_actor[2][0] && !strcmp(TC.v.arm_name[2], "None") && TC.v.st[0].def == 3 + 1 + 3, "the pouch read: no legs (Def %d)", TC.v.st[0].def);
+    // Legs None again: nothing worn, no call
+    memset(&out, 0, sizeof out);
+    out.ar_set = 3, out.ar_idx = -1, f_un_calls = 0;
+    logs_clear();
+    gr_camp_out(&out);
+    CHECK(!f_un_calls && out.se != CP_SE_ERROR && logged("Legs -> None (nothing worn)"), "None with nothing worn: no call");
+    // not now (the paused menu): pending, shown at once, done by the update's try
+    f_eq_ans = -1, f_eq_calls = 0;
+    memset(&out, 0, sizeof out);
+    out.ar_set = 2, out.ar_idx = 0;
+    logs_clear();
+    gr_camp_out(&out);
+    CHECK(GQA[1].on && GQA[1].type == 5 && !GQ.on && GO.aidx[1] == 0 && TC.v.ar_eq[1][0] && !strcmp(TC.v.arm_name[1], "Test Mail") && TC.v.st[0].def == 3 + 1 + 5 + 3 &&
+          out.se != CP_SE_ERROR && logged("not now (paused menu)"), "Body Mail not now: pending, the page shows it (Def %d)", TC.v.st[0].def);
+    gr_refresh(&FIO);
+    CHECK(GO.aidx[1] == 0, "a refresh while pending keeps the mark");
+    f_eq_ans = 1;
+    CHECK(gr_req_tick(&GQA[1], false) == 1 && !GQA[1].on && f_eq_type == 4 && p_i[GP_AUPPER][0] == 0, "the update's try: the Mail worn");
+    gr_refresh(&FIO);
+    CHECK(GO.aidx[1] == -1 && !strcmp(GS.arm_actor[1], "Test_Mail"), "marks back to the pouch's");
+    // TotK says no: refused, the page back to the real values
+    tc_vals(&TC.v, &TC.snap);
+    f_eq_ans = 0;
+    memset(&out, 0, sizeof out);
+    out.ar_set = 1, out.ar_idx = 0;
+    logs_clear();
+    gr_camp_out(&out);
+    CHECK(out.se == CP_SE_ERROR && GO.aidx[0] == -1 && TC.v.ar_eq[0][1] && !TC.v.ar_eq[0][0] && logged("TotK said no"), "TotK said no: refused, the page back");
+    // the entry changed since the pick: -3, no call
+    f_eq_ans = 1, f_eq_calls = 0;
+    gr_equip_ask(4, 1, "Test_Other", "Other");
+    CHECK(gr_req_tick(&GQA[0], false) == -3 && !f_eq_calls && GO.aidx[0] == -1, "entry changed: refused without a call");
+    // two rows picked in one paused visit (live s323 armmenu1: one shared request lost the Head pick): both kept, both applied
+    gr_refresh(&FIO), tc_vals(&TC.v, &TC.snap);
+    f_eq_ans = -1, f_un_ans = -1, f_eq_calls = f_un_calls = 0;
+    memset(&out, 0, sizeof out);
+    out.ar_set = 1, out.ar_idx = 0;   // the Helm
+    gr_camp_out(&out);
+    memset(&out, 0, sizeof out);
+    out.ar_set = 2, out.ar_idx = -1;  // Body None
+    gr_camp_out(&out);
+    CHECK(GQA[0].on && GQA[1].on && GO.aidx[0] == 1 && GO.aidx[1] == -2 && !strcmp(TC.v.arm_name[0], "Test Helm") && !strcmp(TC.v.arm_name[1], "None"),
+          "two rows pending, both shown (%s / %s)", TC.v.arm_name[0], TC.v.arm_name[1]);
+    f_eq_ans = 1, f_un_ans = 1;
+    gr_reqs_tick();
+    CHECK(!GQA[0].on && !GQA[1].on && p_i[GP_AHEAD][0] == 1 && p_i[GP_AUPPER][0] == -1 && f_un_type == 5, "the update: both applied");
+    gr_refresh(&FIO);
+    CHECK(!strcmp(GS.arm_actor[0], "Test_Helm") && !GS.arm_actor[1][0] && GO.aidx[0] == -1 && GO.aidx[1] == -1, "the pouch read: Helm, no body");
+    // a worn piece the table does not know: its None is refused (LoK s288), another piece still taken
+    arm(4, "Test_Unknown_Head"), p_i[GP_AHEAD][0] = 4;
+    gr_refresh(&FIO), tc_vals(&TC.v, &TC.snap);
+    CHECK(GS.aunk[0] && TC.v.ar_unk[0] && !strcmp(TC.v.arm_name[0], "Test_Unknown_Head"), "unknown worn head: ar_unk");
+    memset(&out, 0, sizeof out);
+    out.ar_set = 1, out.ar_idx = -1, f_un_calls = 0;
+    logs_clear();
+    gr_camp_out(&out);
+    CHECK(!f_un_calls && out.se == CP_SE_ERROR && logged("Head None refused"), "unknown worn head: None refused");
+    // (the TEST AID h / b / l picks go through gr_camp_out as above; it is game-side only, checked in the live run)
+    for (int i = 0; i < 300 && TC.page.state != CP_CLOSED; i++) camp_update(NULL);
+    g_gr_eqarm = GR_EQARM_DEFAULT, g_gr_caps = 0x0b | 0x08 << 8;
+    g_gr_equip = NULL, g_gr_unequip = NULL, g_gr_io = NULL;
+    g_tc_gear_on = NULL, g_tc_gear_vals = NULL, g_tc_gear_out = NULL;
+    g_eqtabs = g_eqarmor = g_eqshield = 0;
+    kb_off();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) g_seq_path = argv[1];
     if (getenv("CAMP_TEST_VERBOSE")) g_verbose = 1;
@@ -616,6 +747,7 @@ int main(int argc, char **argv) {
     test_off_page();
     test_no_wpn();
     test_menu_equip();
+    test_menu_armour();
     if (g_verbose) printf("  fakes: quads %d inject %#llx pad %d life %d\n", f_nquads, (unsigned long long)f_inj_mask, f_pad_calls, f_set_life);
     gt_free();
     printf("gear_test: %d passed, %d failed\n", g_pass, g_fail);

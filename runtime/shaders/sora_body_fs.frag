@@ -28,6 +28,16 @@
 // luminance step is Tears' (GUESS): LoK's light is Sora's whole light, here the probe's brightness stays.
 // (s321 ghost) k.y >= 2 = a ghost pass (sora_draw_win.c ghost_passes, BotW s48): the test above inverted (only the
 // fragments the scene depth hides; none without the scene depth), written at alpha k.y - 2.
+// (s323 fire, gap audit J1) LoK's firelight (sw-a41 runtime/sora_draw.c FRAG_SRC, "(firelight)"): one point light from the
+// DLL (sora_draw_point_light), pl0 = its place relative to the eye (+ q = relative to the feet, as v_p) + reach (m), pl1 =
+// rgb + strength (0 = none: nothing changes). LoK's formula on the lit colour: the texture colour times it is added,
+// fading (1 - d / reach)^2 and with the facing (wrapped: 0.3 on the far side). LoK adds in its target's sRGB codes; Tears
+// does the same on the picture-white-relative colour (encode, add, decode). LoK: only in the lit path, so here too.
+// (s323 fire, J2) LoK's flamefront ("(flamefront)"): up to two burning fires (ff0 / ff1: the flame's centre relative to the
+// eye + radius, 0 = none). Where such a flame is NEARER the camera than this pixel of the body and the pixel lies in the
+// flame's disc on screen, the flame's own pixels in the game's picture (scol, set 1 binding 3: sora_draw_win.c scol_copy;
+// bright and coloured: max above ff2.y, saturation 0.25..0.6) go back over him (the colour blended to the picture's, by
+// ff2.x). ff2.x = 0 (or no scene depth, or a ghost pass) = nothing changes. ff3 = the picture's rectangle in the target.
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in vec3 v_n;
 layout(location = 2) in vec3 v_p;
@@ -36,7 +46,9 @@ layout(set = 0, binding = 0) uniform sampler2D tex;
 layout(set = 1, binding = 0) uniform sampler2D zdepth;
 layout(set = 1, binding = 1) uniform sampler2D probe;
 layout(push_constant) uniform P { mat4 mvp; vec4 k, t, o, q; } pc;
-layout(set = 1, binding = 2) uniform U { vec4 zm, zl, cr, cu, cb, lp, lq, zs, s0, s1, s2, s3, s4, l0, l1, l2, l3; } u;   // (rev2 F3) per present
+layout(set = 1, binding = 2) uniform U { vec4 zm, zl, cr, cu, cb, lp, lq, zs, s0, s1, s2, s3, s4, l0, l1, l2, l3,
+                                         pl0, pl1, ff0, ff1, ff2, ff3; } u;   // (rev2 F3) per present; (s323 fire) pl*, ff*
+layout(set = 1, binding = 3) uniform sampler2D scol;   // (s323 fire) the game's picture (flamefront)
 
 vec3 srgb_decode(vec3 c) {
     return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045)));
@@ -51,6 +63,31 @@ vec3 probe_rgb(int x, int y) {
 }
 float probe_lum(int x, int y) {
     return dot(probe_rgb(x, y), vec3(0.2126, 0.7152, 0.0722)) / max(u.lq.w, 1e-3);
+}
+// (s323 fire, J2) LoK's flamefront: how much of the picture goes back over this pixel (0 = none), and the picture's colour
+// in the body's linear units (*sc)
+float flame_front(out vec3 sc) {
+    sc = vec3(0.0);
+    if (u.ff2.x <= 0.0 || pc.k.z < 0.5 || pc.k.y > 1.5) return 0.0;
+    float ze0 = 1.0 / gl_FragCoord.w, fa = 0.0;
+    for (int i = 0; i < 2; i++) {
+        vec4 ff = i == 0 ? u.ff0 : u.ff1;
+        if (ff.w <= 0.0) continue;
+        vec3 fp = ff.xyz + pc.q.xyz;   // (relative to the actor's feet, as pc.mvp takes)
+        vec4 cf = pc.mvp * vec4(fp, 1.0), ct = pc.mvp * vec4(fp + vec3(0.0, ff.w, 0.0), 1.0);
+        if (cf.w <= 0.05 || ct.w <= 0.05 || cf.w > ze0 - 0.15) continue;   // (the flame is not in front of this pixel)
+        vec2 sf = u.ff3.xy + (cf.xy / cf.w * 0.5 + 0.5) * u.ff3.zw, st = u.ff3.xy + (ct.xy / ct.w * 0.5 + 0.5) * u.ff3.zw;
+        float rp = max(length(st - sf), 1.0), dp = length(gl_FragCoord.xy - sf);
+        fa = max(fa, 1.0 - smoothstep(0.7, 1.15, dp / rp));
+    }
+    if (fa <= 0.0) return 0.0;
+    vec2 uv = (gl_FragCoord.xy - u.ff3.xy) / max(u.ff3.zw, vec2(1.0));
+    vec3 raw = max(textureLod(scol, uv, 0.0).rgb, vec3(0.0));
+    vec3 pic = u.lp.w > 0.5 ? srgb_decode(clamp(raw, 0.0, 1.0)) : raw / max(u.lq.w, 1e-3);   // (linear, the picture's white = 1)
+    vec3 c = clamp(srgb_encode(clamp(pic, 0.0, 1.0)), 0.0, 1.0);   // (LoK's test on the finished picture's codes: GUESS)
+    float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), sat = mx > 1e-3 ? (mx - mn) / mx : 0.0;
+    sc = clamp(pic, 0.0, 1.0) * pc.o.z;
+    return clamp(smoothstep(u.ff2.y, 1.0, mx) * smoothstep(0.25, 0.6, sat) * fa * u.ff2.x, 0.0, 1.0);
 }
 
 void main() {
@@ -71,7 +108,10 @@ void main() {
     if (pc.t.w > 0.0) rgb = mix(rgb, pc.t.rgb * (0.35 + 0.65 * dot(rgb, vec3(0.3, 0.59, 0.11))), pc.t.w * 0.85)
                             + pc.t.rgb * pc.t.w * 0.45;
     rgb = clamp(rgb, 0.0, 1.0);
+    vec3 fsc;
+    float ffa = flame_front(fsc);   // (s323 fire, J2) 0 = none: everything below as before
     if (pc.o.y < 0.5) {   // the step-4 look
+        if (ffa > 0.0) rgb = srgb_encode(mix(srgb_decode(rgb), fsc, ffa));
         if (pc.o.x > 0.5) rgb = srgb_decode(rgb);
         o = vec4(rgb, oa);
         return;
@@ -118,6 +158,15 @@ void main() {
         tint *= clamp(hue, vec3(0.0), vec3(2.0));
     }
     lin *= E * (u.lq.x * hemi + u.lq.y * h * h) * pc.o.z * tint;
+    if (u.pl1.w > 0.0) {   // (s323 fire, J1) LoK's firelight
+        vec3 lp = u.pl0.xyz + pc.q.xyz - v_p;
+        float dl = length(lp), at = clamp(1.0 - dl / max(u.pl0.w, 1e-3), 0.0, 1.0);
+        float nd = max(dot(N, lp / max(dl, 1e-4)), 0.0) * 0.7 + 0.3;
+        float wt = max(pc.o.z, 1e-3);
+        vec3 sv = srgb_encode(clamp(lin / wt, 0.0, 1.0)) + c.rgb * u.pl1.rgb * (u.pl1.w * at * at * nd);
+        lin = srgb_decode(clamp(sv, 0.0, 1.0)) * wt;
+    }
     lin = clamp(lin, 0.0, 1.0);
+    if (ffa > 0.0) lin = mix(lin, fsc, ffa);   // (s323 fire, J2) LoK: blend straight to the flame's colour
     o = vec4(pc.o.x > 0.5 ? lin : srgb_encode(lin), oa);
 }

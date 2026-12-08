@@ -171,6 +171,14 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
             raise SystemExit("mkzip: %s missing in %s" % (n, libs))
     if not os.path.isfile(dll):
         raise SystemExit("mkzip: no DLL %s" % dll)
+    text = None
+    if readme:              # (s320 tester) a plain-words note for the folder's top (in the manifest; check_content + kh2_lint see it)
+        if not readme.lower().endswith(".txt") or not os.path.isfile(readme):
+            raise SystemExit("mkzip: --readme %s is not a .txt file" % readme)
+        text = open(readme, encoding="utf-8").read().replace("@VERSION@", version)      # the one placeholder
+        todo = [ln for ln in text.splitlines() if "@TODO@" in ln]                         # (s324 relprep) a spot left to fill
+        if todo:            # (checked before anything is copied)
+            raise SystemExit("mkzip: --readme %s still has %d @TODO@ line(s), fill them first: %s" % (readme, len(todo), todo[0][:100]))
     os.makedirs(out, exist_ok=True)
     kit = os.path.join(out, "kit")
     copy_dir(os.path.join(repo, "recomp"), os.path.join(kit, "recomp"), lambda r: r.endswith((".py", ".txt")))
@@ -193,10 +201,7 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
             copy(os.path.join(repo, n), os.path.join(out, "LICENSES", dst))
     copy(os.path.join(HERE, "ui", "fonts", "FiraSans-OFL.txt"), os.path.join(out, "LICENSES", "FiraSans-OFL.txt"))
     copy_kh2(out, kh2kit, kh2src)
-    if readme:              # (s320 tester) a plain-words note for the folder's top (in the manifest; check_content + kh2_lint see it)
-        if not readme.lower().endswith(".txt") or not os.path.isfile(readme):
-            raise SystemExit("mkzip: --readme %s is not a .txt file" % readme)
-        text = open(readme, encoding="utf-8").read().replace("@VERSION@", version)      # the one placeholder
+    if readme:              # (the text was read + checked above)
         with open(os.path.join(out, os.path.basename(readme)), "w", encoding="utf-8", newline="\r\n") as f:
             f.write(text)                                                                 # CRLF: Notepad on any Windows
     files = {}

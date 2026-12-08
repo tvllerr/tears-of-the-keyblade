@@ -33,12 +33,12 @@ def test_full(base):
     c = ctx_for(root, totk, kairi, run, logs)
     c.progress = lambda p, f, t: prog.append((p, f))
     rec = kbuild.run_all(c)
-    assert rec["done"] and set(rec["steps"]) == {"sora", "lift", "compile", "game", "prompts", "shrines", "chests", "gear", "updrafts", "finish"}, rec
+    assert rec["done"] and set(rec["steps"]) == {"sora", "lift", "compile", "game", "prompts", "shrines", "chests", "gear", "updrafts", "enemies", "worldobj", "logo", "finish"}, rec
     assert fakes.digest(totk) == before_t, "the TotK Recomp install must never change"
     assert fakes.digest(kairi) == before_k, "the KINGDOM HEARTS folder must never change"
     # what the install made
     for n in ("totk.exe", "romfs-index.bin", "sora_mod.dll", "SDL3.dll", "libopus-0.dll", "nvngx_dlss.dll", "totk_xlate.exe",
-              "totk.ini", brand.LAUNCHER, brand.UPDATER, brand.UNINSTALLER, brand.RECORD,
+              "totk.ini", brand.LAUNCHER, brand.UPDATER, brand.UNINSTALLER, brand.RECORD, brand.BUGREPORT, brand.BUGREPORT_PS1,
               os.path.join("sora-data", "sora_model.bin"), os.path.join("sora-data", "sora_pose.bin"),
               os.path.join("sora-data", "sora_motion.bin"), os.path.join("sora-data", "sora_hits.bin"),
               os.path.join("sora-data", "sfx", "sfx.bin"), os.path.join("sora-data", "hud", "hud.bin"),
@@ -158,6 +158,7 @@ def test_full(base):
     assert not os.path.exists(os.path.join(root, "build-cache", "kh2bake")), "the bake's work files go with build-cache"
     assert os.path.isfile(os.path.join(root, "profile", "save", "slot0", "progress.sav")) and os.path.isfile(os.path.join(root, "totk.ini"))
     assert os.path.isfile(os.path.join(root, brand.UNINSTALLER)), "the running uninstaller .bat stays"
+    assert not os.path.exists(os.path.join(root, brand.BUGREPORT)) and not os.path.exists(os.path.join(root, brand.BUGREPORT_PS1))   # (s324 polish L1)
     assert os.path.isfile(os.path.join(root, "kit", "recomp", "gen.py")) and os.path.isfile(os.path.join(root, "manifest.json"))
     left = kbuild.read_record(root)      # (s319 rev2 N3) a small record stays: ours, uninstalled, not done
     assert left.get("release") == brand.APP_ID and left.get("uninstalled") and not left.get("done") and "steps" not in left, left

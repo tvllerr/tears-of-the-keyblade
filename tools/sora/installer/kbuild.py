@@ -37,6 +37,16 @@ install and the player's KINGDOM HEARTS folder are only read (Guard refuses any 
            romfs (updrafts.py, in this process, ~2 s) into <root>/sora-data/world/totk_updrafts.txt (Legend of Kairi's
            "updrafts v1" file): they lift Sora's KH2 glide as LoK's do (tools/sora/driver/sora_totk_updraft.h). A failure
            is logged and the install goes on (no column lifts then; pots on fire still do); the next Install tries again.
+  enemies  (s323 worldlv) TotK's enemies (life, DangerLevel, EnemyClass, English name), read from the player's own romfs
+           (enemies.py, in this process, ~2 s) into <root>/sora-data/world/totk_enemies.txt ("TKEN 1"): each enemy's KH2
+           level / HP% / EXP and the big ones' KH2 boss rows by Legend of Kairi's rules (tools/sora/driver/sora_totk_worldlv.h).
+           A failure is logged and the install goes on (every enemy then takes its level from its life, as before); the
+           next Install tries again.
+  worldobj (s323 worldobj) TotK's world objects the Keyblade breaks, fells, chops, sets off or flips (crates, pots, ore,
+           trees, trunks, explosive barrels, hit switches: life + damage rates), read from the player's own romfs
+           (worldobj.py, in this process, ~2 s) into <root>/sora-data/world/totk_worldobj.txt ("TKWO 1"), for Legend of
+           Kairi's rules (tools/sora/driver/sora_totk_world.h). A failure is logged and the install goes on (the Keyblade
+           then passes through those objects, as before); the next Install tries again.
   finish   the launchers (Play / Update / Uninstall), the shortcut in the folder, the record
 
 The release has no game code or data: like TotK Recomp's own setup, the game is built on the player's PC from their files.
@@ -58,9 +68,12 @@ import chests
 import gear
 import kgame
 import kh2find
+import logo
 import shrines
 import totkfind
 import updrafts
+import enemies
+import worldobj
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RELEASE = os.path.normpath(os.path.join(HERE, "..", ".."))   # the unpacked release folder (= the install folder)
@@ -74,13 +87,16 @@ PHASES = [("check", "Check your TotK Recomp and KINGDOM HEARTS"),
           ("chests", "Find TotK's treasure chests for Sora's abilities"),
           ("gear", "Read TotK's weapons, shields and armor"),
           ("updrafts", "Find TotK's updrafts for Sora's glide"),
+          ("enemies", "Read TotK's enemies for their KH levels"),
+          ("worldobj", "Read TotK's crates, trees and barrels for the Keyblade"),
           ("finish", "Make the launcher and shortcut")]
 # (s320 tester) the share of the install's time, measured in a real install from the tester zip (dev PC, Steam KH2, below-
 # normal priority, 29.0 min): bake 980 s, lift 140 s, compile 612 s, check + copies + launchers ~10 s (copies: same drive);
 # (s320 main, prompts merge) prompts ~2 min (3 styles in parallel, prompts helper) -> about 3 of ~100
-WEIGHT = {"check": 1, "sora": 53, "lift": 8, "compile": 33, "game": 2, "prompts": 3, "shrines": 1, "chests": 1, "gear": 1, "updrafts": 1, "finish": 1}
+WEIGHT = {"check": 1, "sora": 53, "lift": 8, "compile": 33, "game": 2, "prompts": 3, "shrines": 1, "chests": 1, "gear": 1, "updrafts": 1, "enemies": 1, "worldobj": 1, "finish": 1}
 # (s320 shrines: ~3 s measured on the dev PC, 76726 map units read; s320 chestabil: chests ~7 s, 137444 Banc units)
-# (s321 gear: ~3 s on the dev PC, 1662 actor packs read; s322 updrafts: ~2 s, 25 map units with a column)
+# (s321 gear: ~3 s on the dev PC, 1662 actor packs read; s322 updrafts: ~2 s, 25 map units with a column; s323 enemies: ~2 s,
+# 4865 actor packs read, 270 rows; s323 worldobj: ~2 s, 13610 actor packs read, 264 rows)
 NEED_GB = 6.5          # gen (~1 GB) + objects (~0.6 GB) + totk.exe (0.25 GB) + the copies (~2.2 GB) + sora-data (~0.41 GB:
                        # model 7 MB + pose 86 MB + sfx.bin 317 MB, measured s319 on D:/SoraBotW/data) + room (GUESS)
 NEED_GB_BAKE = 10.5    # (s320 kh2bake) + the bake when not baked yet: measured on the dev PC (Steam KH2) sora-data 2.33 GB
@@ -929,6 +945,67 @@ def current_updrafts(ctx, r):
     return not r.get("failed") and os.path.isfile(os.path.join(ctx.root, brand.SORA_DATA, *UPDRAFTS_OUT))
 
 
+ENEMIES_OUT = ("world", "totk_enemies.txt")   # under sora-data; the launcher's TOTK_SORA_ENEMIES_FILE (totkfind.MENU_ENV)
+
+
+def step_enemies(ctx):
+    """(s323 worldlv) TotK's enemy table from the player's own romfs -> sora-data/world/totk_enemies.txt (enemies.py, in this
+    process: ~2 s). Not fatal: the driver then levels every enemy by its life, as before (logged in game)."""
+    out = ctx.guard.path(brand.SORA_DATA, *ENEMIES_OUT)
+    ctx.progress("enemies", 0.1, "reading TotK's enemies")
+    try:
+        rows = enemies.find(ctx.totk["romfs"], ctx.log)
+        n = sum(1 for r in rows if r[0].startswith("Enemy_"))
+        if n < enemies.MIN_ENEMIES:
+            raise ValueError("%d enemies found" % n)
+        enemies.write(out, rows)
+    except Exception as e:      # (a romfs this tool cannot read: the game still works)
+        ctx.log("[enemies] TotK's enemies could not be read (%s); every enemy takes its KH level from its life, and the next "
+                "Install tries again" % e)
+        return {"failed": True}
+    ctx.log("[enemies] %d enemy rows -> %s" % (len(rows), out))
+    return {"rows": len(rows), "sha256": sha256(out)}
+
+
+def key_enemies(ctx):
+    return fingerprint("enemies-1", sha256(enemies.__file__), sha256(gear.__file__), sha256(shrines.__file__),
+                       stat_key(os.path.join(ctx.totk["romfs"], "romfs.bin")), ctx.totk.get("release"))
+
+
+def current_enemies(ctx, r):
+    return not r.get("failed") and os.path.isfile(os.path.join(ctx.root, brand.SORA_DATA, *ENEMIES_OUT))
+
+
+WORLDOBJ_OUT = ("world", "totk_worldobj.txt")   # under sora-data; the launcher's TOTK_SORA_WORLDOBJ_FILE (totkfind.MENU_ENV)
+
+
+def step_worldobj(ctx):
+    """(s323 worldobj) TotK's world-object table from the player's own romfs -> sora-data/world/totk_worldobj.txt (worldobj.py,
+    in this process: ~2 s). Not fatal: the driver then leaves world objects alone, as before (logged in game)."""
+    out = ctx.guard.path(brand.SORA_DATA, *WORLDOBJ_OUT)
+    ctx.progress("worldobj", 0.1, "reading TotK's crates, trees and barrels")
+    try:
+        rows = worldobj.find(ctx.totk["romfs"], ctx.log)
+        if len(rows) < worldobj.MIN_ROWS:
+            raise ValueError("%d world objects found" % len(rows))
+        worldobj.write(out, rows)
+    except Exception as e:      # (a romfs this tool cannot read: the game still works)
+        ctx.log("[worldobj] TotK's world objects could not be read (%s); the Keyblade passes through crates and trees, and "
+                "the next Install tries again" % e)
+        return {"failed": True}
+    ctx.log("[worldobj] %d world-object rows -> %s" % (len(rows), out))
+    return {"rows": len(rows), "sha256": sha256(out)}
+
+
+def key_worldobj(ctx):
+    return fingerprint("worldobj-1", sha256(worldobj.__file__), sha256(gear.__file__), sha256(shrines.__file__),
+                       stat_key(os.path.join(ctx.totk["romfs"], "romfs.bin")), ctx.totk.get("release"))
+
+
+def current_worldobj(ctx, r):
+    return not r.get("failed") and os.path.isfile(os.path.join(ctx.root, brand.SORA_DATA, *WORLDOBJ_OUT))
+
+
 def step_finish(ctx):
     made = kgame.write_launchers(ctx.root, ctx.totk, ctx.guard, ctx.log)
     lnk = kgame.folder_shortcut(ctx.root, ctx.log)
@@ -950,11 +1027,14 @@ STEPS = {"check": (step_check, None, None), "sora": (step_sora, key_sora, curren
          "chests": (step_chests, key_chests, current_chests),
          "gear": (step_gear, key_gear, current_gear),
          "updrafts": (step_updrafts, key_updrafts, current_updrafts),
+         "enemies": (step_enemies, key_enemies, current_enemies),
+         "worldobj": (step_worldobj, key_worldobj, current_worldobj),
          "finish": (step_finish, key_finish, current_finish)}
+logo.register(PHASES, WEIGHT, STEPS)   # (s324 logo) the title logo step, before finish (logo.py)
 
 # what the install made in root (uninstall removes these; profile/ = saves only on request)
 MADE = ["totk.exe", "romfs-index.bin", "sora_mod.dll", brand.SORA_DATA, brand.BUILD_CACHE, brand.LAUNCHER, brand.UPDATER,
-        brand.UNINSTALLER, brand.SHORTCUT, brand.RECORD, "logs"] + list(totkfind.GAME_FILES) + list(totkfind.GAME_DIRS)
+        brand.UNINSTALLER, brand.BUGREPORT, brand.BUGREPORT_PS1, brand.SHORTCUT, brand.RECORD, "logs"] + list(totkfind.GAME_FILES) + list(totkfind.GAME_DIRS)
 
 
 def run_all(ctx, only=None):

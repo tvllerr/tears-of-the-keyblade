@@ -40,7 +40,7 @@
 //                frame triggers play as the swings' do
 //   no hurt      a dropped / refunded hit plays no KH2 hurt reaction (life does not drop; a knockdown verb within
 //                GUARD_HURT_QUIET s of a block does not start a blow: sora_totk_hurt.h g_hurt_quiet_until)
-// Settings (sora_totk_cfg: env, else totk.ini without "TOTK_"): TOTK_SORA_GUARD=0|1 (default GUARD_DEFAULT 0; 0 = exactly
+// Settings (sora_totk_cfg: env, else totk.ini without "TOTK_"): TOTK_SORA_GUARD=0|1 (default GUARD_DEFAULT 1; 0 = exactly
 // the driver without this file: no button blocked, no exe call), TOTK_SORA_GUARD_BTN=A|B|X|L|R|ZL|ZR|LS|RS|<bit>,
 // TOTK_SORA_GUARD_FRONT=0|1, TOTK_SORA_GUARD_REPEL=<intensity 0..4>, TOTK_SORA_GUARDLOG=0|1 (per-event lines).
 // Test aid: TOTK_SORA_GUARD_AUTO=<from>-<to> (world seconds: the guard is pressed every update it can start, as if the

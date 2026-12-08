@@ -11,7 +11,8 @@
 //   not in BotW's table (sl_credit: lvpm[KH level].exp, KH level by its life, sl_life_level), Str from the level row
 //   (sl_lvstr 1, BotW's default since s91: "the KH2 way"). Not here: abilities / AP, forms, Drive, Experience Boost,
 //   shared EXP, the debug menu, the BotW story floor, per-enemy tables (TotK's GameParameter format is not known yet:
-//   every TotK enemy takes the life rule, GUESS as BotW's unknown names).
+//   every TotK enemy takes the life rule, GUESS as BotW's unknown names). (s323 worldlv: with TOTK_SORA_ENEMY_TAB=1 the
+//   installer's TotK enemy table gives each kill LoK's table EXP / pct / flags, sora_totk_worldlv.h; the credit entry's tab.)
 //
 // KH2 facts: the lvup rows (EXP, Str, Mag, Def, AP) VERIFIED (KH2 00battle.bin via BotW's kh2_sora_levels.json). KH2's
 // lvup rows have NO max HP / MP: those grow only by the Get Bonus rows (sora_bonus), so a level-up changes neither and
@@ -29,7 +30,7 @@
 // since that save is lost, like the save's own progress (USER DECISION pending: whether death costs EXP).
 // The DLL hot reload keeps the state in the process env (SORA_TOTK_LV_STATE), as BotW's SL_ENV.
 //
-// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_LEVELS=1 (default 0 = OFF: Sora stays LV 1,
+// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_LEVELS=1 (default 1 = ON; 0 = OFF: Sora stays LV 1,
 // Str 2, no EXP, no files: exactly the s319 hits), TOTK_SORA_EXPCURVE=0..3 (default 3), TOTK_SORA_LV_WIN=<s> (kill
 // window, default 10), TOTK_SORA_LV_EXP=<n> (test aid: EXP at the first world, over any sidecar; e.g. 39 = 1 short of
 // LV 2), TOTK_SORA_LV_SE=0 (no level-up chime), TOTK_SORA_LV_LOG=1 (a line per credited hit), TOTK_SORA_LEVELS_FILE=<path>
@@ -76,7 +77,8 @@ static struct {
     char profile[600];
     int lvup_pending;               // levels gained, chime not played yet
     unsigned panels;                // (s320 fixrev #9) LEVEL UP panels sent to the exe
-    struct { uint64_t actor; uint32_t id; double hit_at; int32_t max_life; uint8_t kh; bool used, paid; char name[48]; } c[TL_NC];
+    struct { uint64_t actor; uint32_t id; double hit_at; int32_t max_life; uint8_t kh; bool used, paid; char name[48];
+             uint8_t tab, pct, flags; uint16_t exp; } c[TL_NC];   // (s323 worldlv: tab 1 = the TotK enemy table's pct / flags / EXP)
     unsigned credited, missed;      // (summary) kills paid / hit enemies that died outside the window or left
 } TL = {.on = 1, .curve = 3, .win = SLC_WIN, .se = 1, .test_exp = -1, .lv = 1, .read_at = -1};
 
@@ -338,12 +340,22 @@ static void (*g_tl_kill_hook)(uint64_t actor, uint32_t id, const char *name);
 // (s321 anti, sora_totk_anti.h with TOTK_SORA_ANTI=1: LoK sl_kill's anti_no_exp, KH2's No Experience in Anti; NULL = as before)
 static bool (*g_tl_no_exp)(void);
 static uint32_t tl_gain(int kh, const char *name, uint32_t id, int32_t max_life, const char *how) {
-    int old = TL.lv;
-    uint32_t base = tl_enemy_exp(kh), e = tl_curve_exp(base, kh, TL.lv, TL.curve);
+    int old = TL.lv, x = -1;
+    // (s323 worldlv) the credit entry's table numbers (TOTK_SORA_ENEMY_TAB=1: LoK SL_ENEMY's EXP / pct / flags); tab 0 = as before
+    for (int i = 0; i < TL_NC && x < 0; i++)
+        if (TL.c[i].used && TL.c[i].id == id && TL.c[i].tab && !strcmp(TL.c[i].name, name)) x = i;
+    uint32_t base = x >= 0 ? TL.c[x].exp : tl_enemy_exp(kh), e = tl_curve_exp(base, kh, TL.lv, TL.curve);
     bool no_exp = base && g_tl_no_exp && g_tl_no_exp();
     if (g_tl_exp_hook && !no_exp) e = g_tl_exp_hook(e);
     TL.kills++, TL.credited++;
-    if (g_on_kill) g_on_kill(100, 0);   // (s320 drive: LoK sl_kill -> dg_kill / wl_kill; HP % 100 = every TotK credit row, sl_credit)
+    // (s320 drive: LoK sl_kill -> dg_kill / wl_kill; HP % 100 = every TotK credit row without the table, sl_credit)
+    if (g_on_kill) g_on_kill(x >= 0 ? TL.c[x].pct : 100, x >= 0 ? TL.c[x].flags : 0);
+    if (x >= 0 && !base) {   // (LoK sl_kill: EXP 0 in the table = no EXP: a boss (a Get Bonus) / an animal that does not fight)
+        LOG("KILL %s id %u (%s): no EXP (%s)", name, id, how, TL.c[x].flags & 1 ? "boss: a Get Bonus in LoK" :
+            TL.c[x].flags & 2 ? "an animal that does not fight" : "0 in the table");
+        tl_persist_change();
+        return 0;
+    }
     if (no_exp) {   // (LoK: the Drive / form part above still runs, then no EXP)
         LOG("[anti] KILL %s id %u: no EXP in Anti Form (%u lost)", name, id, base);
         tl_persist_change();
@@ -351,8 +363,8 @@ static uint32_t tl_gain(int kh, const char *name, uint32_t id, int32_t max_life,
     }
     TL.exp = TL.exp + e > tl_exp_max() || TL.exp + e < TL.exp ? tl_exp_max() : TL.exp + e;
     TL.lv = tl_level_of(TL.exp);
-    LOG("EXP +%u (%s id %u, max life %d -> KH LV%d: lvpm EXP %u, expcurve %d at Sora LV %d; %s) total %u LV %d (next %u)", e,
-        name, id, max_life, kh, base, TL.curve, old, how, TL.exp, TL.lv, tl_next(TL.lv));
+    LOG("EXP +%u (%s id %u, max life %d -> KH LV%d: %s EXP %u, expcurve %d at Sora LV %d; %s) total %u LV %d (next %u)", e,
+        name, id, max_life, kh, x >= 0 ? "enemy table" : "lvpm", base, TL.curve, old, how, TL.exp, TL.lv, tl_next(TL.lv));
     if (TL.lv - old <= 3)
         for (int l = old + 1; l <= TL.lv; l++) tl_level_up_log(l);
     else LOG("LEVEL UP -> LV %d (%d levels at once)", TL.lv, TL.lv - old), TL.lvup_pending++;
@@ -367,7 +379,7 @@ static int tl_find(uint64_t actor, uint32_t id) {
     return -1;
 }
 // Sora's blade hit e (sora_totk_hits.h sora_totk_hit, after the damage): life before -> after; kh = its KH level
-static void tl_on_hit_kh(const SoraTotkEnemy *e, int kh, int32_t max_life, int after, double now) {
+static void tl_on_hit_kh(const SoraTotkEnemy *e, int kh, int32_t max_life, int after, double now, const SlCredit *cr) {
     if (!TL.on) return;
     int i = tl_find(e->actor, e->id);
     if (i >= 0 && TL.c[i].paid && after > 0) TL.c[i].used = false, i = -1;   // (paid but alive again: a new actor in that pool unit)
@@ -384,6 +396,7 @@ static void tl_on_hit_kh(const SoraTotkEnemy *e, int kh, int32_t max_life, int a
         snprintf(TL.c[i].name, sizeof TL.c[i].name, "%s", e->name);
     }
     TL.c[i].hit_at = now, TL.c[i].kh = (uint8_t)(kh < 1 ? 1 : kh > 99 ? 99 : kh);
+    if (cr && cr->tab) TL.c[i].tab = 1, TL.c[i].pct = cr->pct, TL.c[i].flags = cr->flags, TL.c[i].exp = cr->exp;   // (s323 worldlv)
     if (max_life > TL.c[i].max_life) TL.c[i].max_life = max_life;
     if (TL.log) LOG("levels: hit %s id %u (KH LV%d) life -> %d", e->name, e->id, TL.c[i].kh, after);
     if (after <= 0 && !TL.c[i].paid) {
@@ -395,7 +408,7 @@ static void tl_on_hit_kh(const SoraTotkEnemy *e, int kh, int32_t max_life, int a
 static void tl_on_hit(const SoraTotkEnemy *e, int after) {
     if (!TL.on) return;
     const SlCredit *c = sl_credit(e);   // (the hits' credit row: the KH level by its life)
-    tl_on_hit_kh(e, c->kh_level, c->max_life, after, sora_totk_world_s());
+    tl_on_hit_kh(e, c->kh_level, c->max_life, after, sora_totk_world_s(), c);
 }
 // every update: hit enemies that reached life 0 by something else within the window (a fall, a bomb, fire)
 static void tl_credit_tick(double now) {

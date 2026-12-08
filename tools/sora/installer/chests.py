@@ -9,8 +9,10 @@ What it reads (s320 recon R7, D:/SoraBotW/recon/s320/S320_HELPER_RECON2.md): eve
 actor whose Gyaml starts with "TBox_" (a treasure chest). A field chest's instance Hash (u64) is its key in GameDataList's
 Bool64bitKey table (1406 of 1406 on TotK 1.4.3: MainField 651, MinusField 300, Cave 211, Sky 147, LargeDungeon 97); the
 game sets it once that chest is opened (GUESS: 1 = opened), read in game through the exe's sora_totk_gdt_b64. The 166 shrine
-chests (Banc/SmallDungeon) are NOT in Bool64bitKey (R7; s320 chestabil: no key matches them whole, by their low or high 32
-bits, nor in any u64 table): they are left out (their storage is not found yet), so Tears counts field chests only.
+chests (Banc/SmallDungeon) are NOT in Bool64bitKey (R7). (s324 chests2, gapaudit K1) They are GameData Bools
+"IsTreasureBoxOpen.<decimal Hash>" (members of the Struct IsTreasureBoxOpen, VERIFIED 166 of 166 in GameDataList): since s324
+they are written too, with area "SmallDungeon"; the driver counts them only with TOTK_SORA_CHESTSHRINE=1 (an older driver
+finds no Bool64bitKey for them: they never count there).
 
 Output: a text file (ASCII, LF): two '#' lines, then one chest per line, tab-separated:  hash (16 hex digits)  area
 area = MainField | Sky | Cave | MinusField | LargeDungeon | ... (the Banc folder; MainField's Sky / Cave sub-folders apart).
@@ -26,10 +28,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (run as a scr
 import shrines  # noqa: E402
 
 MAGIC = "TKCH 1"
-MIN_CHESTS = 1000      # fewer = a wrong romfs (TotK 1.4.3 has 1406 field chests)
+MIN_CHESTS = 1000      # fewer = a wrong romfs (TotK 1.4.3 has 1406 field chests + 166 shrine chests)
 PREFIX = "Banc/"
 SUFFIX = ".bcett.byml.zs"
-SKIP = ("Banc/SmallDungeon/",)   # the shrine chests: not in Bool64bitKey (see above)
+SHRINES = "Banc/SmallDungeon/"   # (s324) the shrine chests: their own area, read through IsTreasureBoxOpen (see above)
 
 
 def area_of(path):
@@ -40,11 +42,11 @@ def area_of(path):
 
 
 def find(romfs, log=print):
-    """-> sorted list of (hash, area) of every chest outside the shrines, each hash once"""
+    """-> sorted list of (hash, area) of every chest (the shrine ones as area "SmallDungeon" since s324), each hash once"""
     rom = shrines.Romfs(romfs)
     try:
         units = sorted(p for p in rom.files if p.startswith(PREFIX) and p.endswith(SUFFIX))
-        chests, seen, skipped = {}, 0, 0
+        chests, seen, shrine = {}, 0, 0
         for p in units:
             raw = rom.get(p)
             if b"TBox_" not in raw:
@@ -53,17 +55,16 @@ def find(romfs, log=print):
             for a in shrines.Byml(raw).root.get("Actors") or []:
                 if not isinstance(a, dict) or not str(a.get("Gyaml", "")).startswith("TBox_"):
                     continue
-                if p.startswith(SKIP):
-                    skipped += 1
-                    continue
                 h = a.get("Hash")
                 if not isinstance(h, int) or h <= 0 or h >= 1 << 64:
                     log("[chests] a chest without an instance Hash in %s: skipped" % p)
                     continue
+                if h not in chests and p.startswith(SHRINES):
+                    shrine += 1
                 chests.setdefault(h, area_of(p))
     finally:
         rom.close()
-    log("[chests] %d map units read, %d with a chest; %d shrine chests left out (not in Bool64bitKey)" % (len(units), seen, skipped))
+    log("[chests] %d map units read, %d with a chest; %d of the chests are shrine chests (SmallDungeon)" % (len(units), seen, shrine))
     return sorted(chests.items())
 
 

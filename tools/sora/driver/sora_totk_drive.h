@@ -33,7 +33,7 @@
 // SORA_KH2_LIMIT_STATE / _MASTER_STATE / _FINAL_STATE. Their bodies (body_limit / _master / _final.json) are optional: a
 // missing one = that form greyed (not ready), Valor + Wisdom still run.
 //
-// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_DRIVE=1 (default 0 = OFF: nothing here runs,
+// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_DRIVE=1 (default 1 = ON; 0 = OFF: nothing here runs,
 // the Drive row stays greyed as before), TOTK_SORA_PARAMS_DIR=<dir> (the launcher's sora-data\params; dev default
 // D:/SoraBotW/data/params), TOTK_SORA_DRIVE_MUL=<x100>, TOTK_SORA_DRIVE_LOG=0 (no line per gain),
 // TOTK_SORA_DRIVE_TEST=<bars>[.<fill>] TEST AID: the gauge at the first world (e.g. 2.90 = 2 bars + 90; over any sidecar).

@@ -276,6 +276,10 @@
    "sha256": "edce96d6a768d4fcd39e270cda183cc169b3e164d483a5afc769703a05b90ead",
    "size": 1970029280
   },
+  "gameover_pose.bin": {
+   "sha256": "65a45284d1bbfc6326508c1c218a601d9f9cfc9877251e27221b47e9bd8f4d3f",
+   "size": 3467544
+  },
   "hud/camp.bin": {
    "sha256": "5d5f4bbc0adfaf76b82d0880b6071a3019b3de118c1c5d369f626d96be83ba4e",
    "size": 6291508
@@ -333,8 +337,8 @@
    "size": 673
   },
   "keyblades/kh2_keyblades.json": {
-   "sha256": "fd82c5949edd6541e45356013e92d5b27a82239218f6c0c1d954fbfe09979628",
-   "size": 10122
+   "sha256": "f5c627c612e993c1458a20cf51d616460876f7ba02cf54149e848a0a2fa410da",
+   "size": 10394
   },
   "outfits/gt_sora_model.bin": {
    "sha256": "5943d356af2e9874596f951df3d2544a4cc3ca7af7b97c09e10a9cc804cc0a29",

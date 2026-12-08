@@ -54,7 +54,8 @@ targeting + lock-on, levels and EXP, magic, Guard, the Dodge Roll, KINGDOM HEART
   picking one starts it, and Sora copies Link's pose while it is in use.
 - Drive Forms: Valor (two Keyblades), Wisdom, Limit (its Limit commands), Master, Final and Anti Form (its own roll),
   the Drive gauge, Drive orbs.
-- Link's armor and shield on the KH2 Equipment page (the shield adds to Sora's defence; it is not drawn on Sora).
+- Link's armor and shield on the KH2 Equipment page: pick a piece of armor there to wear it, or None to take it off
+  (both count for Sora's defence; they are not drawn on Sora).
   Link's weapon in hand: when Link has a weapon equipped, Sora swings THAT weapon (with its durability) and his
   battle stance. To swing the Keyblade instead: KH2 menu > Equipment > Weapons > Keyblade.
 - Aerial Dodge, the L3 Keyblade toggle, and KH2 outfits (KH2 menu > Debug Menu > Outfit).
@@ -80,27 +81,49 @@ targeting + lock-on, levels and EXP, magic, Guard, the Dodge Roll, KINGDOM HEART
 - Summons (command menu page 2, d-pad Left): Chicken Little (paraglider), Genie (Lightning Temple), Peter Pan (Wind
   Temple). Each has its KH2 Limit while it is out: FPS Mode, Genie's Limit for each form, Never Land.
 - Mickey comes to the rescue when Sora falls in a big fight (Lynel, Hinox, Talus, Molduga, temple bosses ...).
+  When Link climbs, swims or rides while Mickey is out, Mickey copies Link's pose on his own body.
 - KINGDOM HEARTS II Glide (hold Square (X) in the air; it uses stamina; TotK's paraglider is not used). Hold R1 in a long fall or mid-glide = TotK's dive.
 - No fall damage for Sora, as in Legend of Kairi (any height, a dive into the ground too).
 - Save points beside every shrine (refill + save), and opened chests teach abilities (Second Chance, Once More, ...; Guard is there from LV 1).
+  Chests inside shrines and other dungeon chests count too.
+- Link's bow: hold R2 (RT) to aim; Sora holds Link's bow and copies Link's aim pose, and Triangle (Y) hops while aiming.
+  With Link's weapon in hand, Triangle + R1 (Y + RB), let go of R1, throws that weapon as TotK does.
+- The Keyblade bounces off walls with KH2's clank and spark, and Sora's hits don't go through walls. Each Keyblade's
+  swing trail is as long as its own blade, and the combo finishers spin Sora round as in KH2.
+- The Keyblade cuts down trees and breaks signs, as in Legend of Kairi.
+- Enemy levels follow how far your story is (the paraglider, the sages' vows, shrines cleared), as in Legend of Kairi:
+  each enemy gets a KH2 level, HP and damage from TotK's own enemy list (read from your game at install).
+  The Flux Construct on the Great Sky Island fights at that level too, not as a boss.
+- Light: campfires, cooking pots, torches and lamps near Sora light him with their flicker, and flames in front of him
+  stay in front of him. Rain, snow and indoor places (shrines, temples) change the light on him too.
+- Sora's feet stand on slopes and steps (each foot on the ground under it).
+- Fast travel: Sora glows and fades away (and back in) as Link does.
+- KINGDOM HEARTS II Game Over: when Link falls, Sora floats under TotK's GAME OVER screen as in KH2.
+- Getting hurt as in KH2: the stick and jump no longer cut a flinch short, and after a big knockback Sora lands
+  before he gets up, so the first attack after it is not lost.
+- Gliding into a wall: Sora grabs it and climbs, as in Legend of Kairi.
+- Drive Forms blend in smoothly when Sora changes form.
+- Chop logs: a felled tree's log splits into a Bundle of Wood with one Keyblade hit, as in Legend of Kairi.
+- Title logo: the title screen reads Tears of the Keyblade, with the Kingdom Key from your own KINGDOM HEARTS in place of the Master Sword (made by the installer from your own files; set SORA_LOGO = 0 in totk.ini to bring back TotK's logo).
 When Sora has no KINGDOM HEARTS II move for something (climbing, swimming, riding, cutscenes) he copies Link's pose.
 
 NOT DONE YET (known, no need to report)
 - Stitch (parked, as in Legend of Kairi).
 - Tulin's gust does not lift Sora's Glide yet (updrafts, lit campfires and cooking pots do).
-- Mickey leaves at once if he has to swim or climb.
 - No co-op / multiplayer (this mod is single player).
 - Only TotK game version 1.4.3 on Windows.
 
 
 SENDING BUGS BACK
 Open an issue on https://github.com/tvllerr/tears-of-the-keyblade/issues (or tell whoever sent you the zip).
-Please say what you did just before it happened (and the time, if you can). Then send these files from the folder
-you unpacked:
+Please say what you did just before it happened (and the time, if you can). Then double-click
+Make bug report.bat in the folder you unpacked (the install writes it): it puts ONE zip on your Desktop with the
+game's and the install's logs and your Windows / graphics card / driver / RAM details (no saves, no game files,
+your Windows user name and PC name removed). Attach that zip. Or send these files by hand:
 - logs\totk.log      the game's log of the LAST time you played (the run before that is logs\totk.1.log, and so on
                      up to totk.4.log, so send the log right after the problem, before playing again)
 - build-cache\logs\  (the whole folder) only if the INSTALL went wrong; the installer's "Open logs" button
                      opens it
-Please also say which graphics card you have and its driver version (for example "AMD RX 6700 XT, driver 26.10.2";
+By hand, please also say which graphics card you have and its driver version (for example "AMD RX 6700 XT, driver 26.10.2";
 Windows: right-click the desktop, AMD Software / NVIDIA Control Panel shows the driver version).
 A screenshot or a short phone video helps a lot for anything that looks wrong.

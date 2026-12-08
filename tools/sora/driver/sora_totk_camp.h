@@ -30,7 +30,7 @@
 //   sora_totk_inject (menua2: OR buttons into the next N game pad reads; the close pulses)
 // Either of the first and last missing = the menu is off and + stays TotK's (logged once).
 //
-// Settings (sora_totk_cfg: env, else totk.ini without TOTK_; read once): TOTK_SORA_CAMP=1 (default 0 = OFF: no + catch,
+// Settings (sora_totk_cfg: env, else totk.ini without TOTK_; read once): TOTK_SORA_CAMP=1 (default 1 = ON; 0 = OFF: no + catch,
 // no pad latch, no block, exactly the driver before this slice), TOTK_SORA_CAMPSEQ=<path> (default
 // D:/SoraBotW/data/hud/camp_seq.bin), TOTK_SORA_CAMP_PAUSE=<layout name>, TOTK_SORA_CAMP_PAGES=1, TOTK_SORA_CAMP_LOG=0
 // (no per-row lines), TOTK_SORA_CAMP_CLOSE=plus|b (the injected close button, default plus: whether + closes TotK's

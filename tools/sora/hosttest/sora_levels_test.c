@@ -29,7 +29,7 @@ static void LOG(const char *fmt, ...) {
 
 // ---- stubs of what sora_totk_hits.h / the world API give the header
 typedef struct { uint64_t actor; uint32_t id; int32_t state; float pos[3]; float dist; int32_t life, max_life; char name[48]; } SoraTotkEnemy;
-typedef struct { uint64_t actor; uint32_t id; int32_t max_life; uint8_t kh_level; } SlCredit;
+typedef struct { uint64_t actor; uint32_t id; int32_t max_life; uint8_t kh_level; uint8_t tab, named, pct, flags; uint16_t exp; bool boss; } SlCredit;   // (s324 fixups: + the s323 worldlv members levels.h reads, as chests2's sora_chestabil_test.c)
 static SlCredit g_cr;
 static const SlCredit *sl_credit(const SoraTotkEnemy *e) { g_cr.actor = e->actor, g_cr.id = e->id; return &g_cr; }
 static double g_now;
@@ -268,18 +268,18 @@ int main(int argc, char **argv) {
     reset_tl();
     SoraTotkEnemy a = enemy(0x1000, 7, "Enemy_Zonau_Robot_Small");
     g_now = 1.0;
-    tl_on_hit_kh(&a, 21, 15, 10, g_now);
+    tl_on_hit_kh(&a, 21, 15, 10, g_now, NULL);
     CHECK(TL.exp == 0 && TL.kills == 0, "a non-lethal hit pays nothing");
-    tl_on_hit_kh(&a, 21, 15, 0, g_now);
+    tl_on_hit_kh(&a, 21, 15, 0, g_now, NULL);
     CHECK(TL.exp == 48 && TL.kills == 1 && TL.lv == 1, "a kill: +48, LV 1 (exp %u)", TL.exp);
-    tl_on_hit_kh(&a, 21, 15, 0, g_now);
+    tl_on_hit_kh(&a, 21, 15, 0, g_now, NULL);
     g_life = 0, g_life_r = 1;
     tl_credit_tick(2.0);
     CHECK(TL.exp == 48 && TL.kills == 1, "paid once only");
     // (b) life 0 seen 5 s after the hit (a fall): paid; LV 2 (48 + 48 = 96 >= 50), one level-up
     SoraTotkEnemy b = enemy(0x2000, 8, "Enemy_Zonau_Robot_Small");
     g_now = 10.0, g_life = 5;
-    tl_on_hit_kh(&b, 21, 15, 5, g_now);
+    tl_on_hit_kh(&b, 21, 15, 5, g_now, NULL);
     tl_credit_tick(12.0);
     CHECK(TL.exp == 48, "alive: nothing");
     g_life = 0;
@@ -289,7 +289,7 @@ int main(int argc, char **argv) {
     // (c) life 0 only after the window: nothing
     SoraTotkEnemy c = enemy(0x3000, 9, "Enemy_Keese");
     g_now = 20.0, g_life = 1;
-    tl_on_hit_kh(&c, 1, 1, 1, g_now);
+    tl_on_hit_kh(&c, 1, 1, 1, g_now, NULL);
     tl_credit_tick(29.0);
     g_life = 0;
     tl_credit_tick(30.5);
@@ -297,7 +297,7 @@ int main(int argc, char **argv) {
     // (d) left the world before life 0 was seen: nothing, counted as missed
     SoraTotkEnemy d = enemy(0x4000, 10, "Enemy_Keese");
     g_now = 40.0, g_life = 1;
-    tl_on_hit_kh(&d, 1, 1, 1, g_now);
+    tl_on_hit_kh(&d, 1, 1, 1, g_now, NULL);
     g_life_r = -1;
     tl_credit_tick(41.0);
     CHECK(TL.exp == 96 && TL.missed == 1, "left the world: no EXP");
@@ -305,18 +305,18 @@ int main(int argc, char **argv) {
     // (e) a KH LV 1 kill: 8 x 0.7 = 6; LV 3 at 120: EXP 114 + 6 = 120 -> LV 3, Str 5
     TL.exp = 114, TL.lv = tl_level_of(114);
     SoraTotkEnemy k = enemy(0x5000, 11, "Enemy_Keese");
-    tl_on_hit_kh(&k, 1, 1, 0, 50.0);
+    tl_on_hit_kh(&k, 1, 1, 0, 50.0, NULL);
     CHECK(TL.exp == 120 && TL.lv == 3 && tl_sora_str() == 5, "LV 3, Str 5 (exp %u lv %d)", TL.exp, TL.lv);
     // (f) off: nothing at all
     TL.on = 0;
     uint32_t before = TL.exp;
     SoraTotkEnemy f = enemy(0x6000, 12, "Enemy_Keese");
-    tl_on_hit_kh(&f, 1, 1, 0, 60.0);
+    tl_on_hit_kh(&f, 1, 1, 0, 60.0, NULL);
     CHECK(TL.exp == before && tl_find(0x6000, 12) < 0, "off: no credit");
     // (g) a big jump: summary line only
     reset_tl();
     TL.exp = 0;
-    tl_on_hit_kh(&a, 99, 15, 0, 1.0);   // (fixture lvpm 99 = 302 x 0.7 = 211 -> LV 4 (210): 3 levels, one line each)
+    tl_on_hit_kh(&a, 99, 15, 0, 1.0, NULL);   // (fixture lvpm 99 = 302 x 0.7 = 211 -> LV 4 (210): 3 levels, one line each)
     CHECK(TL.exp == 211 && TL.lv == 4 && TL.lvup_pending == 3 && strstr(g_last, "levels at once") == NULL,
           "3 levels: per-level lines (exp %u lv %d pend %d)", TL.exp, TL.lv, TL.lvup_pending);
 
@@ -335,7 +335,7 @@ int main(int argc, char **argv) {
     f_loads = 1, f_saves = 0, snprintf(f_loaded, sizeof f_loaded, "slot_01");
     tl_world_tick(0.1, false);   // fresh world after the read: no sidecar = LV 1
     CHECK(TL.exp == 0 && TL.lv == 1 && !strcmp(TL.slot, "slot_01"), "loaded slot_01 without a sidecar: LV 1");
-    tl_on_hit_kh(&a, 21, 15, 0, 0.2);
+    tl_on_hit_kh(&a, 21, 15, 0, 0.2, NULL);
     tl_world_tick(0.3, false);
     CHECK(TL.exp == 48, "gain");
     f_saves = 1, snprintf(f_saved, sizeof f_saved, "slot_02");   // (the game saved into slot_02)
@@ -344,7 +344,7 @@ int main(int argc, char **argv) {
     CHECK(file_exp(prof, "slot_02", &fe) && fe == 48, "commit wrote slot_02.json with 48 (%u)", fe);
     CHECK(!file_exp(prof, "slot_01", &fe), "nothing written for slot_01");
     f_loads = 2, snprintf(f_loaded, sizeof f_loaded, "slot_02");   // (a read while the world stays: ignored)
-    tl_on_hit_kh(&b, 21, 15, 0, 0.6);
+    tl_on_hit_kh(&b, 21, 15, 0, 0.6, NULL);
     tl_world_tick(0.7, false);
     CHECK(TL.exp == 96 && TL.read_at >= 0, "a read: pending, state kept (exp %u)", TL.exp);
     tl_world_tick(5.0, false);
@@ -355,7 +355,7 @@ int main(int argc, char **argv) {
     f_loads = 3;
     tl_world_tick(11.5, true);
     CHECK(TL.exp == 48 && TL.kills == 1 && TL.lv == 1, "read + loading flag: slot_02's 48 (exp %u)", TL.exp);
-    tl_on_hit_kh(&b, 21, 15, 0, 12.0);
+    tl_on_hit_kh(&b, 21, 15, 0, 12.0, NULL);
     tl_world_tick(12.1, false);
     CHECK(TL.exp == 96, "gain after the load");
     // death: the world goes, the game reads slot_02 again, the world comes back with the clock set back
@@ -364,7 +364,7 @@ int main(int argc, char **argv) {
     tl_world_tick(0.05, false);
     CHECK(TL.exp == 48 && TL.lv == 1 && TL.kills == 1, "reload: slot_02's 48 (exp %u)", TL.exp);
     // the clock set back without a "gone" (a load the driver never saw): a load too
-    tl_on_hit_kh(&c, 21, 15, 0, 0.2);
+    tl_on_hit_kh(&c, 21, 15, 0, 0.2, NULL);
     tl_world_tick(5.0, false);
     f_loads = 5, snprintf(f_loaded, sizeof f_loaded, "slot_01");
     tl_world_tick(0.1, false);
@@ -399,7 +399,7 @@ int main(int argc, char **argv) {
     snprintf(TL.profile, sizeof TL.profile, "%s", prof);
     tl_world_tick(0.1, false);
     CHECK(TL.exp == 0 && TL.first_world_done, "no profile.json: LV 1");
-    tl_on_hit_kh(&a, 21, 15, 0, 0.2);
+    tl_on_hit_kh(&a, 21, 15, 0, 0.2, NULL);
     CHECK(file_exp(prof, "profile", &fe) && fe == 48, "profile.json 48 (%u)", fe);
     reset_tl();
     TL.slots = NULL, TL.bound = true;

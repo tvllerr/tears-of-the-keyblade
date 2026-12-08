@@ -93,7 +93,7 @@ def test_install_via_api(base):
         assert code == 200 and s["name"] == brand.NAME and s["status"] == "setup" and s["upstream"] == "0.5.2-rc1"
         # (s320 tester) the page's space number = the check step's own limit: + the bake while nothing is baked
         assert s["need_gb"] == kbuild.NEED_GB + kbuild.NEED_GB_BAKE, s["need_gb"]
-        assert [p["key"] for p in s["phases"]] == ["check", "sora", "lift", "compile", "game", "prompts", "shrines", "chests", "gear", "updrafts", "finish"]
+        assert [p["key"] for p in s["phases"]] == ["check", "sora", "lift", "compile", "game", "prompts", "shrines", "chests", "gear", "updrafts", "enemies", "worldobj", "logo", "finish"]
         assert req(port, "POST", "/api/play", h, "tok", {})[1]["error"].startswith("The install is not finished")
         assert req(port, "POST", "/api/shortcut", h, "tok", {})[1]["error"].startswith("The install is not finished")
         assert req(port, "POST", "/api/pick", h, "tok", {"what": "../../x"})[1]["error"] == "nothing to pick"

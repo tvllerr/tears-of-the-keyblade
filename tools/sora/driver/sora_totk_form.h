@@ -42,7 +42,7 @@
 // windows hit with that Keyblade's own reach vs Star Seeker's (the left-hand bake). Infinite Drive (Debug row 12) never
 // reaches the save (sora_totk_drive.h g_dv_side_drive / _loaded); the three Drive rows ride a hot reload (SORA_TOTK_FMDBG).
 // Not here: the party absorb + the party's battle flag (hooks g_fm_absorb / g_fm_party_battle for the party job: NULL
-// now), the swap blend (a cut), the Drive dim (LoK default off: user s71), Master's Aerial Dodge (job C2), Final's
+// now), the swap blend (s324 mickey2: sora_totk_fmswap.h, TOTK_SORA_FMBLEND; 0 = the cut), the Drive dim (LoK default off: user s71), Master's Aerial Dodge (job C2), Final's
 // Glide / Limit's own roll / no roll in Valor (sora_totk_moves.h), the forms' own ribbons (s321 polish: sora_totk_ribbon.h,
 // LoK blade_hits_one + sora_ffx.h windows at slot + 10000 x (form + 1) + fairfx).
 // Each form's own speeds (body_<form>.json): sora_totk_move.h (TOTK_SORA_MOVE).
@@ -533,6 +533,8 @@ static bool fm_battle_now(double t) {
 }
 #include "sora_totk_anti.h"    // (s321 anti: KH2's Anti Form, LoK sora_anti.h; TOTK_SORA_ANTI)
 
+#include "sora_totk_fmswap.h"   // (s324 mickey2, gap audit D3: LoK's swap blend fm_swap_draw; TOTK_SORA_FMBLEND, 0 = the cut)
+
 // ---- revert / drive / enter (LoK fm_revert / fm_drive / fm_enter)
 static int (*g_fm_body_pick)(int f);   // (s321 outdodge, sora_totk_outfit.h ofx_body_pick, LoK ofx_actor_base / ofx_actor_form: the outfit's body; NULL / <= 0 = the normal one)
 static void fm_body(int f) {   // f < 0 = base Sora
@@ -540,7 +542,7 @@ static void fm_body(int f) {   // f < 0 = base Sora
     if (g_fm_body_pick) { int o = g_fm_body_pick(f); if (o > 0) id = o; }
     sora_draw_set_body(id);
     g_fm_body = id, g_fm_mots = f < 0 ? NULL : FM.mots[f], g_fm_nmots = f < 0 ? 0 : FM.nmots[f];
-    g_gblend = -1, g_glast_ok = false;   // (no blend across two skeletons: the swap is a cut, LoK's 10-frame swap blend not ported)
+    g_gblend = -1, g_glast_ok = false;   // (no pose_draw blend across two skeletons; s324 mickey2: LoK's swap blend = sora_totk_fmswap.h)
     fm_tables(f);
 }
 // (s322 lokgaps) LoK sora.c turn_to_lock: IN_<form> (g_fmots_on && g_fform == form) -> that form's table, Valor's otherwise
@@ -560,6 +562,7 @@ static void fm_revert(const char *why) {
     if (was_form && FM.form == FORM_LIMIT) limit_rest(why);   // (s321 forms2, LoK lm_abort: a Limit + its flights end)
     if (was_form && FM.form == FORM_MASTER) LOG("[master] DRIVE OUT (%s): Master LV%d EXP %u", why, ml_lv(), ML.exp);
     FM.st = FM_BASE, FM.rev_why = why, FM.away = false;
+    fmswap_stop();   // (s324 mickey2, LoK fm_revert: g_fsw_t = -1)
     fm_body(-1);
     if (g_fm_absorb) g_fm_absorb(FM.form, false);
     fm_fx_end(0, 10);
@@ -617,7 +620,9 @@ static void fm_enter(void) {
     int32_t life = -1, mx = -1, set = -9;
     if (sora_totk_link_life(&life, &mx) == 1 && mx > 0 && life > 0) set = sora_totk_link_set_life(mx);   // (full: KH2 re:0x3C17C0; applied at the next update)
     MP.charge = MP.charge_total = 0, MP.mp = MP.mp_max;
+    fmswap_start(FM.log);   // (s324 mickey2, LoK fm_enter: base Sora's pose sampled BEFORE the body changes; TOTK_SORA_FMBLEND 0 = nothing)
     fm_body(f);
+    fmswap_body(g_fm_body);
     if (g_fm_absorb) g_fm_absorb(f, true);
     FM.form_t0 = sora_totk_world_s();
     S.mot = S.motion >= 0 ? mot_st(S.motion) : NULL;
@@ -973,6 +978,7 @@ static void drive_init(void) {
     e = sora_totk_cfg("TOTK_SORA_FORMS_DIR");
     snprintf(FM.dir, sizeof FM.dir, "%s", e && *e ? e : FM_FORMS_DEF);
     if ((e = sora_totk_cfg("TOTK_SORA_FORMS_LOG")) && *e) FM.log = *e != '0';
+    fmswap_init();   // (s324 mickey2: TOTK_SORA_FMBLEND, one line)
     if ((e = sora_totk_cfg("TOTK_SORA_FORM_TEST")) && *e) FM.test = atoi(e) >= 1 && atoi(e) <= FM_NB ? atoi(e) : 0;   // (s321 forms2: 3 / 4 / 5 too; s321 anti: 6 = Anti, LoK live "form 6")
     if ((e = sora_totk_cfg("TOTK_SORA_FMTIME")) && *e) FM.fmtime = (float)atof(e);
     if ((e = sora_totk_cfg("TOTK_SORA_FORM_KBTEST")) && *e) FM.kbtest = *e == 'v' ? -(atoi(e + 1) + 1) : atoi(e) + 1;   // (s320 drive2 TEST AIDS)

@@ -21,7 +21,10 @@
 //          never below base Sora's (glide_lv_now; TOTK_SORA_FGLIDE_LV pins it); fmab row = level - 1
 //   climb  (LoK gclimb / glideclimb 1, :9104-9190) a glide stopped against a wall (6 updates under a third of its move) or
 //          an upright wall ray 1.1 m ahead at chest height 2 updates running = the climb try: Link gets the pad (TotK
-//          grabs the wall), the servo's climb try path. NOT ported: LoK glideclimb 2's stick + X pulses (no pad tap here)
+//          grabs the wall), the servo's climb try path. (s324 polish F12) LoK glideclimb 2 (TOTK_SORA_GLIDECLIMB=2): X pulses
+//          into a wall-ray try, a grab ends it, a stray paraglider closed (B tap): sora_totk_gclimb.h; key GLIDECLIMB_DEFAULT
+//          2 = LoK's (1 = the try only, as before s324; 0 = LoK's old rule, no wall ray). LoK 1's stick INTO the wall: not ported.
+//          MEASURED s324 (gc2 / gc3): TotK's own fall grabs the wall 0.07-0.1 s into the try with no press (verb 33 -> 70)
 // KH2 numbers: params fmab.json (params_bake.py: 03system.bin pref fmab, the same 5 rows as LoK's compiled
 // KH_GLIDE_ROWS; host test kh2glide_test.c checks both). No KH2 number is compiled in but the exe fact HOVER_BRAKE 0.9.
 // TotK's paraglider: never opened while this runs (X + the glide button are Sora's in the air while the servo drives);
@@ -42,6 +45,12 @@
 #define KH2GLIDE_DEFAULT 1   // (ON: the user asked for it, s321; kh2glide helper live PASS on tk_dl_rito, S321_HELPER_KH2GLIDE.md)
 #endif
 #define KH2G_NROW 5
+#include "sora_totk_gclimb.h"   // (s324 polish F12: LoK glideclimb 2's pure part, host test gclimb_test.c)
+#ifndef GLIDECLIMB_DEFAULT
+#define GLIDECLIMB_DEFAULT 2   // (s324 polish: LoK g_glideclimb 2 after the live runs sb/s324/polish/runs gc2 (a grab ends the try,
+                               // no X after it) + gc4 (X pulses reach TotK: Land -> Jump at the wall); 1 = the try only, as before)
+#endif
+static int g_glideclimb = GLIDECLIMB_DEFAULT;
 #define NOFALL_H 300.0f        // cm above the floor: the drop is armed this near (GUESS: 2.5 updates of the 2 cm/f LV1 sink x 60)
 #define NOFALL_UPDATES 15      // updates after the touch-down / the hand-over (GUESS: TotK's damage comes in the same few)
 static int g_kh2g_nofall = 1;
@@ -64,6 +73,9 @@ static struct {
     int gpush, wray_n;       // (gclimb) stopped glide updates, wall-ray updates in a row
     unsigned starts, ends, lands, refused, climbs, nofall_drops;
     unsigned safe_until, inv_seen;   // (nofall) sora_totk_updates() the drop stays armed until; the guard's swallow count
+    GclState gcl;                    // (s324 polish F12) LoK glideclimb 2: this try's X pulses / watch / close
+    void (*inject)(uint64_t, int);   // (F12) sora_totk_inject (NULL: an older exe, glideclimb 2 -> 1)
+    unsigned gcl_x, gcl_grabs, gcl_closes;   // (F12) X updates sent, grabs that ended a try, paraglider closes
     bool safe_said;
 } KH2G = {.want = -1};
 static const char *const KH2G_SRC[] = {"last ground", "ray", "ray miss"};
@@ -148,6 +160,7 @@ static void kh2g_init(void) {
     if ((e = sora_totk_cfg("TOTK_SORA_FGLIDE_LV")) && *e) g_fglide_lv = atoi(e) < 0 ? 0 : atoi(e) > 5 ? 5 : atoi(e);
     if ((e = sora_totk_cfg("TOTK_SORA_GLIDESTAM")) && *e) g_glidestam = *e != '0';
     if ((e = sora_totk_cfg("TOTK_SORA_KH2GLIDE_NOFALL")) && *e) g_kh2g_nofall = *e != '0';
+    if ((e = sora_totk_cfg("TOTK_SORA_GLIDECLIMB")) && *e) g_glideclimb = atoi(e) < 0 ? 0 : atoi(e) > 2 ? 2 : atoi(e);   // (s324 polish F12, LoK glideclimb)
     if (!kh2g_on()) { LOG("[sora] KH2 glide off (TOTK_SORA_KH2GLIDE=0): the glide opens TotK's paraglider (s320)"); return; }
     if (g_glide2_on <= 0) { LOG("[sora] KH2 glide off: the glide is off (TOTK_SORA_GLIDE)"); g_kh2glide = 0; return; }
     if (!mot_of(205)) { LOG("[sora] KH2 glide off: no glide motion (slot 822)"); g_kh2glide = 0; return; }
@@ -175,6 +188,10 @@ static void kh2g_init(void) {
     HMODULE exe = GetModuleHandleA(NULL);
     KH2G.read = (stam_read_fn)(void *)GetProcAddress(exe, "sora_totk_stamina");
     KH2G.pay = (stam_pay_fn)(void *)GetProcAddress(exe, "sora_totk_stamina_pay");
+    KH2G.inject = (void (*)(uint64_t, int))(void *)GetProcAddress(exe, "sora_totk_inject");   // (s324 polish F12)
+    if (g_glideclimb >= 2 && !KH2G.inject) LOG("[sora] glide climb 2: exe has no sora_totk_inject: no X pulses (glideclimb 1)"), g_glideclimb = 1;
+    LOG("[sora] glide climb %d (TOTK_SORA_GLIDECLIMB, LoK glideclimb 2): %s", g_glideclimb, g_glideclimb >= 2 ? "wall-ray try + X pulses after 8 presents, a grab ends it, a stray paraglider closed" :
+        g_glideclimb == 1 ? "the stopped glide or a wall ray starts the try (Link gets the pad), no presses" : "only a stopped glide starts the try (no wall ray)");
     const MvkGlideRow *r = &KH2G.row[(g_glide_lv <= KH2G.nrow ? g_glide_lv : KH2G.nrow) - 1];
     LOG("[sora] KH2 glide ON (LoK's): %s pressed in the air + held past the apex; LV%d (fmab: speed %.0f accel %.2f sink (h - %.0f) x %.3f max %.1f cm/f, "
         "start %.0f end %.0f cm, turn %.4f), %d fmab rows; stamina %s; floor ray %s; touch-down fall damage %s; log %d",
@@ -297,7 +314,7 @@ static void kh2g_climb(const float p[3], float mv, float kh, double t) {
     KH2G.gpush = gwant > 0.02f && mv < gwant / 3 ? KH2G.gpush + 1 : 0;
     bool wray = false;
     float wd = 0;
-    if (MX.ray) {   // (chest height, 1.1 m along the glide: an upright wall facing him)
+    if (MX.ray && g_glideclimb >= 1) {   // (chest height, 1.1 m along the glide: an upright wall facing him; LoK glideclimb 0 = none)
         float vl = hypotf(MV.vel[0], MV.vel[1]), dx = vl > 0.01f ? MV.vel[0] / vl : sinf(MV.face), dz = vl > 0.01f ? MV.vel[1] / vl : cosf(MV.face);
         float a[3] = {p[0], p[1] + 0.9f, p[2]}, b[3] = {a[0] + dx * 1.1f, a[1], a[2] + dz * 1.1f}, h[3] = {0}, n[3] = {0};
         if (MX.ray(a, b, h, n) == 1 && fabsf(n[1]) < 0.5f && n[0] * dx + n[2] * dz < -0.5f) wray = true, wd = hypotf(h[0] - a[0], h[2] - a[2]);
@@ -308,8 +325,27 @@ static void kh2g_climb(const float p[3], float mv, float kh, double t) {
         MV.climb_until = t + MV_CLIMB_TRY / 60.0, MV.cool_until = t + (MV_CLIMB_TRY + MV_CLIMB_COOL) / 60.0, MV.tries++, KH2G.climbs++;
         LOG("[sora] glide climb try at %.3f %.3f %.3f (%s; moved %.3f of %.3f m): Link gets the pad%s", p[0], p[1], p[2], by_ray ? "wall ray" : "stopped", mv, gwant,
             by_ray ? "" : "");
-        if (by_ray) LOG("[sora] glide->climb hand-over: wall %.2f m ahead", wd);
+        gcl_start(&KH2G.gcl, g_glideclimb, by_ray, t, MV.climb_until);   // (s324 polish F12, LoK :9053)
+        if (by_ray && KH2G.gcl.pulse) LOG("[sora] glide->climb hand-over: wall %.2f m ahead, X pulses after %d presents (glideclimb %d)", wd, GCL_X_AFTER, g_glideclimb);
+        else if (by_ray) LOG("[sora] glide->climb hand-over: wall %.2f m ahead", wd);
         KH2G.gpush = KH2G.wray_n = 0;
+    }
+}
+
+// (s324 polish F12, LoK glideclimb 2: pad_tap :2486-2499 + the watch :8695-8705) once per update from move_tick's top, v =
+// Link's verb, wf = the world flags: the try's X pulses, a grab ends the try, a stray paraglider closed with TotK's close
+// tap (g_glide_close, sora_totk_moves.h: B, GUESS as there). glideclimb < 2 = nothing (exactly as before s324)
+static void kh2g_gcl_tick(int v, unsigned wf, double t) {
+    if (g_glideclimb < 2 || !KH2G.inject || !kh2g_on()) return;
+    int ph = verb_phase(v);
+    int o = gcl_step(&KH2G.gcl, t, ph == PH_CLIMB, ph == PH_GLIDE, (wf & 4) != 0);
+    if (o & GCL_GRAB_END) MV.climb_until = t, KH2G.gcl_grabs++,
+        LOG("[sora] glide->climb: Link grabbed (verb %d %s), try over: the pad is the player's (#%u)", v, verb_name(v), KH2G.gcl_grabs);
+    else if (o & GCL_WATCH_GRAB) LOG("[sora] glide->climb: grabbed (verb %d %s)", v, verb_name(v));
+    if (o & GCL_B_START) KH2G.gcl_closes++, LOG("[sora] glide->climb: no wall grab, closing TotK's paraglider (verb %d %s, %s tap, #%u)", v, verb_name(v), g_glide_close_name, KH2G.gcl_closes);
+    if (o & (GCL_X | GCL_B)) {
+        if ((o & GCL_X) && !KH2G.gcl_x++) LOG("[sora] glide->climb: first X pulse (verb %d %s) at world %.2f s", v, verb_name(v), t);
+        KH2G.inject((o & GCL_X ? PAD_X : 0) | (o & GCL_B ? g_glide_close : 0), 2);   // (2 reads: one update; the next update renews or lets go)
     }
 }
 

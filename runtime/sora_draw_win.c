@@ -762,6 +762,44 @@ static void light_block_get(float out[16]) {
             on ? "ON" : "off", out[3], out[0], out[1], out[2], out[4], out[5], out[6], out[7], out[15]);
     }
 }
+// (s323 fire, gap audit J1 / J2) LoK's sora_draw_point_light / sora_draw_flame_front (sw-a41 runtime/sora_draw.c: the same
+// layouts and checks). Game thread -> the present under g_lock; a value not sent again within FIRE_STALE_NS is dropped
+// (LoK: 30 frames, s288 review: a DLL reloaded mid-fire). Never called = all 0 = today's look and today's work exactly.
+#define FIRE_STALE_NS 500000000ull
+static float g_plight[8], g_ffire[10];
+static uint64_t g_pl_ns, g_ff_ns;   // plat_now_ns() of the last call (0 = never)
+SORA_API void sora_draw_point_light(const float *p, int n) {
+    static int said;
+    if (!p || n < 8) return;
+    for (int i = 0; i < 8; i++) if (!isfinite(p[i])) return;
+    if (!said++) LOG("[sora-draw] point light (firelight): first call, strength %.2f reach %.1f m\n", p[7], p[3]);
+    plat_mutex_lock(&g_lock);
+    memcpy(g_plight, p, sizeof g_plight), g_pl_ns = plat_now_ns();
+    plat_mutex_unlock(&g_lock);
+}
+SORA_API void sora_draw_flame_front(const float *p, int n) {
+    static int said;
+    if (!p || n < 10) return;
+    for (int i = 0; i < 10; i++) if (!isfinite(p[i])) return;
+    if (!said++) LOG("[sora-draw] flamefront: first call, strength %.2f threshold %.2f\n", p[8], p[9]);
+    plat_mutex_lock(&g_lock);
+    memcpy(g_ffire, p, sizeof g_ffire), g_ff_ns = plat_now_ns();
+    plat_mutex_unlock(&g_lock);
+}
+// the fresh values (render thread): 1 = the light / the flames are on (strength > 0, sent within FIRE_STALE_NS)
+static int fire_get(float pl[8], float ff[10]) {
+    uint64_t now = plat_now_ns();
+    plat_mutex_lock(&g_lock);
+    memcpy(pl, g_plight, 8 * sizeof *pl), memcpy(ff, g_ffire, 10 * sizeof *ff);
+    uint64_t pn = g_pl_ns, fn = g_ff_ns;
+    plat_mutex_unlock(&g_lock);
+    int r = 0;
+    if (pn && now - pn < FIRE_STALE_NS && pl[7] > 0) r |= 1;
+    else memset(pl, 0, 8 * sizeof *pl);
+    if (fn && now - fn < FIRE_STALE_NS && ff[8] > 0 && (ff[3] > 0 || ff[7] > 0)) r |= 2;
+    else memset(ff, 0, 10 * sizeof *ff);
+    return r;
+}
 SORA_API void sora_draw_actor_weapon(int id, bool shown) {
     DrawActor *a = actor_set(id);
     if (a) a->hide_weapon = !shown;
@@ -852,10 +890,17 @@ _Static_assert(sizeof(BodyPC) == 128, "BodyPC must match the GLSL push block");
 // copy, (s319) the light tint and its limit; s0 .. s4: the drop shadow decal's (sora_shadow_decal_fs.frag).
 // (s321 light) l0 .. l3: Legend of Kairi's time-of-day light block from the DLL (sora_draw_light; sora_draw.h has the
 // layout), all 0 (style 0) = none: today's look. Only sora_body_fs.frag reads them (the other shaders declare a prefix).
-typedef struct { float zm[4], zl[4], cr[4], cu[4], cb[4], lp[4], lq[4], zs[4], s0[4], s1[4], s2[4], s3[4], s4[4], l0[4], l1[4], l2[4], l3[4]; } BodyU;
-_Static_assert(sizeof(BodyU) == 272, "BodyU must match the GLSL uniform block");
+// (s323 fire) pl0 / pl1: LoK's point light (firelight) with pl0.xyz relative to the camera's eye (the shader adds q),
+// pl0.w reach, pl1 rgb + strength (0 = none); ff0 / ff1: LoK's flame discs (flamefront), xyz relative to the eye + radius
+// (0 = none), ff2: strength (0 = off) + threshold, ff3: the picture's rectangle in the target (to: x, y, w, h), which the
+// scene colour copy (set 1 binding 3) covers whole.
+typedef struct { float zm[4], zl[4], cr[4], cu[4], cb[4], lp[4], lq[4], zs[4], s0[4], s1[4], s2[4], s3[4], s4[4], l0[4], l1[4], l2[4], l3[4];
+                 float pl0[4], pl1[4], ff0[4], ff1[4], ff2[4], ff3[4]; } BodyU;
+_Static_assert(sizeof(BodyU) == 368, "BodyU must match the GLSL uniform block");
 #define PROBE_W 32       // the probe image: 32x32 RGBA16F, halved down to 2x2 (level PROBE_LEVELS - 1)
 #define PROBE_LEVELS 5
+#define SCOL_W 1920      // (s323 fire, J2) the flame front's copy of the game's picture (the crop, scaled to it)
+#define SCOL_H 1080
 
 // The light and depth knobs (step 7), read again when the settings change. Every value is a GUESS, tuned by eye on
 // shots of the prologue cave; the light is the game's picture around Sora (the probe), not TotK's own light values.
@@ -1004,6 +1049,14 @@ static struct {
     VmaAllocation probe_mem;
     VkImageView probe_view;
     bool aux_ready, aux_failed;      // the dummy + probe images and set1 exist
+    // (s323 fire, J2) the game's picture copied for the flame front (set 1 binding 3; the probe's view until it exists):
+    // SCOL_W x SCOL_H RGBA16F GENERAL, made at the first fresh flame front; scol_ok = this present's copy was made
+    VkImage scol;
+    VmaAllocation scol_mem;
+    VkImageView scol_view;
+    VkImageView set1_scol;           // the binding 3 view the cached sets 1 hold
+    bool scol_ok, scol_failed;
+    uint64_t scol_copies;
     bool blit_checked;
     VkFormat blit_ok[4];             // source formats checked for a linear blit (0: none yet)
     int nblit_ok;
@@ -1076,14 +1129,15 @@ static bool gpu_init(void) {
                                           .pBindings = &b};
     // (step 7: + 64 sets of 2 for set 1, one per depth copy image; a set is never freed, the copy image changes only
     // when the scene grows or changes format)
-    VkDescriptorPoolSize psz[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, SORA_DRAW_ACTORS * 8 + 128},
+    VkDescriptorPoolSize psz[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, SORA_DRAW_ACTORS * 8 + 192},   // (s323 fire: + set 1's binding 3)
                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 64}};   // (rev2 F3: one per set 1)
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                       .maxSets = SORA_DRAW_ACTORS * 8 + 64, .poolSizeCount = 2, .pPoolSizes = psz};
-    VkDescriptorSetLayoutBinding b1[3] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+    VkDescriptorSetLayoutBinding b1[4] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
                                           {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
-                                          {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL}};
-    VkDescriptorSetLayoutCreateInfo li1 = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 3,
+                                          {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+                                          {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL}};   // (s323 fire: the scene colour)
+    VkDescriptorSetLayoutCreateInfo li1 = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 4,
                                            .pBindings = b1};
     VkSamplerCreateInfo ni = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_NEAREST,
                               .minFilter = VK_FILTER_NEAREST, .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
@@ -1390,6 +1444,8 @@ static bool image_make(VkFormat f, uint32_t w, uint32_t h, uint32_t levels, VkIm
 // made again only for a new copy view (a set a present in flight may use is never written again; the old one stays in
 // the pool: a copy image changes only when the scene grows or changes format). NULL: none could be made.
 static VkDescriptorSet set1_for(VkImageView depth) {
+    VkImageView cv = G.scol_view ? G.scol_view : G.probe_view;   // (s323 fire) binding 3: the scene colour copy, else the probe
+    if (cv != G.set1_scol) G.set1_dummy = G.set1_scene = VK_NULL_HANDLE, G.set1_scene_view = VK_NULL_HANDLE, G.set1_scol = cv;
     if (depth == G.dummy_view && G.set1_dummy) return G.set1_dummy;
     if (depth != G.dummy_view && G.set1_scene && G.set1_scene_view == depth) return G.set1_scene;
     VkCtx *c = vk_ctx();
@@ -1401,16 +1457,19 @@ static VkDescriptorSet set1_for(VkImageView depth) {
         if (!said++) LOG("[sora-draw] no descriptor set for the scene depth: drawn without it\n");
         return VK_NULL_HANDLE;
     }
-    VkDescriptorImageInfo ii[2] = {{G.near_samp, depth, VK_IMAGE_LAYOUT_GENERAL}, {G.near_samp, G.probe_view, VK_IMAGE_LAYOUT_GENERAL}};
+    VkDescriptorImageInfo ii[3] = {{G.near_samp, depth, VK_IMAGE_LAYOUT_GENERAL}, {G.near_samp, G.probe_view, VK_IMAGE_LAYOUT_GENERAL},
+                                   {G.near_samp, cv, VK_IMAGE_LAYOUT_GENERAL}};
     VkDescriptorBufferInfo bi = {G.ubo, 0, sizeof(BodyU)};
-    VkWriteDescriptorSet w[3] = {
+    VkWriteDescriptorSet w[4] = {
         {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = s, .dstBinding = 0, .descriptorCount = 1,
          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[0]},
         {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = s, .dstBinding = 1, .descriptorCount = 1,
          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[1]},
         {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = s, .dstBinding = 2, .descriptorCount = 1,
-         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .pBufferInfo = &bi}};
-    vkUpdateDescriptorSets(c->device, 3, w, 0, NULL);
+         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .pBufferInfo = &bi},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = s, .dstBinding = 3, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[2]}};
+    vkUpdateDescriptorSets(c->device, 4, w, 0, NULL);
     if (depth == G.dummy_view) G.set1_dummy = s;
     else G.set1_scene = s, G.set1_scene_view = depth;
     return s;
@@ -1426,7 +1485,7 @@ static void fresh_begin(unsigned s) {
     if (G.fp_n > G.fp_peak) G.fp_peak = G.fp_n;
     G.fp_n = 0;
     if (!G.fpool[s]) {
-        VkDescriptorPoolSize psz[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRESH_SETS / 2 * 3},
+        VkDescriptorPoolSize psz[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRESH_SETS / 2 * 4},   // (s323 fire: set 1 has 3)
                                        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, FRESH_SETS / 2}};
         VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = FRESH_SETS,
                                           .poolSizeCount = 2, .pPoolSizes = psz};
@@ -1450,23 +1509,23 @@ static VkDescriptorSet fresh_set(VkDescriptorSetLayout dsl, VkDescriptorSet like
         if (!G.fp_miss++) LOG("[sora-draw] drawperf: a fresh set could not be had (%u this present): the cached set is bound\n", G.fp_n);
         return like;
     }
-    VkCopyDescriptorSet cp[3];
-    for (uint32_t b = 0; b < nb && b < 3; b++)
+    VkCopyDescriptorSet cp[4];
+    for (uint32_t b = 0; b < nb && b < 4; b++)
         cp[b] = (VkCopyDescriptorSet){.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = like, .srcBinding = b,
                                       .dstSet = s, .dstBinding = b, .descriptorCount = 1};
-    vkUpdateDescriptorSets(c->device, 0, NULL, nb < 3 ? nb : 3, cp);
+    vkUpdateDescriptorSets(c->device, 0, NULL, nb < 4 ? nb : 4, cp);
     G.fp_n++;
     return s;
 }
 static bool fresh_on(void) { return !((K.perf < 0 ? PERF_DEFAULT : K.perf) & PERF_C4); }
 // LoK's bind_draw_sets (C4 off): a fresh set 0 (a copy of s0), THEN a fresh set 1 (a copy of s1, at uoff), both G.layout
 static void bind_draw_sets(VkCommandBuffer cb, VkDescriptorSet s0, VkDescriptorSet s1, uint32_t uoff) {
-    VkDescriptorSet f0 = fresh_set(G.dsl, s0, 1), f1 = fresh_set(G.dsl1, s1, 3);
+    VkDescriptorSet f0 = fresh_set(G.dsl, s0, 1), f1 = fresh_set(G.dsl1, s1, 4);   // (s323 fire: set 1 has 4 bindings)
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.layout, 0, 1, &f0, 0, NULL);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, G.layout, 1, 1, &f1, 1, &uoff);
 }
 // (sora_fx.h SoraFxPass.fresh1) the effects' fresh set 1: a copy of like from this present's pool
-static VkDescriptorSet fx_fresh1(VkDescriptorSet like) { return fresh_set(G.dsl1, like, 3); }
+static VkDescriptorSet fx_fresh1(VkDescriptorSet like) { return fresh_set(G.dsl1, like, 4); }
 
 // The dummy depth (1x1 R32F 0) and the probe, both cleared to 0 and kept in GENERAL, and set 1 (cb: outside rendering)
 static bool aux_up(VkCommandBuffer cb) {
@@ -1565,6 +1624,44 @@ int sora_draw_project(const float w[3], const int to[4], float *x, float *y) {
     return project(eye, target, fovy, f, p, (double)to[2] / (double)to[3], to, x, y);
 }
 
+// (s323 fire, J2: LoK's flamefront reads BotW's finished scene colour) the game's picture (the crop of src, the same one the
+// probe reads) scaled into G.scol, only while the DLL's flame front is fresh (fire_get bit 2): none sent = no image, no copy
+// (today's work). The body shader reads it at its pixel through ff3 (the picture's rectangle in the target).
+static void scol_copy(VkCommandBuffer cb, VkImage src, VkImageLayout lay, VkFormat fmt, const int crop[4]) {
+    G.scol_ok = false;
+    float pl[8], ff[10];
+    if (!(fire_get(pl, ff) & 2) || G.scol_failed || g_state != 1 || !src || crop[2] <= 0 || crop[3] <= 0 || !gpu_up() ||
+        !aux_up(cb) || !blit_from(fmt))
+        return;
+    if (!G.scol) {
+        if (!image_make(VK_FORMAT_R16G16B16A16_SFLOAT, SCOL_W, SCOL_H, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                        &G.scol, &G.scol_mem, &G.scol_view)) {
+            G.scol_failed = true, G.scol = VK_NULL_HANDLE, G.scol_view = VK_NULL_HANDLE;
+            LOG("[sora-draw] flamefront: the scene colour copy (%dx%d RGBA16F) could not be made: no flames in front\n", SCOL_W, SCOL_H);
+            return;
+        }
+        img_barrier(cb, G.scol, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                    VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        LOG("[sora-draw] flamefront: scene colour copy %dx%d RGBA16F made (set 1 binding 3)\n", SCOL_W, SCOL_H);
+    }
+    // the picture's writes and the last presents' reads of the copy before the blit, the blit before the fragment reads
+    VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                           .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                           .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT};
+    VkDependencyInfo d = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+    vkCmdPipelineBarrier2(cb, &d);
+    VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                      .srcOffsets = {{crop[0], crop[1], 0}, {crop[0] + crop[2], crop[1] + crop[3], 1}},
+                      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {SCOL_W, SCOL_H, 1}}};
+    vkCmdBlitImage(cb, src, lay, G.scol, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT, mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, mb.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    vkCmdPipelineBarrier2(cb, &d);
+    G.scol_ok = true;
+    if (!G.scol_copies++)
+        LOG("[sora-draw] flamefront: first scene colour copy, picture format %d, %dx%d px at %d %d\n", (int)fmt, crop[2], crop[3], crop[0], crop[1]);
+}
+
 void sora_draw_probe_vk(VkCommandBuffer cb, VkImage src, VkImageLayout lay, VkFormat fmt, int tex_w, int tex_h,
                         const int crop[4], const int to[4], int hdr, float white) {
     G.probe_ok = false;
@@ -1574,6 +1671,7 @@ void sora_draw_probe_vk(VkCommandBuffer cb, VkImage src, VkImageLayout lay, VkFo
     G.probe_srgb = fmt == VK_FORMAT_R8G8B8A8_UNORM || fmt == VK_FORMAT_B8G8R8A8_UNORM;   // (vk_hdr.c vk_hdr_encode's rule)
     (void)hdr;
     knobs();
+    scol_copy(cb, src, lay, fmt, crop);   // (s323 fire, J2: only while a flame front is fresh)
     if (!K.light || g_state != 1 || !src || crop[2] <= 0 || crop[3] <= 0 || to[2] <= 0 || to[3] <= 0 || !gpu_up() || !aux_up(cb) ||
         !blit_from(fmt))
         return;
@@ -1986,6 +2084,31 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
         light_block_get(lb);
         memcpy(U->l0, lb, sizeof U->l0), memcpy(U->l1, lb + 4, sizeof U->l1);
         memcpy(U->l2, lb + 8, sizeof U->l2), memcpy(U->l3, lb + 12, sizeof U->l3);
+    }
+    if (!scr) {   // (s323 fire) LoK's firelight + flamefront (not the screen mode's camera, as LoK's Game Over camera); none = all 0
+        float pl[8], ff[10];
+        const int fr = fire_get(pl, ff);
+        if (fr & 1) {
+            for (int k = 0; k < 3; k++) U->pl0[k] = (float)((double)pl[k] - G.cam.eye[k]);
+            U->pl0[3] = pl[3], memcpy(U->pl1, pl + 4, sizeof U->pl1);
+        }
+        if ((fr & 2) && G.scol_ok && scene_on) {   // (LoK: strength 0 without the scene colour; LoK's shader also needs the scene depth)
+            for (int j = 0; j < 2; j++) {
+                if (!(ff[j * 4 + 3] > 0)) continue;
+                float *o = j ? U->ff1 : U->ff0;
+                for (int k = 0; k < 3; k++) o[k] = (float)((double)ff[j * 4 + k] - G.cam.eye[k]);
+                o[3] = ff[j * 4 + 3];
+            }
+            U->ff2[0] = ff[8], U->ff2[1] = ff[9];
+            for (int k = 0; k < 4; k++) U->ff3[k] = (float)to[k];
+        }
+        static int said_fire = -1;
+        const int now_fire = (fr & 1) | ((fr & 2) && U->ff2[0] > 0 ? 2 : 0);
+        if (now_fire != said_fire) {
+            said_fire = now_fire;
+            LOG("[sora-draw] fire: point light %s, flame front %s%s\n", now_fire & 1 ? "on" : "off", now_fire & 2 ? "on" : "off",
+                (fr & 2) && !(now_fire & 2) ? (!G.scol_ok ? " (no scene colour copy this present)" : " (no scene depth this present)") : "");
+        }
     }
     const uint32_t uoff = (uint32_t)(G.ubo_stride * s);
     // (s319) the shadow: pass 1 now (outside the rendering), its decal push block for pass 2; (s321 e1) one mask + decal per

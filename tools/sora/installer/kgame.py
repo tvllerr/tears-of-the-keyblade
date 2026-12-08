@@ -8,6 +8,7 @@ Kairi's gameside.py make_shortcut / desktop_shortcut with its own names).
                                        the driver DLL loaded once
   Update Tears of the Keyblade.bat     selfupdate.py with the TotK build kit's python
   Uninstall Tears of the Keyblade.bat  kuninstall.py with that python
+  Make bug report.bat (+ make_bug_report.ps1)  one zip of the logs + systeminfo on the Desktop (bugreport.py, LoK's)
   Tears of the Keyblade.lnk            in the folder (and on the Desktop when the player presses the button), the icon of ui/
 Single player only: nothing here opens a network port or knows about other players.
 """
@@ -17,12 +18,15 @@ import subprocess
 import sys
 
 import brand
+import bugreport
 import totkfind
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHORTCUT_PS1 = os.path.join(HERE, "shortcut.ps1")
 POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-LAUNCHER_REV = 18         # bump when the launcher text changes (the finish step then writes it again)
+LAUNCHER_REV = 19         # bump when the launcher text changes (the finish step then writes it again)
+                          # 19 (s324 polish, gap audit L1): + Make bug report.bat / make_bug_report.ps1 (bugreport.py,
+                          #   Legend of Kairi's bug report zip)
                           # 18 (s321 s2 sumlimit): TOTK_SORA_CAMSET=1 (exe default 0: Chicken Little's FPS Mode sets KH2's
                           #   first-person camera through sora_totk_camera_set, Legend of Kairi's fpscam default 1)
                           # 17 (s321 zipfix, LoK e658be4e): the launcher refuses to start when a key file of sora-data\ is
@@ -192,7 +196,8 @@ def write_launchers(root, totk, guard, log=print):
     made = []
     for name, text in ((brand.LAUNCHER, launcher_text(totk)),
                        (brand.UPDATER, tool_bat_text(totk["python"], "selfupdate.py", "look for a newer release and update")),
-                       (brand.UNINSTALLER, tool_bat_text(totk["python"], "kuninstall.py", "remove what the installer made"))):
+                       (brand.UNINSTALLER, tool_bat_text(totk["python"], "kuninstall.py", "remove what the installer made")),
+                       (brand.BUGREPORT, bugreport.bat_text()), (brand.BUGREPORT_PS1, bugreport.ps_text())):
         write_bat(guard.path(name), text)
         made.append(name)
     log("[finish] launchers: %s" % ", ".join(made))

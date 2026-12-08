@@ -1312,3 +1312,15 @@ site sorahit main 41cd7c aa1803e0 aa1803e0 94db0c6d   # mov x0, x24 (lc); bl pag
 # their numbers.
 set sorattach TOTK_SORA_ATTACH   1
 site sorattach main 245b54 3d800a80 3d800a80 94e268f3   # str q0, [x20, #0x20]; bl page+0xf20
+
+# Sora in TotK world-object hits, full calc (s324 wake round 2, runtime/sora_hit_win.c sora_full_hook, page +0xf10;
+# D:/SoraBotW/recon/s324/S324_HELPER_WAKE.md section 7). The per-actor calc main+0x41bb20 reads actor+0x3fc here and,
+# with bits 0..1 set (the OR of the request tree at actor+0x400, rebuilt each frame by main+0x2e4820: every tree and
+# sign seen live), takes the reduced path main+0x41cab0, which never runs the Life update (no sorahit site, so a queued
+# hit goes stale). The site replaces the load with a call: the hook does the same byte load into w9 (x9 = the actor)
+# and clears bits 0..1 only for an actor Sora's driver queued a hit on (a few seconds), so that actor runs the full
+# calc, its Life update and reaction. Other actors get the byte as loaded. The next instruction is tst w9, #3: no flags
+# live, x30 is dead (saved in the prologue, read only after later bls). At the end of the table, so the sets before it
+# keep their numbers. ON by default since s324 (TOTK_SORA_WO_FULL=1 turns it on).
+set sorafull TOTK_SORA_WO_FULL   1
+site sorafull main 41bb88 394ff129 94db10e2   # ldrb w9, [x9, #0x3fc] -> bl page+0xf10 (w9 = the byte, bits 0..1 cleared for Sora's target)

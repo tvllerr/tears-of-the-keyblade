@@ -10,9 +10,13 @@
 //   runtime/sora_levels.h sl_kh_apply (:1544, KH2 FM's damage function re:0x3C12F0), sl_hit (:1569), sl_credit
 //   (:1445: per-enemy KH level / HP% / Cap / Min), sl_life_level (:595) (difficulty: Standard only, no table). The lvpm tables SL_LVPM / SL_LVPM2
 //   (KH2's 00battle.bin) are read at start from the installer's bake (s320 kh2free, sora_totk_kh2data.h), not compiled in.
-// Not here (BotW-only or later steps): wall_hides (no TotK ray yet: a blade CAN hit through a thin wall, GUESS risk),
-// repel_try, breakables / world objects, blade groups, abilities (Combo Boost ...), Berserk, BotW weapons, fx / hit
-// sparks / hit sounds, the enemy's hit reaction (helper `flinch`: totk_on_hit below), EXP / levels (Sora stays LV 1).
+// The rest hooks in here (s324 fixups: today's compiled defaults): the world objects = sora_totk_world.h through g_hit_world
+// (s323 worldobj; TOTK_SORA_BRK + _TREE + _LOGCHOP 1 since s324, _BARREL / _SWHIT 0: untested, no save near one), the abilities' finisher boost =
+// sora_totk_abil.h g_hit_dmg_hook (TOTK_SORA_ABIL 1), Berserk Charge / Mickey's Strength = g_hit_str_hook (sora_totk_cust.h
+// TOTK_SORA_BERSERK 1, sora_totk_mickey.h), Link's TotK weapon = sora_totk_gear.h g_hit_wpn_reach / _dmg (TOTK_SORA_WPN 1),
+// each Keyblade's sparks / sounds = sora_totk_kbfx.h (TOTK_SORA_KBFX 1), the Sealing Blade beam = sora_totk_kbbeam.h
+// g_hit_win_hook. (s323 wall: wall_hides + repel_try = sora_totk_repel.h through g_hit_wall_hides / g_hit_repel below; the
+// finishers' root yaw = sora_totk_kbspan.h rootyaw_at.)
 //
 // KH2 damage (VERIFIED formula, BotW s109 recon/S109_HELPER_KH2DMG.md):
 //   S = Sora's Strength + the Keyblade's = LV 1's 2 (SL_LV[0]) + Kingdom Key 3 (sora_kb.h) = 5
@@ -22,8 +26,10 @@
 // TotK scaling = BotW's for its enemies: TotK life = round(KH dmg / KH HP x the enemy's TotK max life), at least 1. So a
 // hit takes the same SHARE of the enemy's life it takes in KH2, whatever TotK's own numbers are (Keese 1, Soldier
 // Construct I 15, Bokoblin 13 ...).
-// Enemy level / HP% (GUESS, as BotW for a name not in its table): no TotK enemy table yet, so every enemy = HP% 100,
-// Cap 10000, Min 500 (KH2's normal-enemy row pattern), KH level from its max life (sl_life_level: 1 + 7.2 ln(life)).
+// Enemy level / HP%: (s323 worldlv, default ON = LoK) the installer's TotK enemy table + KH2 boss rows (TOTK_SORA_ENEMY_TAB 1)
+// and the world level from TotK's story (TOTK_SORA_WORLDLV_STORY 1), sora_totk_worldlv.h. With the table off (or a name not
+// in it, GUESS as BotW): HP% 100, Cap 10000, Min 500 (KH2's normal-enemy row pattern), KH level from its max life
+// (sl_life_level: 1 + 7.2 ln(life)). The paragraph below is the s319 rule the keys fall back to with both off.
 // The level the damage uses = BotW's default "world level" rule (sl_worldlv 1, user-picked s110: normal enemies use
 // the world's KH2 level): TotK world level 1 = GUESS mirror of BotW's "no paraglider yet = 1, the KH2 prologue" (the
 // Great Sky Island start). TOTK_SORA_WORLDLV=<1..99> sets it, 0 = each enemy's own level from its life (BotW worldlv 0).
@@ -79,10 +85,18 @@ typedef struct {
     uint16_t hp_pct, cap, mind;
     bool used;
     char name[48];
+    // (s323 worldlv, sora_totk_worldlv.h with TOTK_SORA_ENEMY_TAB=1; 0 = as before) LoK's table credit: tab = these rule the
+    // EXP / kill hooks, named = a table row, pct / flags / exp = LoK SL_ENEMY's, boss = a KH2 boss row (keeps its own level)
+    uint8_t tab, named, pct, flags;
+    uint16_t exp;
+    bool boss;
 } SlCredit;
 #define SL_NC 32
 static SlCredit g_sl[SL_NC];
 static int g_sl_next, g_worldlv = 1;
+static int g_worldlv_all;   // (s323 worldlv: LoK worldlv 2, boss rows at the world level too)
+static void (*g_sl_tab)(SlCredit *c);   // (s323 worldlv: the table's credit, LoK sl_credit; NULL = the life rule below)
+static int (*g_sl_enemy_lv)(const SoraTotkEnemy *e);   // (s323 worldlv: sora_totk_def.h's attacker level; NULL = as before)
 static SlCredit *sl_credit(const SoraTotkEnemy *e) {
     for (int i = 0; i < SL_NC; i++)
         if (g_sl[i].used && g_sl[i].actor == e->actor && g_sl[i].id == e->id) {
@@ -97,12 +111,13 @@ static SlCredit *sl_credit(const SoraTotkEnemy *e) {
     // (no TotK table: the life rule and KH2's normal-enemy enmp row for HP% 100, GUESS as BotW's unknown names)
     c->kh_level = (uint8_t)sl_life_level(c->max_life), c->hp_pct = 100;
     c->cap = 10000, c->mind = (uint16_t)((50000 + c->hp_pct / 2) / c->hp_pct);
+    if (g_sl_tab) { g_sl_tab(c); return c; }   // (s323 worldlv: TotK's enemy table, LoK sl_credit; logs its own line)
     LOG("levels: %s id %u not in a table: KH LV%d by its life %d, HP%% %u, cap %u, min %u (GUESS); damage at %s", c->name,
         c->id, c->kh_level, c->max_life, c->hp_pct, c->cap, c->mind, g_worldlv > 0 ? "the world level" : "its own level");
     return c;
 }
 static int sl_dmg_lv(const SlCredit *c) {
-    int lv = g_worldlv > 0 ? g_worldlv : c->kh_level;
+    int lv = g_worldlv > 0 && (g_worldlv_all || !c->boss) ? g_worldlv : c->kh_level;   // (s323: LoK's boss rows keep their own)
     return lv < 1 ? 1 : lv > 99 ? 99 : lv;
 }
 static int sl_kh_hp_of(const SlCredit *c) {
@@ -135,9 +150,16 @@ static void tl_on_hit(const SoraTotkEnemy *e, int after);
 static int (*g_hit_dmg_hook)(int kind, int dmg);
 // (s321 m1, sora_totk_mickey.h mk_str_delta: Mickey's KH2 Strength minus Sora's while he is out, LoK sl_str_bonus; NULL = 0)
 static int (*g_hit_str_hook)(void);
+// (s323 worldobj, sora_totk_world.h; NULL = as before) LoK brk_blade / swh_blade / bb_blade / world_blade: the blade vs
+// TotK's world objects before the enemies and the wall repel; its hits count as connected
+static int (*g_hit_world)(const SoraTotkHit *c, const float prev[6], const float now[6]);
 // (s320 kbthrow, sora_totk_kbbeam.h) each update of a live window with the blade's segment now and one update before
 // (grip xyz, tip xyz, world metres); NULL = nothing (the Sealing Blade beam off)
 static void (*g_hit_win_hook)(const SoraTotkHit *c, const float *prev, const float *now);
+// (s323 wall, sora_totk_repel.h; NULL = as before) LoK repel_try before the enemy loop (true = the blade met a wall: no
+// enemy hits this update) and LoK wall_hides in it (true = the enemy is behind the wall Sora walked into: no hit)
+static bool (*g_hit_repel)(const SoraTotkHit *c, const float prev[6], const float now[6]);
+static bool (*g_hit_wall_hides)(const SoraTotkEnemy *e);
 // (s321 gear, sora_totk_gear.h with TOTK_SORA_WPN=1: Link's TotK weapon in the main hand, LoK sora_wpn.h wpn_reach / wpn_dmg;
 // NULL = the Keyblade as before) reach: the segment stretched to the weapon, true = the weapon is in use (the plain sweep,
 // LoK kbreach mode 0); dmg: the hit's damage from the weapon's Attack (> 0 = used; the KH2 credit / EXP as usual)
@@ -272,7 +294,8 @@ static void hits_init(void) {
 }
 
 static void on_kill_hit(const SoraTotkEnemy *e) {   // (s320 drive) a kill with levels off: LoK sl_kill's Drive / Wisdom part
-    if (g_on_kill && !g_kill_by_levels) g_on_kill(sl_credit(e)->hp_pct, 0);
+    const SlCredit *c = sl_credit(e);   // (s323 worldlv: the table's pct / flags, LoK sl_kill's dg_kill(pct, flags))
+    if (g_on_kill && !g_kill_by_levels) g_on_kill(c->tab ? c->pct : c->hp_pct, c->tab ? c->flags : 0);
 }
 static void kill_watch(const SoraTotkEnemy *e) {
     for (int i = 0; i < 8; i++)
@@ -341,18 +364,20 @@ static void hits_nav(const float feet[3]) {
 static int sora_totk_hit(const SoraTotkHit *c) {
     if (!g_hits_on || !c->h || !c->h->nseg) return 0;
     float now[6], prev[6];
-    blade_world(c->h, c->clock, c->feet, c->face, KH_SCALE, now);
+    blade_world(c->h, c->clock, c->feet, c->face + rootyaw_at(c->clock), KH_SCALE, now);   // (s323 wall: LoK s247 rootyaw, the finisher's spin as the draw)
     // (sora.c keeps last update's segment in S.seg; here the same blade at last update's clock, with this update's
     // feet + facing: GUESS, the same while Sora stands in a swing, which TotK's stick block makes the rule)
-    blade_world(c->h, c->clock_old, c->feet, c->face, KH_SCALE, prev);
+    blade_world(c->h, c->clock_old, c->feet, c->face + rootyaw_at(c->clock_old), KH_SCALE, prev);
     if (g_hit_win_hook) g_hit_win_hook(c, prev, now);   // (s320 kbthrow: the Sealing Blade beam, sora_totk_kbbeam.h)
     bool wpn = c->window < 32 && g_hit_wpn_reach && g_hit_wpn_reach(now) && g_hit_wpn_reach(prev);   // (s321 gear: the TotK weapon's reach)
     if (H.hit_swing != c->swing) H.hit_swing = c->swing, H.nhit = 0;
+    int whits = g_hit_world ? g_hit_world(c, prev, now) : 0;   // (s323 worldobj: LoK's boxes / switches / barrels / trees first)
     unsigned up = sora_totk_updates();
     if (H.enemies_at != up) H.enemies_at = up, H.n = sora_totk_enemies(H.e, 32, 12.0f);
+    if (g_hit_repel && g_hit_repel(c, prev, now)) return 0;   // (s323 wall: LoK repel_try, after the enemy list: the blade met the wall first)
     const HitWin *win = c->win;
     float wrad = win->pad[0] * 2.0f * KH_SCALE;   // (s89 anti: a bodyhits window's shape radius, 2 cm units; 0 for Sora's)
-    int hits = 0;
+    int hits = whits;
     for (int i = 0; i < H.n; i++) {
         SoraTotkEnemy *e = &H.e[i];
         if (e->life <= 0) continue;
@@ -367,6 +392,7 @@ static int sora_totk_hit(const SoraTotkHit *c) {
         float br, bh;
         enemy_body(e->name, &br, &bh);
         if (sqrtf(hx * hx + hz * hz) > 5.0f + br - g_hit_r + wrad) continue;
+        if (g_hit_wall_hides && g_hit_wall_hides(e)) continue;   // (s323 wall: LoK wall_hides)
         float wep[3] = {e->pos[0], e->pos[1] - wrad, e->pos[2]};
         bool hit = wpn ? sweep_hits_rh(prev, now, wep, br + wrad, bh + 2 * wrad) :   // (s321 gear: the TotK weapon, LoK kbreach mode 0)
                          kbt_reach_hit(win, c->window >= 32, prev, now, e->pos, br, bh, wrad);   // (s320 menub: off / Kingdom Key = sweep_hits_rh as before; s320 drive2: window >= 32 = Valor's left blade, its own Keyblade)

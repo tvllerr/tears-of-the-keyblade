@@ -206,8 +206,10 @@ static void test_game_file(const char *path) {
     size_t n = fread(b, 1, sizeof b, f);
     fclose(f);
     if (n < 0x17D00) { printf("(%s too short)\n", path); g_fail++; return; }
-    static const struct { int sp; unsigned at; } row[NSPELL] = {{SPELL_FIRE, 0x9C4}, {SPELL_BLIZZARD, 0xA24}, {SPELL_THUNDER, 0x9F4}, {SPELL_CURE, 0xA54}};
-    for (int i = 0; i < NSPELL; i++) {
+    // (s324 fixups) the four s320 rows only: NSPELL grew to 6 with s322 magic2 (Magnet / Reflect), whose rows here were
+    // zero (Fire at offset 0 = 2 FAILs); their 03system.bin offsets are not pinned yet
+    static const struct { int sp; unsigned at; } row[] = {{SPELL_FIRE, 0x9C4}, {SPELL_BLIZZARD, 0xA24}, {SPELL_THUNDER, 0x9F4}, {SPELL_CURE, 0xA54}};
+    for (int i = 0; i < (int)(sizeof row / sizeof row[0]); i++) {
         uint16_t id, cost;
         memcpy(&id, b + row[i].at, 2), memcpy(&cost, b + row[i].at + 0x1C, 2);
         printf("03system.bin cmd @%#x: id %#x cost %u (%s: cmd %#x cost %d)\n", row[i].at, id, cost, KH_SPELLS[row[i].sp].name,

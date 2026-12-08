@@ -28,6 +28,14 @@ SORA_DRAW_API void sora_draw_screen_mask(float x0, float y0, float x1, float y1)
 // floor, L3 = the ambient bottom rgb + the saturation change (0 = none). Tears keeps the probe's brightness; the block
 // gives the key light's direction and the key / shade hue (sora_body_fs.frag). Last call wins; all 0 = off.
 SORA_DRAW_API void sora_draw_light(const float *p, int n);
+// (s323 fire, gap audit J1) Legend of Kairi's sora_draw_point_light (sw-a41 runtime/sora_draw.h): one point light on the
+// bodies, p = {world x, y, z, reach (m), r, g, b, strength}; strength 0 = none. n >= 8. A light not sent again within
+// 0.5 s is dropped (LoK: 30 frames, for a DLL reloaded mid-fire).
+SORA_DRAW_API void sora_draw_point_light(const float *p, int n);
+// (s323 fire, J2) LoK's sora_draw_flame_front: up to two burning fires whose flames go back over the bodies where they are
+// nearer the camera: p = {fire 0 x, y, z, radius, fire 1 x, y, z, radius, strength (0 off), threshold}; radius 0 = no
+// fire. n >= 10. While one is fresh (strength > 0, a fire) the present copies the game's picture for the body shader.
+SORA_DRAW_API void sora_draw_flame_front(const float *p, int n);
 
 // Draw actors: one bake pair each (sorabake 'SKRG' model + 'SKRP' pose), Sora = actor 0.
 #define SORA_DRAW_ACTORS 48

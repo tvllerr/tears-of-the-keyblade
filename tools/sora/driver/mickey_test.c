@@ -62,6 +62,10 @@ int main(void) {
     CHECK(mk_choice_press(&cur, true, false, false, false, 500) == 0 && cur == 0, "up: back to I won't give up");
     CHECK(mk_choice_press(&cur, false, false, true, false, 600) == 1, "confirm: 1");
     CHECK(mk_choice_press(&cur, false, false, false, true, 700) == 3 && cur == 0, "Cross: the error sound, no answer");
+    // ---- (s324 mickey2) the puppet's end rule + pelvis scale (LoK s118 mkrig / mkysc / mkswim; the rig itself: mkpup_test.c)
+    CHECK(mk_mimic_ends(true, false) && !mk_mimic_ends(true, true) && !mk_mimic_ends(false, false), "a mimic state ends Mickey only without his rig");
+    CHECK(fabsf(mk_pup_ysc(40, 100, -1, 100, false) - 0.4f) < 1e-6f && fabsf(mk_pup_ysc(40, 100, -1, 100, true) - 1) < 1e-6f &&
+          fabsf(mk_pup_ysc(40, 100, 30, 100, true) - 0.3f) < 1e-6f, "pelvis scale: auto / swim / mkysc");
     printf("mickey_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail != 0;
 }

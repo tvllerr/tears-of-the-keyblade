@@ -1,6 +1,6 @@
 // Sora in TotK (Tears of the Keyblade), s320 move: Legend of Kairi's KH2 movement (sw-a41 runtime/sora.c section 5.2,
 // sora_mod_frame_body steps 0-6, the "KH2 velocity servo") on Link's body. Included once by sora_totk.c after the
-// form / kbthrow headers. Key TOTK_SORA_MOVE (default 0): off = no servo request ever = the exe never reroutes the
+// form / kbthrow headers. Key TOTK_SORA_MOVE (default SORA_MOVE_DEFAULT 1 since s321): off = no servo request ever = the exe never reroutes the
 // physics step = exactly the puppet of before (no call of this file but the TEST AID probe, itself off by default).
 //
 // What it does (LoK, same rules and order):
@@ -28,7 +28,8 @@
 // KH2 numbers: bake2's params (TOTK_SORA_PARAMS_DIR, body_sora.json "defines", body_<form>.json for a form). A missing
 // value = LoK's compiled one (sora_params.h), LOGGED as a fallback. LoK's own rules (not KH2 numbers): LAND_GOT 0.5,
 // LAND_MIN_REQ 0.5 cm, WALKOFF_DROP 3 cm, the short hop's arc G * 0.5 * 5^2, the climb try's 12 / 24 / 90 presents.
-// Not ported (hand back / later, listed in the report): the skate, the root yaw (LoK s247 rootyaw: a draw matter).
+// Not ported (hand back / later, listed in the report): the skate, the root yaw = a draw matter (s323 wall: sora_totk_kbspan.h rootyaw_at).
+// (s323 wall) the Keyblade repel's push = g_mv_push below (sora_totk_repel.h).
 // (s323 growth) High Jump levels + Quick Run: sora_totk_growth.h (the g_mv_jump_* / g_mv_qr_* hooks below). (s321 kh2glide) KH2's own glide: sora_totk_kh2glide.h (TOTK_SORA_KH2GLIDE; 0 = moves.h opens TotK's paraglider).
 // (s321 outdodge) the Aerial Dodge: sora_totk_bdodge.h (bd_move_tick in the presses, step 3).
 // (s321 rollfix) ported since: the floor rays of the walk-off guard + the ledge hold (and its root stop, LoK
@@ -295,6 +296,20 @@ static float mv_arc_at(float air) { return mvk_arc_at(MV.base, MV.jh, MV.apex, M
 // of the body; Tears moves Link's Cct by velocity only). Key TOTK_SORA_MOVE_EDGE (default 1 with MOVE; 0 = s320's
 // rules exactly: no ray, no slope max, a special ends when Link leaves the ground); TOTK_SORA_MOVE_EDGE_LOG=1 more lines.
 static int g_move_edge = 1, g_edge_log, g_raymap, g_holdtest;   // (g_holdtest: TEST AID, below)
+// (s324 fixups) LoK's hurt hold, sw-a41 sora.c :9257 + :9690 + :9271 + :8858: while KH2's reaction owns Sora (SP_DAMAGE, not in
+// its free frames) Link's pad stays blocked (linkpos_block_link_input stays on in LINK_GROUND / LINK_AIR), "press = 0", and only
+// the velocity is let go (drive_off: the game's hit push moves him); in the free frames the servo drives again and the stick or
+// Jump ends the reaction (blend_to_idle: "S.special && is_free && (speed > 0 || press & (BTN_JUMP | BTN_ROLL))"; the roll:
+// sora_totk_moves.h already). Key TOTK_SORA_HURT_HOLD=0|1 (default MV_HURTHOLD_DEFAULT); 0 = the s320 rule exactly: a reaction
+// hands the body AND the stick + X back to TotK (Cross in a flinch = TotK's jump). Key 1 holds the pad through Link's own TotK hit
+// verbs too while Sora's reaction plays ("Link hurt"; GUESS: LoK's block stays on through BotW's hit reaction because it keeps
+// his ground / air state bits, linkpos.c state_of; measured here: without it the update after his hit verb gave Cross to TotK).
+#ifndef MV_HURTHOLD_DEFAULT
+#define MV_HURTHOLD_DEFAULT 1   // (s324 fixups: ON after the live PASS, hh1b / hh1c: 0 jumps out of a flinch vs 3 / 4 with 0)
+#endif
+static int g_mv_hurthold = MV_HURTHOLD_DEFAULT;
+static bool g_mv_hurt_blk;   // this update: a reaction's non-free frames hold Link's stick + X (key 1 only)
+static unsigned g_mv_hurt_blk_n, g_mv_hurt_eaten, g_mv_hurt_blends;   // updates held / Cross presses kept from TotK / blend_to_idle ends
 #define MV_WO_FLOOR_M 0.5f     // LoK g_wo_floor_cm 50: a floor this far under the feet = a slope, not an edge
 #define MV_RAY_WALL_NY 0.5f    // LoK g_ray_wall_ny: a hit with n.y under this is a wall, not a floor
 #define MV_SLOPE_MAX 40.0f     // LoK g_slope_max (slope_follow): the floor adds a rise up to this, steeper is a wall
@@ -365,6 +380,7 @@ static bool mv_special(void) { return A.special || RO.on || GU.on; }
 // (s321 l1, sora_totk_plimit.h: LoK pl_move in the special root block) a party Limit's script move + the stick's steer of the spin;
 // face = MV.face. NULL = nothing (key off)
 static void (*g_mv_special_move)(float move[2], float kh, const float dir[2], float mag, float *face);
+static bool (*g_mv_push)(float move[2], float kh, float face);   // (s323 wall, sora_totk_repel.h: LoK R.push; NULL = nothing)
 static void move_root(float clock_old) {
     MV.root[0] = MV.root[1] = MV.root[2] = 0;
     g_mv_clock_old = clock_old;   // (s323 growth: Quick Run's hold at the roll's frame 10, LoK qr_tick's clock_old)
@@ -389,7 +405,7 @@ static void move_pick(int *ph, float *speed) {
 static uint64_t (*g_move_prev_extra)(void);
 static uint64_t move_block_extra(void) {
     uint64_t m = g_move_prev_extra ? g_move_prev_extra() : 0;
-    if (g_move_on && MV.drove) m |= PAD_LSTICK | PAD_X;
+    if (g_move_on && (MV.drove || g_mv_hurt_blk)) m |= PAD_LSTICK | PAD_X;   // (s324 fixups: + LoK's hurt hold, TOTK_SORA_HURT_HOLD)
     if (kh2g_on() && MV.drove && MV.act != MV_IDLE) m |= g_guard_btn;   // (s321 kh2glide: the held glide button is Sora's in the air, LoK)
     if (SKD.air) m &= ~KT_R;   // (s321 skydive: R1 in the air = TotK's dive button, not kbthrow's; key 0 = never)
     return m;
@@ -410,6 +426,7 @@ static void move_off(const char *why, double t) {
 }
 
 static void move_rest(double t) {   // (no world: a load, the title)
+    g_mv_hurt_blk = false;   // (s324 fixups)
     if (g_move_on && MV.drove) move_off("no world", t);
     SKD.dive = SKD.air = g_mimic_dive = false;   // (s321 skydive)
 }
@@ -425,6 +442,7 @@ static void move_init(void) {
     if ((e = sora_totk_cfg("TOTK_SORA_MOVE_EDGE_LOG")) && *e) g_edge_log = atoi(e);
     if ((e = sora_totk_cfg("TOTK_SORA_MOVE_RAYMAP")) && *e) g_raymap = atoi(e);
     if ((e = sora_totk_cfg("TOTK_SORA_MOVE_HOLDTEST")) && *e) g_holdtest = atoi(e);   // TEST AID: every swing holds its ledge
+    if ((e = sora_totk_cfg("TOTK_SORA_HURT_HOLD")) && *e) g_mv_hurthold = atoi(e) != 0;
     if (!g_move_on) return;
     if (!MX.bridge) { LOG("[move] OFF: this exe has no Cct velocity servo (sora_totk_set_velocity / sora_totk_cct_mode)"); g_move_on = 0; return; }
     if (!g_combo_on) { LOG("[move] OFF: the combo is off (no pad tap)"); g_move_on = 0; return; }
@@ -439,6 +457,9 @@ static void move_init(void) {
     kh2g_init();    // (s321 kh2glide)
     LOG("[move] edges (s321, LoK): %s; floor rays %s, ground slope max %s", g_move_edge ? "on (walk-off guard, ledge hold, wall, specials over an edge)" : "OFF (TOTK_SORA_MOVE_EDGE=0: s320's rules)",
         MX.ray ? "yes" : "NO (old exe: no walk-off guard / ledge hold)", g_move_edge && MX.slope ? "40 deg" : "none (the step's own share)");
+    LOG("[move] hurt hold (s324, TOTK_SORA_HURT_HOLD=%d): %s", g_mv_hurthold, g_mv_hurthold
+        ? "on (LoK: a reaction keeps Link's stick + X blocked and lets go of the velocity only; its free frames drive, stick / Jump end it)"
+        : "OFF (s320: a reaction gives the stick + X back to TotK)");
 }
 
 // TEST AID (s321 rollfix): TOTK_SORA_MOVE_RAYMAP=<n>: once, 45 driving updates in, the floor around Link on a (2n+1)^2
@@ -479,13 +500,22 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
         return;
     }
     MV.drive = false;
+    g_mv_hurt_blk = false;   // (s324 fixups: set again below while a reaction's non-free frames hold the pad, key 1 only)
     kh2g_nofall(MV.drove && kh2g_act(MV.act) && KH2G.h < NOFALL_H);   // (s321 kh2glide: the glide's touch-down, no fall damage as LoK)
+    kh2g_gcl_tick(v, wf, t);   // (s324 polish F12: LoK glideclimb 2's X pulses / grab / paraglider close; key < 2 = nothing)
     int mode = MX.mode();
     bool dive = sky_tick(v, free, p, t);   // (s321 skydive: R1 held in the air; key 0 = never)
     // 0. who owns the body (LoK: the servo drives only LINK_GROUND / LINK_AIR; everything else is Link's)
     const char *why = NULL;
+    // (s324 fixups, key 1) LoK SP_DAMAGE outside its free frames: Link's pad stays blocked, also while Link's own TotK hit
+    // verb plays under Sora's reaction (LoK: BotW's hit reaction keeps his ground / air state bits = LINK_GROUND / LINK_AIR,
+    // the block stays on; without this the update after his hit verb ends gave Cross to TotK = a jump, run hh1a)
+    bool hu_hold = g_mv_hurthold && HU.on && !hurt_free(), hu_blk = false;
     if (!free || !g_pad_ok) why = !g_sora_shown ? "Sora not drawn" : (wf & 1) ? "event" : (wf & 2) ? "loading" : "no free play";
-    else if (!swing_ok(v)) why = verb_hurt(v) ? "Link hurt" : verb_busy(v) ? "Link busy" : "Link's own state";
+    else if (!swing_ok(v)) {
+        why = verb_hurt(v) ? "Link hurt" : verb_busy(v) ? "Link busy" : "Link's own state";
+        hu_blk = hu_hold && verb_hurt(v);
+    }
     // (s321 review F2) ZL given to TotK (the user's hold-ZL shield rule, sora_totk_zlback.h) or a shield verb of Link's:
     // his shield strafe / back-step / surf are TotK's, so the stick + X go back with the body (LoK: Link's own states)
     else if (g_zlb.given || zlb_shield_verb(v)) why = "Link's shield";
@@ -495,7 +525,10 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
     else if ((v == 19 || v == 20) && !g_skydive) why = "Link's dive";
     else if (dive) why = g_sky_why;
     else if (mode >= 2) why = "Cct mode other";
-    else if (HU.on) why = "hurt reaction";
+    else if (HU.on && !(g_mv_hurthold && hurt_free())) {   // (s324 fixups, key 1: the free frames drive, LoK is_free)
+        why = "hurt reaction";
+        hu_blk = hu_hold;   // (LoK: drive_off + linkpos_block_link_input stays on + "press = 0": the stick + X stay Sora's)
+    }
     // (s320 move2, LoK session 31 glide: "the servo lets go (BotW's own fall), Link gets the pad" while the try's tap
     // waits for the paraglider; TotK opened it = his glide verb, his own state; it opened nothing = the fall goes on here)
     else if (g_glide2_on > 0 && GL2.tried && !GL2.told) why = "glide try";
@@ -510,6 +543,14 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
         why = "no time";
     }
     MV.gap = 0;
+    if (hu_blk) {   // (s324 fixups) the reaction's hold: TotK gets no stick + X (sora_totk_combo.h combo_block, next update)
+        g_mv_hurt_blk = true, g_mv_hurt_blk_n++;
+        if (g_pad.pressed & PAD_X) {
+            g_mv_hurt_eaten++;
+            if (g_hurtlog) LOG("[move] hurt hold: Cross in reaction motion %d (clock %.1f) kept from TotK (LoK press = 0), verb %d %s, Cct mode %d, world %.2f s",
+                               S.motion, S.clock, v, why, mode, t);
+        }
+    }
     if (why) {
         if (MV.drove || MV.off_why != why) move_off(why, t);
         memcpy(MV.last_p, (float[2]){p[0], p[2]}, sizeof MV.last_p);
@@ -539,6 +580,8 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
         if (++driven == 45) mv_raymap(p), sky_scan(p);   // (TEST AIDs, off by default)
         if (g_move_edge && driven % 300 == 0)
             LOG("[move] edges: walls %u, walk-offs held %u, ledge holds %u, steep ahead %u updates (of %u driven)", ME.walls, ME.guards, ME.holds, ME.steep_ahead, driven);
+        if (g_mv_hurthold && driven % 300 == 0)   // (s324 fixups)
+            LOG("[move] hurt hold: %u updates held, %u Cross presses kept from TotK, %u blend_to_idle ends", g_mv_hurt_blk_n, g_mv_hurt_eaten, g_mv_hurt_blends);
     }
     const MvBody *B = mv_body();
     float z_up = p[1] * 100, ratio = kh / MVP.phys_step;
@@ -558,6 +601,12 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
     }
     float mag = mvk_stick(g_pad.lx, g_pad.ly, MVP.stick_dz, MVP.run_stick, B->walk, B->run, cf[0], cf[1], dir, &speed);
     float sspeed = speed;   // (the stick's own, before a swing / guard holds him)
+    // (s324 fixups, key 1) LoK blend_to_idle (sora.c :9271): in a reaction's free frames the stick or Jump ends it, locomotion
+    // takes over (the roll ends it in sora_totk_moves.h, a swing in sora_totk_hurt.h); key 0 = hurt_tick's "Link moves" rule only
+    if (g_mv_hurthold && HU.on && hurt_free() && (sspeed > 0 || (g_pad_ok && (g_pad.pressed & PAD_X)))) {
+        g_mv_hurt_blends++;
+        hurt_finish(sspeed > 0 ? "free frames + the stick (LoK blend_to_idle)" : "free frames + Jump (LoK blend_to_idle)");
+    }
     // (KH2: no move in a swing / the guard; Tears' g_atk_lock blocks the stick too. s320 move2: the roll and the guard
     // own him until their free frames, LoK "S.special && is_free && speed > 0 -> locomotion takes over": then the stick
     // moves him and moves_tick / guard_tick end them on his speed)
@@ -716,6 +765,7 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
             if (RO.on) MV.roll_cm += MV.root_cm;
         }
         if (g_mv_qr_move) g_mv_qr_move(move, kh, ratio);   // (s323 growth: LoK qr_move, the dash's braked velocity; it sets MV.vel)
+        if (g_mv_push && kh > 0 && g_mv_push(move, kh, MV.face)) MV.vel[0] = move[0] / kh, MV.vel[1] = move[1] / kh;   // (s323 wall: LoK the repel push)
         MV.req_set = false, MV.ng = false;
         MV.ground_z = z_up, MV.ground_move = sqrtf(move[0] * move[0] + move[1] * move[1]);
         MW.cmd[0] = move[0], MW.cmd[1] = move[1];   // (s321 rollfix: mv_wall_tick judges it against the body's move next update)

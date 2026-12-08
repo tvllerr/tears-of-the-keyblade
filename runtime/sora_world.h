@@ -39,6 +39,12 @@ __declspec(dllexport) int sora_totk_enemy_life(uint64_t actor, uint32_t id, int3
 // its position (pos may be NULL) and name (name may be NULL). One walk of the actor pool, as sora_totk_enemies.
 // Read by tools/sora/driver/sora_totk_chestanim.h (by name: an older exe lacks it).
 __declspec(dllexport) float sora_totk_tbox_near(float pos[3], char *name, int n);
+// (s323 worldobj) The alive actors whose name does NOT start "Enemy_" and that have a Life component (crates, pots, ore,
+// trees, trunks, explosive barrels, hit switches ... and also animals, NPCs, items: the driver picks by name from its
+// table, tools/sora/driver/sora_totk_world.h), nearest first, at most max of them within radius metres of Link
+// (radius <= 0: any distance), filled as sora_totk_enemies fills its list. One walk of the actor pool, as sora_totk_enemies.
+// Read by the driver by name (an older exe lacks it: the world objects then stay off).
+__declspec(dllexport) int sora_totk_objects(SoraTotkEnemy *out, int max, float radius);
 // Takes amount from the actor's life at once (an interlocked subtract, like the game's own; clamped to 0..max).
 // Returns the new life, -1 when refused. A negative amount heals (up to max). At 0 the game kills the actor by itself
 // (Keese 144 m away: falls, ~1.5 s later dying, then out of the pool); one 327 m away stayed alive at 0 for 6 s (GUESS:
@@ -107,7 +113,7 @@ __declspec(dllexport) int sora_totk_stamina(SoraTotkStamina *out);
 // (less than cost when there was not enough), -1 = Link not in the world. The game sets the exhausted bit itself at
 // its next stamina update when both are empty.
 __declspec(dllexport) float sora_totk_stamina_pay(float cost, float hold_wait);
-// (s321 bstance, runtime/sora_equip_win.c) Equips pouch entry `index` of pouch type `type` (0 weapon, 3 shield) through
+// (s321 bstance, runtime/sora_equip_win.c) Equips pouch entry `index` of pouch type `type` (0 weapon, 3 shield; s323: 1 bow) through
 // TotK's own pouch equip (main+0x20a1128: Pouch.<..>.EquipIndex = index, then Link's EquipmentUser lets go of the old
 // actor and builds the new one), as TotK's pause menu does. Game thread only (inside the player update). 1 = taken,
 // 0 = TotK said no (an empty entry / the one already equipped), -1 = not now (not the game thread), -2 = no pouch
@@ -121,4 +127,9 @@ __declspec(dllexport) int sora_totk_pouch_equip(int type, int index);
 // for an EquipIndex < 0). Game thread only. 1 = done (also when nothing was equipped), 0 = TotK said no, -1 not now,
 // -2 no pouch manager / Link, -3 a bad type or not TotK 1.4.3. Read by tools/sora/driver/sora_totk_gear.h by name.
 __declspec(dllexport) int sora_totk_pouch_unequip(int type, int hand);
+// (s323 armour) Armour (Legend of Kairi's eqarmor): sora_totk_pouch_equip(4, Pouch.Armor entry 0..299) wears the piece in the
+// slot of its PouchSort tag (main+0x20a8e54); sora_totk_pouch_unequip(4 + slot, any) takes slot 0 Head / 1 Upper / 2 Lower
+// off (main+0x20aa9d4 / 0x20aaae4 / 0x20aabf4, LoK's pouch types 4..6). The pouch's types the bridge takes: bit t = the equip
+// takes type t, bit 8 + t = the unequip takes type t (an exe without this export: equip 0 / 3 (+ 1 since s323 bow), unequip 3 only).
+__declspec(dllexport) int sora_totk_pouch_caps(void);
 #endif

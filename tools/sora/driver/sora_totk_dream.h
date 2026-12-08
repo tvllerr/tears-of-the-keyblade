@@ -32,7 +32,7 @@
 // profile's slot_00 / 01) and in slot_04 (MainField, before the title card). Not found in GameData = no gate (LoK).
 //
 // Settings (sora_totk_cfg: env, else totk.ini without TOTK_; LoK's live keys as start-time keys):
-//   TOTK_SORA_DREAM_PICKER=1        on (default 0 = OFF: exactly as before; the column stays TOTK_SORA_DREAM's)
+//   TOTK_SORA_DREAM_PICKER=1        on (default 1 = ON, LoK; 0 = OFF: exactly as before; the column stays TOTK_SORA_DREAM's)
 //   TOTK_SORA_DREAM_AUTO=0          no automatic opening (LoK dreamauto, default 1)
 //   TOTK_SORA_DREAM_GU=1            the give-up step (LoK dreamgu, default 0)
 //   TOTK_SORA_DREAM_WAIT=<s>        world seconds standing before it opens (LoK dreamwait 90 presents at BotW's 30 a

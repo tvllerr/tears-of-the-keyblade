@@ -349,6 +349,8 @@ static void sk_step(Seek *s, const SkIn *in, SkOut *out) {
 static Seek SK;
 static void (*g_sk_stick)(int32_t lx, int32_t ly, int reads);
 static void (*g_sk_press)(uint64_t mask, int reads);
+// (s323 worldobj, sora_totk_world.h with TOTK_SORA_TEST_SEEK_OBJ=1; NULL = the enemies) the targets' list
+static int (*g_sk_list)(SoraTotkEnemy *out, int max, float radius);
 static uint64_t g_sk_btn = 1ull << 3;   // Y
 // (s322 cust) TOTK_SORA_TEST_SEEK_SEQ="<mask>[:<ms>],...": the k-th press in range is seq[k % n]'s buttons and the next one
 // comes <ms> later (default press_ms) in place of TOTK_SORA_TEST_SEEK_BTN every press_ms (e.g. "8,2" = Y, Square in turn;
@@ -428,7 +430,7 @@ static void seek_tick(const float p[3], unsigned wf, double t, bool sora_shown, 
     if (in.cam_ok) in.cam = (float)atan2(tg[0] - eye[0], tg[2] - eye[2]);
     if (SK.st != SK_DONE && in.ok) {
         SoraTotkEnemy l[SK_MAXE];
-        int n = sora_totk_enemies(l, SK_MAXE, SK.radius + 20);
+        int n = g_sk_list ? g_sk_list(l, SK_MAXE, SK.radius + 20) : sora_totk_enemies(l, SK_MAXE, SK.radius + 20);
         for (int i = 0; i < n; i++) {
             SkEnemy *e = &in.e[in.n++];
             e->actor = l[i].actor, e->id = l[i].id, e->life = l[i].life, e->max_life = l[i].max_life;

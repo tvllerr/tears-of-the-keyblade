@@ -39,7 +39,7 @@
 // with an effect and a heal) add 1 bar / fill the gauge (LoK ki_apply's dg_add) with TOTK_SORA_DRIVE=1 (sora_totk_form.h
 // sets the hook); with the Drive off: their dish's own heal only (logged).
 //
-// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_ITEMS=1 (default 0 = OFF: Items greyed as before,
+// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_ITEMS=1 (default 1 = ON; 0 = OFF: Items greyed as before,
 // no reads), TOTK_SORA_ITEMS_FILE=<path> (dev default D:/SoraBotW/data/items/kh2_items.json), TOTK_SORA_ITEMS_DEL=0 (the
 // tally only, the pouch not changed), TOTK_SORA_ITEMS_ANIM=0 (instant use, no motion), TOTK_SORA_ITEMS_FX=0,
 // TOTK_SORA_ITEMS_KH2=0 (Dish rows, the dish's heal only), TOTK_SORA_ITEMS_HP=1 (the KH2 item's percent of max life),

@@ -59,6 +59,15 @@ static volatile int32_t g_tfresh;
 static struct SoraTkQuad g_rin[RQ_MAX];
 static int g_rn;
 static uint64_t g_rat;
+// (s323 screens, LoK sora_hud.c sora_hud_notice, s183 kairi-diag) one small text notice (the "Sora can't be drawn" line):
+// plain camp-frame quads (KH2's 512 x 416 frame, like sora_hud_quads), drawn LAST over everything (the menu, its text),
+// shown whether or not the HUD / menu draws; it does not hide KH2's HUD. Same stale rule (gone 3 presents after the last
+// call); n <= 0 hides it. No caller = nothing drawn, nothing loaded (exactly the present as before).
+#define NQ_MAX 512
+static struct SoraTkQuad g_nin[NQ_MAX];
+static int g_nn;
+static uint64_t g_nat;
+static volatile int32_t g_nfresh;
 
 static void cfg_once(void) {
     if (g_cfg_done) return;
@@ -98,6 +107,15 @@ void sora_camp_rc_text(const struct SoraTkQuad *q, int n) {
     plat_mutex_lock(&g_lock);
     if (n) memcpy(g_rin, q, sizeof g_rin[0] * (size_t)n);
     g_rn = n, g_rat = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
+    plat_mutex_unlock(&g_lock);
+}
+
+SORA_HUD_API void sora_hud_notice(const struct SoraTkQuad *q, int n) {
+    if (!q || n < 0) n = 0;
+    if (n > NQ_MAX) n = NQ_MAX;
+    plat_mutex_lock(&g_lock);
+    if (n) memcpy(g_nin, q, sizeof g_nin[0] * (size_t)n);
+    g_nn = n, g_nat = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
     plat_mutex_unlock(&g_lock);
 }
 
@@ -237,12 +255,14 @@ int sora_camp_want(void) {
     int fresh = g_n > 0 && now - g_at <= (uint64_t)g_stale;
     int tfresh = g_tn > 0 && now - g_tat <= (uint64_t)g_stale;   // (s320 abilcmd: the menu's text, HUD stays)
     tfresh |= g_rn > 0 && now - g_rat <= (uint64_t)g_stale;       // (s320 world: the RC slot's name, the same way)
+    int nfresh = g_nn > 0 && now - g_nat <= (uint64_t)g_stale;    // (s323 screens: the notice, LoK kairi-diag)
     plat_mutex_unlock(&g_lock);
-    if ((fresh || tfresh) && !__atomic_load_n(&g_cp_state, __ATOMIC_ACQUIRE)) art_load();   // (first quads: read the two files)
-    if (__atomic_load_n(&g_cp_state, __ATOMIC_ACQUIRE) != 1) fresh = tfresh = 0;
+    if ((fresh || tfresh || nfresh) && !__atomic_load_n(&g_cp_state, __ATOMIC_ACQUIRE)) art_load();   // (first quads: read the two files)
+    if (__atomic_load_n(&g_cp_state, __ATOMIC_ACQUIRE) != 1) fresh = tfresh = nfresh = 0;
     __atomic_store_n(&g_fresh, fresh, __ATOMIC_RELAXED);
     __atomic_store_n(&g_tfresh, tfresh && !fresh, __ATOMIC_RELAXED);   // (a menu that owns the screen hides the HUD: no text)
-    return fresh || tfresh;
+    __atomic_store_n(&g_nfresh, nfresh, __ATOMIC_RELAXED);
+    return fresh || tfresh || nfresh;
 }
 
 // ------------------------------------------------------------------ the GPU side
@@ -523,6 +543,15 @@ VkImageView sora_camp_present_vk(VkCommandBuffer cb, unsigned slot, VkImage dst,
             for (int k = 0; k < 4; k++) g_snap[i].cy[k] += dy;
         }
     }
+    const int nnote = n;   // (s323 screens) the notice's quads from here: plain camp-frame units, drawn last
+    if (__atomic_load_n(&g_nfresh, __ATOMIC_RELAXED)) {
+        uint64_t now = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
+        plat_mutex_lock(&g_lock);
+        if (g_nn > 0 && now - g_nat <= (uint64_t)g_stale && n + g_nn <= CQ_MAX) memcpy(g_snap + n, g_nin, sizeof g_snap[0] * (size_t)g_nn), n += g_nn;
+        plat_mutex_unlock(&g_lock);
+        static int said;
+        if (n > nnote && !said) said = 1, LOG("[sora-camp] notice shown (%d quads, sora_hud_notice)\n", n - nnote);
+    }
     if (!n || G.failed || !ext.width || !ext.height || to[2] <= 0 || to[3] <= 0 || (!hdr && !dst_view)) {
         __atomic_store_n(&g_shown, 0, __ATOMIC_RELAXED);
         log_change(0, 0);
@@ -571,7 +600,7 @@ VkImageView sora_camp_present_vk(VkCommandBuffer cb, unsigned slot, VkImage dst,
         for (int k = 0; k < 4; k++) {
             uint32_t col = pc[k];
             float X = cx + (px[k] - 256.0f) * sx, Y = vy + py[k] * sy;
-            if (i >= nmain) X = mxf[0] + px[k] * mxf[2], Y = mxf[1] + py[k] * mxf[2];   // (s320 abilcmd: menu units)
+            if (i >= nmain && i < nnote) X = mxf[0] + px[k] * mxf[2], Y = mxf[1] + py[k] * mxf[2];   // (s320 abilcmd: menu units; s323: not the notice)
             c[k] = (CVtx){X / W * 2 - 1, Y / H * 2 - 1, pu[k] * iu, pv[k] * iv,
                           (float)(col & 0xFF) / 128.0f, (float)(col >> 8 & 0xFF) / 128.0f, (float)(col >> 16 & 0xFF) / 128.0f,
                           (float)(col >> 24) / 128.0f, wl * iu, wr * iu, wt * iv, wb * iv};

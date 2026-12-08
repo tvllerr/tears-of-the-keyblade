@@ -18,6 +18,8 @@ that file; everything else is read from KH2:
   msg/us/sys.bar  the item's name (Legend of Kairi's hud/text/kh2_levels.py msgs / kh2_text, the sorabuild copy, imported)
   obj/<model>.mdlx  BAR entry type 23 (the collision table): the type-6 attack spheres on bone 2 = the Keyblade's own reach
                 (Legend of Kairi's tools/kbreach_gen.py rules, ours: group, cm along the blade (= -X), radius cm)
+                + (s323 wall) "tip": the type-15 row on bone 2 = the blade's tip marker, cm (Legend of Kairi tools/kbspan_gen.py;
+                our own Keyblades have none: no "tip", the ribbon keeps the baked length)
 Our own Keyblades ("ours:" rows: modelled by us, not KH2 items) take their rows from OURS below (our ids, our names, our
 GUESS stats, no ability) and the Kingdom Key's spheres (no KH2 model exists for them), as in Legend of Kairi.
 The output has no paths and no time: the same KH2 gives the same bytes (pinned in expect.json).
@@ -37,6 +39,7 @@ import kh2_levels  # noqa: E402  (bar / msgs / kh2_text: Legend of Kairi's KH2 t
 PKG_ORDER = ["kh2_first", "kh2_second", "kh2_third", "kh2_fourth", "kh2_fifth", "kh2_sixth"]
 SORA_WEAPON = 2
 GRIP_BONE, ATTACK_TYPE, SPHERE = 2, 6, 3
+TIP_TYPE = 15   # (s323 wall) the collision row that marks the blade's tip (Legend of Kairi tools/kbspan_gen.py)
 # our own Keyblades (Legend of Kairi s214 / s247: BotW motifs modelled by us, NOT KH2 items): file -> id, name, Str, Mag GUESS
 OURS = {
     "sealing_blade.skkb": (0x7e01, "Sealing Blade", 5, 2),
@@ -93,6 +96,27 @@ def spheres(d, name):
     if not out or len(out) > 32:
         die("%s: %s attack spheres" % (name, len(out) if out else "no"))
     return out
+
+
+def tip_cm(d, name):
+    """(s323 wall, Legend of Kairi tools/kbspan_gen.py tip_cm) the model's tip marker: the ONE collision row of type 15 on
+    bone 2 (the grip bone), x = -<tip cm> along the blade (Kingdom Key 78, Oblivion 103, Ultima Weapon / Fenrir 130).
+    The driver's kbspan (sora_totk_kbspan.h) stretches the swing ribbon to it."""
+    tips = []
+    for i in range(struct.unpack_from("<I", d, 4)[0]):
+        t, _, _, off, sz = struct.unpack_from("<HH4sII", d, 16 + 16 * i)
+        if t != 23:
+            continue
+        n = struct.unpack_from("<i", d, off)[0]
+        for k in range(n):
+            _, _, _, ty, _, bone, x, y, z = struct.unpack_from("<BBhBBhhhh", d, off + 0x40 + 20 * k)
+            if ty == TIP_TYPE:
+                if bone != GRIP_BONE or y or z or x >= 0:
+                    die("%s: the tip marker is not on bone 2's -x (bone %d, %d %d %d)" % (name, bone, x, y, z))
+                tips.append(-x)
+    if len(tips) != 1 or not 0 < tips[0] < 256:
+        die("%s: %d tip markers (want 1)" % (name, len(tips)))
+    return tips[0]
 
 
 def alts(path):
@@ -171,11 +195,12 @@ def bake(kh2, alt_path):
         name = text(nm)
         if not name or "{" in name:
             die("alt %d (%s): item 0x%x's name (msg %d) not readable: %r" % (alt, mdl, iid, nm, name))
-        sph = spheres(read(kh2, "obj/%s.mdlx" % mdl), mdl)
+        md = read(kh2, "obj/%s.mdlx" % mdl)
+        sph = spheres(md, mdl)
         if alt == 1:
             kk_sph = sph
         rows.append({"alt": alt, "id": iid, "name": name, "str": atk, "mag": mag, "ability": ab, "kh2": True, "model": mdl,
-                     "reach": sph})
+                     "reach": sph, "tip": tip_cm(md, mdl)})
     if len(rows) < 2 or rows[0]["model"] != "W_EX010" or kk_sph is None:
         die("the Kingdom Key (W_EX010) must be row 0 and at least 2 rows")
     if len(rows) > 32:

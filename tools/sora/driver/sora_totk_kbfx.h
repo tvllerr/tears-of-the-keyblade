@@ -10,8 +10,7 @@
 //                 marker "kbswingse_v1"); hand 0 a TotK weapon in Sora's hand (LoK g_wpn_cur.def) = the Kingdom Key's.
 //                 (LoK's kh2steps step swap inside kbsw_motion is BotW's footsteps: Tears has none, = kbsw_motion0.)
 //   kbwall_play   kf_wall_play: the wall clank of the blade that met a wall ("kbwl<set>", marker "kbwallse_v1", else
-//                 "wall_hit"). PORTED BUT NOT CALLED: LoK plays it from sora.c repel_try, which Tears has not got yet
-//                 (sora_totk_hits.h "Not here: repel_try").
+//                 "wall_hit"). Called by sora_totk_repel.h repel_try (s323 wall, LoK sora.c repel_try).
 //   kbfx_shed     kf_shed: petals / embers off the blade while its ribbon is drawn ("kb<set>_shed_<k>": only our sets p1
 //                 Silent Princess / c1 Calamity's Gaze have them), per second of game time, capped (KBSHED_*).
 //   KBFX_TAB / kbfx_item / kbfx_use: sora_totk_kbribbon.h's KR_TAB / kr_item / kr_use (same rows, same rules).
@@ -34,7 +33,7 @@
 //   TOTK_SORA_KBSECG=1        Calamity's Gaze plays its own "kbc1_hit" (LoK "set kbsecg", default 0)
 //   TOTK_SORA_KBHITSE=0       KH2 Keyblades play the Kingdom Key's hit sounds (LoK "set kbhitse", default 1)
 //   TOTK_SORA_KBSWINGSE=0     every Keyblade whooshes as the Kingdom Key (LoK "set kbswingse", default 1)
-//   TOTK_SORA_KBWALLSE=0      (no caller yet, see above) (LoK "set kbwallse", default 1)
+//   TOTK_SORA_KBWALLSE=0      the wall clank = "wall_hit" for every Keyblade (LoK "set kbwallse", default 1)
 //   TOTK_SORA_KBSHED=0        no petals / embers (LoK "set kbshed", default 1)
 //   TOTK_SORA_KBSHEDRATE=<n>  bits per second per blade, 0..60 (LoK "set kbshedrate", default 16)
 //   TOTK_SORA_KBSWLOG=1       one line per own whoosh / clank played (LoK "set kbswlog")
@@ -248,7 +247,7 @@ static int kf_motion(int slot, float prev, float clock, const float pos[3]) {
     return n;
 }
 
-// LoK kbwall_id / kbwall_play: the wall clank of the blade that met the wall (KF.blade). No caller in Tears yet (repel_try).
+// LoK kbwall_id / kbwall_play: the wall clank of the blade that met the wall (KF.blade). Caller: sora_totk_repel.h repel_try.
 static int kf_wall_id(bool botw) {
     if (!KF.wallse || !KF.on || KF.anti || KF.mickey) return -1;
     int row = kf_sw_row(KF.blade, botw);
@@ -269,7 +268,7 @@ static int kf_wall_id(bool botw) {
     }
     return KF.wl_sfx[row] > 0 ? KF.wl_sfx[row] - 1 : -1;
 }
-__attribute__((unused)) static int kf_wall_play(int atkp_row, const float pos[3], bool botw) {
+static int kf_wall_play(int atkp_row, const float pos[3], bool botw) {
     int id = kf_wall_id(botw);
     if (id >= 0) {
         int row = kf_sw_row(KF.blade, botw);
@@ -459,7 +458,7 @@ static void kbfx_init(void) {
     }
     g_kbfx_hit = kbfx_blade_hit, g_kbfx_spark_name = kbfx_spark_name, g_kbfx_motion = kbfx_motion;
     LOG("[kbfx] each Keyblade's own sparks / sounds / shed ON (LoK sora_kbfx.h: kbfx_name, kbse_hit = kbse %d kbsecg %d kbhitse %d, "
-        "kbsw_motion = kbswingse %d, kbfx_shed = kbshed %d at %d per second%s; kbwallse %d has no caller: no repel_try in Tears)%s%s",
+        "kbsw_motion = kbswingse %d, kbfx_shed = kbshed %d at %d per second%s; kbwall_play = kbwallse %d, from the repel)%s%s",
         KF.kbse, KF.kbsecg, KF.hitse, KF.swingse, KF.shed, KF.shedrate > 60 ? 60 : KF.shedrate,
         KF.alive && KF.count ? "" : " (older exe: no sora_fx_alive / _count: NO shed)", KF.wallse,
         KF.force ? " (TEST AID TOTK_SORA_KBFXID: forced on both blades)" : "", g_kf_sparks_on ? "" : " (TOTK_SORA_FX_SPARKS=0: no sparks)");
@@ -488,7 +487,7 @@ static void kbfx_tick(const float feet[3], float kh) {
     for (int b = 0; b < 2; b++) {
         if (!hs[b] || !hs[b]->nseg) continue;
         float seg[6];
-        blade_world(hs[b], S.clock, feet, S.face, KH_SCALE, seg);
+        blade_world(hs[b], S.clock, feet, S.face + rootyaw_at(S.clock), KH_SCALE, seg);   // (s323 wall: LoK rootyaw)
         int n = kf_shed(b, seg, seg + 3, !KF.anti && win, KH_SCALE, kh);
         if (n > 0 && g_kf_shed_logs < 4) {   // (the first few drops only)
             g_kf_shed_logs++;

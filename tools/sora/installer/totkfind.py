@@ -88,6 +88,12 @@ MENU_ENV += (("world/totk_gear.txt", "TOTK_SORA_GEAR_FILE"),)
 # (s322 updraft) TotK's updraft columns for Sora's KH2 glide: read from the player's own TotK romfs by the install's updrafts
 # step (kbuild.step_updrafts, updrafts.py); no MENU row (a missing file = no column lifts, logged by the driver)
 MENU_ENV += (("world/totk_updrafts.txt", "TOTK_SORA_UPDRAFTS_FILE"),)
+# (s323 worldlv) TotK's enemy table (KH2 level / HP% / EXP / boss rows): read from the player's own TotK romfs by the install's
+# enemies step (kbuild.step_enemies, enemies.py); no MENU row (a missing file = every enemy by its life, logged by the driver)
+MENU_ENV += (("world/totk_enemies.txt", "TOTK_SORA_ENEMIES_FILE"),)
+# (s323 worldobj) TotK's world objects (crates, trees, barrels, switches): read from the player's own TotK romfs by the
+# install's worldobj step (kbuild.step_worldobj, worldobj.py); no MENU row (a missing file = no world objects, logged)
+MENU_ENV += (("world/totk_worldobj.txt", "TOTK_SORA_WORLDOBJ_FILE"),)
 KIT_NEEDS = (("python", "python.exe"), ("llvm", "bin", "clang.exe"), ("runtime", "deps"), ("bin", "ninja.exe"),
              ("data", "pgo-%s.profdata" % brand.VTAG))
 # copied from the TotK install next to our totk.exe (the files the dev game folder D:/SoraTotK/game has; the game makes the

@@ -182,6 +182,17 @@ int main(void) {
     CHECK(!sv_offer(5000), "off: no prompt");
     shrines_checks(sky);
     CHECK(sv_clampi(500, 5, 100) == 100 && sv_clampi(1, 5, 100) == 5 && sv_clampi(18, 5, 100) == 18, "clamps");
+    {   // (s323 env) LoK sv_snap: 6 m above to 10 m below, a floor (normal y > 0.5) -> 5 cm above it, else unchanged
+        float pos[3] = {10, 100, 20}, a[3], b[3], h[3] = {10, 98.5f, 20}, nf[3] = {0, 0.9f, 0}, nw[3] = {0.9f, 0.3f, 0};
+        sv_snap_ray(pos, a, b);
+        CHECK(a[0] == 10 && a[2] == 20 && a[1] == 106 && b[1] == 90 && b[0] == 10 && b[2] == 20, "snap ray ends");
+        CHECK(fabsf(sv_snap_y(100, 1, h, nf) - 98.55f) < 1e-4f, "snap: floor hit -> +5 cm");
+        CHECK(sv_snap_y(100, 1, h, nw) == 100, "snap: a wall (normal y 0.3) -> unchanged");
+        CHECK(sv_snap_y(100, 0, h, nf) == 100 && sv_snap_y(100, -1, h, nf) == 100, "snap: no hit / no ray -> unchanged");
+        sv_doors_sky();
+        SV.snap_ms[0] = 123, sv_place(0);
+        CHECK(SV.snap_ms[0] == 0, "a new place is snapped again (LoK sv_place)");
+    }
     printf("savept_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail != 0;
 }

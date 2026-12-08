@@ -32,8 +32,10 @@
 //     LoK menu 2 (+ pressed by itself on entry, after 0.7 s) and 0 (no prompt) as well.
 //   - TotK's own save stays TotK's (no KH2 "Save?" panel).
 // Not ported / different:
-//   - the floor snap (LoK sv_snap: a ray down every 3 s): Tears has no ray bridge yet (recon R1 KNOWN static, not live), so
-//     a point stands at its door's height (the doors sit on flat platforms; the debug point at Link's feet).
+//   - (s323 env, gap audit K2) the floor snap = LoK sv_snap: within 60 m, at most every 3 s, a ray from 6 m above the point
+//     to 10 m below it (the exe's sora_totk_raycast, s321 rollfix, LoK's linkpos_raycast signature; VERIFIED live s321 /
+//     s322); a hit on a floor (normal y > 0.5) puts the point 5 cm above it. TOTK_SORA_SAVEPT_SNAP (default
+//     SAVEPT_SNAP_DEFAULT); off / an exe without the ray = the door's height as before s323.
 //   - LoK's g_camp_skip_until (BotW's camp saw the injected +): Tears' camp reads the tap, which injected presses skip.
 //   - the board / Mickey / Limit / dream gates of LoK's prompt (no twins in Tears); "in the air" = not on the ground phase.
 //   - Tears-only test aid TOTK_SORA_SAVEPT_TESTCLOSE (below), and a "[savept] screens:" line while the menu opens.
@@ -58,8 +60,10 @@
 //     on the count) always ends there. Kept LoK's x1 (exact port); x8 = a question for the main session.
 //   TOTK_SORA_SAVEPT_RCSLOT=0     LoK's camp-font box instead of KH2's RC slot                             (LoK rcslot)
 //   TOTK_SORA_SAVEPT_LOG=0        no refill lines (default 1)                                              (LoK savelog)
+//   TOTK_SORA_SAVEPT_SNAP=0|1     (s323 env) LoK's floor snap of the points (default SAVEPT_SNAP_DEFAULT)
 //   Test aids: TOTK_SORA_SAVEHERE=1 (LoK savehere: a debug point at Link's feet at the first free-play update, not armed:
-//   step out 4.3 m and back in), TOTK_SORA_SAVEPT_TESTCLOSE=<ms> (Tears only: + again that long after the menu opened,
+//   step out 4.3 m and back in), TOTK_SORA_SAVEHERE_DY=<cm> (s323 env: that point this much above Link's feet, so the
+//   floor snap shows: a line when it moves it), TOTK_SORA_SAVEPT_TESTCLOSE=<ms> (Tears only: + again that long after the menu opened,
 //   so a scripted run, whose world clock stops in TotK's pause, goes on).
 // Exe parts (GetProcAddress, an older exe still loads this): sora_totk_inject (no menu without it), sora_hud_menu_rc (s320
 // world: else the camp-font box), sora_hud_quads, sora_fx_alive / _kill / _serial, sora_totk_screens.
@@ -82,6 +86,9 @@
 #define SV_NEAR_MOVE 25.0f    //   the near list is rebuilt after Link moved this far (a teleport / fast travel at once)
 #define SV_NEAR_MS 1000       //   or this often
 #define SV_PLUS (1ull << 10)   // runtime/sora_input.h bit 10 = + (TotK's pause menu)
+#ifndef SAVEPT_SNAP_DEFAULT
+#define SAVEPT_SNAP_DEFAULT 1  // (s323 env: LoK's floor snap; ON after its live PASS, run e1: 1 m above -> the floor)
+#endif
 static const char *const SV_NAME[SV_NSKY] = {"Ukouh", "Gutanbac", "In-isa", "Nachoyah"};
 // x y z yaw known: S320_HELPER_RECON2 R10 (Banc StartIslandMerge2_Static, DgnObj_ZonauShrineEntrance_A_01; yaw = the
 // effective yaw of its Rotate, [+-pi, t, +-pi] = pi - t)
@@ -110,6 +117,8 @@ static struct {
     uint64_t tab_at;    // next press (ms)
     bool init, armed[SV_N], have_dbg;
     float pos[SV_N][3];
+    uint64_t snap_ms[SV_N];   // (s323 env, LoK sv_snap) the last floor ray of each point (ms; 0 = never)
+    int snap;                 // TOTK_SORA_SAVEPT_SNAP
     int fxh[SV_N];       // fx handle + 1 (0 = none)
     uint32_t fxg[SV_N];  // that handle's spawn serial (LoK g_fx_gen / fx_mine)
     unsigned refills, menus;
@@ -118,7 +127,7 @@ static struct {
     float near_p[3];
     uint64_t near_ms;
 } SV = {.on = 1, .fx = 1, .log = 1, .r = 18, .size = 45, .side = 105, .fwd = 10, .menu = 1, .rcslot = 1, .tab_btn = 7,
-        .tab_n = 1, .tab_delay = 700, .tab_gap = 250};   // (LoK: on 1; Tears' brief: TOTK_SORA_SAVEPT default 0)
+        .tab_n = 1, .tab_delay = 700, .tab_gap = 250, .snap = SAVEPT_SNAP_DEFAULT};   // (LoK: on 1; Tears' brief: TOTK_SORA_SAVEPT default 0)
 
 // the 4 compiled Great Sky Island doors (s320 world)
 static void sv_doors_sky(void) {
@@ -172,7 +181,14 @@ static void sv_place(int i) {
     const float *D = SVD.d[i];
     float r = D[3], f = (float)SV.fwd / 10.0f, sd = (float)SV.side / 10.0f * (SV.flipd[SVD.num[i]] ? -1.0f : 1.0f);
     SV.pos[i][0] = D[0] + sinf(r) * f - cosf(r) * sd, SV.pos[i][1] = D[1], SV.pos[i][2] = D[2] + cosf(r) * f + sinf(r) * sd;
+    SV.snap_ms[i] = 0;   // (LoK sv_place: a new place is snapped again)
 }
+// (s323 env) LoK sv_snap's rule, pure: the ray's ends for point pos (6 m above, 10 m below) and the new height of a hit
+// (a floor: normal y > 0.5 -> hit + 5 cm; else the height stays)
+static void sv_snap_ray(const float pos[3], float a[3], float b[3]) {
+    a[0] = b[0] = pos[0], a[2] = b[2] = pos[2], a[1] = pos[1] + 6.0f, b[1] = pos[1] - 10.0f;
+}
+static float sv_snap_y(float y, int got, const float h[3], const float n[3]) { return got == 1 && n[1] > 0.5f ? h[1] + 0.05f : y; }
 // (s320 shrines) TOTK_SORA_SAVEPT_FLIPS: "60,140" -> those Dungeon numbers flipped; -> how many
 static int sv_flips(const char *s) {
     int n = 0;
@@ -241,6 +257,9 @@ static struct {
     uint64_t here_ms;
     int here_n;
     bool here_done, no_ray_said, prompt_said;
+    int (*ray)(const float *, const float *, float *, float *);   // (s323 env) sora_totk_raycast, NULL = no snap
+    long here_dy;   // TEST AID TOTK_SORA_SAVEHERE_DY (cm)
+    unsigned snaps, snap_moves, snap_miss;
     uint64_t opened_at;   // ms the + went in (screens line + test close)
     char scr[300];
 } SVX = {.here = -1, .testclose = -1};
@@ -275,6 +294,7 @@ static struct {
 #endif
 } SVP;
 static uint64_t (*g_sv_prev_extra)(void);
+static bool (*g_sv_busy_hook)(void);   // (s323 screens, sora_totk_react.h: another Reaction Command holds the slot (LoK REACT.kind); NULL = never)
 static uint64_t sv_block_extra(void) { return (g_sv_prev_extra ? g_sv_prev_extra() : 0) | SVP.blocked; }
 
 #ifndef SORA_TOTK_NO_CAMP
@@ -309,13 +329,12 @@ static bool sv_rcs_show(const char *name) {
     }
     int ok = SVP.rc(1, SVP.icon, SVP.q, o.n);
     if (ok == 0 && !SVP.rc_warned) SVP.rc_warned = true, LOG("[savept] cmd.bin has no RC slot art (group 2 / label %d): the camp-font box", SVP.icon);
-    if (ok > 0 && !SVP.rc_said) SVP.rc_said = true, LOG("[savept] Save prompt in KH2's reaction command slot (label %d)", SVP.icon);
+    if (ok > 0 && !SVP.rc_said) SVP.rc_said = true, LOG("[savept] %s prompt in KH2's reaction command slot (label %d)", name, SVP.icon);
     return ok > 0;
 }
-// (LoK rc_draw's box, sora_react.h) a dim box, a green Triangle and "Save" in the camp frame
-static void sv_box_draw(void) {
+// (LoK rc_draw's box, sora_react.h) a dim box, a green Triangle and the name ("Save"; s323 screens: react.h's "Dodge") in the camp frame
+static void sv_box_draw_txt(const char *txt) {
     if (!SVP.quads || !SVP.font) return;
-    const char *txt = "Save";
     uint8_t msg[24];
     int len = 0;
     for (int c = 0; txt[c] && len < 23; c++) {
@@ -349,10 +368,12 @@ static void sv_box_draw(void) {
     SVP.quads(SVP.q, o.n);
     SVP.box = true;
 }
+static void sv_box_draw(void) { sv_box_draw_txt("Save"); }
 #else
 static void sv_font_load(void) { LOG("[savept] no camp font in this driver (SORA_TOTK_NO_CAMP): no Save prompt"); }
 static bool sv_rcs_show(const char *name) { (void)name; return false; }
 static void sv_box_draw(void) {}
+static void sv_box_draw_txt(const char *txt) { (void)txt; }
 #endif
 static bool sv_prompt_ok(void) {   // (LoK rc_open: the camp font + the exe's quads, else no prompt)
 #ifndef SORA_TOTK_NO_CAMP
@@ -475,6 +496,8 @@ static void savept_init(void) {
     }
     if ((e = sora_totk_cfg("TOTK_SORA_SAVEPT_FLIPS")) && *e) sv_flips(e);
     if ((e = sora_totk_cfg("TOTK_SORA_SAVEHERE")) && *e) SVX.here = atol(e);
+    if ((e = sora_totk_cfg("TOTK_SORA_SAVEHERE_DY")) && *e) SVX.here_dy = atol(e);
+    if ((e = sora_totk_cfg("TOTK_SORA_SAVEPT_SNAP")) && *e) SV.snap = *e != '0';
     if ((e = sora_totk_cfg("TOTK_SORA_SAVEPT_TESTCLOSE")) && *e) SVX.testclose = atol(e);
     if (!SV.on) { LOG("[savept] off (TOTK_SORA_SAVEPT=1 = KH2 save points beside the shrines)"); return; }
     HMODULE exe = GetModuleHandleA(NULL);
@@ -483,6 +506,7 @@ static void savept_init(void) {
     SVX.kill = (void (*)(int))(void *)GetProcAddress(exe, "sora_fx_kill");
     SVX.serial = (uint32_t (*)(int))(void *)GetProcAddress(exe, "sora_fx_serial");
     SVX.screens = (int (*)(char *, int))(void *)GetProcAddress(exe, "sora_totk_screens");
+    if (SV.snap) SVX.ray = (int (*)(const float *, const float *, float *, float *))(void *)GetProcAddress(exe, "sora_totk_raycast");
     if (!SVX.alive || !SVX.kill) SV.fx = 0;   // (an exe without the s320 magic fx calls: no rings)
 #ifndef SORA_TOTK_NO_CAMP
     SVP.rc = (int (*)(int, int, const TcQuad *, int))(void *)GetProcAddress(exe, "sora_hud_menu_rc");
@@ -502,6 +526,9 @@ static void savept_init(void) {
         SV.menu == 1 ? "Triangle Save prompt" : SV.menu == 2 ? "+ on entry" : "none", SV.tab_btn, SV.tab_n, SV.tab_delay,
         SVX.inject ? "has sora_totk_inject" : "LACKS sora_totk_inject (no menu)",
         SVP.rc ? ", sora_hud_menu_rc (KH2's RC slot)" : ", no sora_hud_menu_rc (camp-font box)", SVX.serial ? "" : ", no sora_fx_serial");
+    LOG("[savept] floor snap %s", !SV.snap ? "off (TOTK_SORA_SAVEPT_SNAP=1 = LoK's ray down every 3 s): the points stand at the door's height"
+                                 : SVX.ray ? "ON (LoK sv_snap: a ray 6 m above to 10 m below, every 3 s within 60 m; sora_totk_raycast)"
+                                           : "wanted, but this exe has no sora_totk_raycast: the door's height");
     for (int i = 0; i < SVD.n; i++)   // (the 4 Great Sky Island points as in s320 world; TOTK_SORA_SAVEPT_LOG=2: every point)
         if (SV.log >= 2 || (SVD.num[i] >= 60 && SVD.num[i] <= 63))
             LOG("[savept] %s (Dungeon%03d): door %.1f %.1f %.1f yaw %.3f -> point %.1f %.1f %.1f", sv_name(i), SVD.num[i], SVD.d[i][0],
@@ -532,6 +559,25 @@ static void sv_refill(const float p[3], int i) {
 
 // every update with a world (sora_mod_frame, after KH2's pause menu block; the first call reads the settings): block = no free play (event, load, a menu
 // screen, Sora not drawn, KH2's pause menu)
+// (s323 env) LoK sv_snap: stand point i on the floor (a ray down), at most every 3 s. A ring already shown at the old height
+// is ended so it comes back at the new one (LoK leaves it until it ends by itself).
+static void sv_snap(int i, uint64_t now) {
+    if (!SV.snap || !SVX.ray || now - SV.snap_ms[i] < 3000) return;
+    SV.snap_ms[i] = now;
+    float a[3], b[3], h[3] = {0}, n[3] = {0};
+    sv_snap_ray(SV.pos[i], a, b);
+    int got = SVX.ray(a, b, h, n);
+    float y0 = SV.pos[i][1], y = sv_snap_y(y0, got, h, n);
+    SVX.snaps++;
+    if (got != 1) SVX.snap_miss++;
+    if (fabsf(y - y0) > 0.02f) {
+        SV.pos[i][1] = y, SVX.snap_moves++;
+        if (SV.fxh[i] > 0) sv_fx_off(i);
+        if (SV.log) LOG("[savept] floor snap: %s point %.2f -> %.2f (floor %.2f, normal y %.2f)", sv_name(i == SV_DBG ? -1 : i), y0, y, h[1], n[1]);
+    } else if (got != 1 && SV.log && SVX.snap_miss <= 5)
+        LOG("[savept] floor snap: %s point at %.2f: no floor within 6 m above / 10 m below (ray %d), stays", sv_name(i == SV_DBG ? -1 : i), y0, got);
+}
+
 static void savept_tick(const float p[3], bool block, bool latch) {
     static bool tried;
     if (!tried) tried = true, savept_init();   // (lazy: the shared init chain line stays as it is)
@@ -540,11 +586,12 @@ static void savept_tick(const float p[3], bool block, bool latch) {
     uint64_t now = GetTickCount64();
     if (!block && SVX.here > 0 && !SVX.here_done) {   // (LoK savehere: the debug point at Link's feet, not armed)
         SVX.here_done = true;
-        memcpy(SV.pos[SV_DBG], p, 12), SV.have_dbg = true, SV.armed[SV_DBG] = false;
+        memcpy(SV.pos[SV_DBG], p, 12), SV.have_dbg = true, SV.armed[SV_DBG] = false, SV.snap_ms[SV_DBG] = 0;
+        SV.pos[SV_DBG][1] += SVX.here_dy / 100.0f;   // (s323 env TEST AID: above the floor, for the snap)
         LOG("[savept] debug point at %.2f %.2f %.2f (TOTK_SORA_SAVEHERE: not armed, step out %.1f m and back in)", p[0], p[1], p[2],
             SV.r / 10.0f + 2.5f);
     }
-    if (!SVX.no_ray_said) SVX.no_ray_said = true, LOG("[savept] no floor ray in Tears (recon R1): the points stand at the door's height");
+    (void)SVX.no_ray_said;
     sv_tab_tick(now);
     sv_test_close(now);
     sv_screens_log(now);
@@ -576,6 +623,7 @@ static void savept_tick(const float p[3], bool block, bool latch) {
         int i = k < SV.nnear ? SV.nlist[k] : SV_DBG;
         if (i == SV_DBG && !SV.have_dbg) continue;
         float d = sv_dist(i, p);
+        if (d < 60.0f) sv_snap(i, now);   // (s323 env, LoK: before the ring's spawn below)
         if (SV.fx && d < 40.0f) {   // the ring's fx only close by (the exe's 32 fx slots are shared with the spells)
             if (!sv_fx_mine(i)) {
                 int h = sora_fx_event("cure_ring", SV.pos[i], 0, KH_SCALE * (float)SV.size / 100.0f);
@@ -586,7 +634,7 @@ static void savept_tick(const float p[3], bool block, bool latch) {
     }
     // the Save prompt (LoK rc_tick's first block): on the ground, no KH2 menu up
     bool menu0 = (g_mg_on && (M.sub >= 0 || M.shortcut)) || camp_busy();
-    bool sok = sv_offer(now) && !menu0 && S.ph == PH_GROUND && sv_prompt_ok();
+    bool sok = sv_offer(now) && !menu0 && S.ph == PH_GROUND && sv_prompt_ok() && !(g_sv_busy_hook && g_sv_busy_hook());
     uint64_t tri = sv_tri_bit(kh2_layout());
     if (SVP.up) {
         if (!sok) { sv_prompt_close(SV.inside ? "busy" : "left the ring"); return; }
@@ -626,6 +674,7 @@ static void savept_unload(void) {
     if (!SV.on || !SV.init) return;
     sv_prompt_close("unload");
     sv_off_all();
-    LOG("[savept] unload: %u refill(s), %u menu(s)", SV.refills, SV.menus);
+    LOG("[savept] unload: %u refill(s), %u menu(s); floor snap %u ray(s), %u moved, %u no floor", SV.refills, SV.menus, SVX.snaps,
+        SVX.snap_moves, SVX.snap_miss);
 }
 #endif

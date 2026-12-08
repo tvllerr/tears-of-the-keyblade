@@ -309,8 +309,9 @@ static void combo_init(void) {
 // a flinch must not become Link's own swing after it). GUESS: an ability that is selected but leaves Link's verb at
 // Walk / Wait is not seen here (no ability-state read yet).
 static bool g_verb_busy_extra;   // (s320 abilcmd, sora_totk_abilcmd.h: one of Link's TotK abilities is in use)
+static bool g_verb_busy_bow;     // (s323 bow, sora_totk_bow.h: LoK's bow / throw mode = Link's frame, st LINK_OTHER; false = as before)
 static bool verb_busy(int v) {
-    return g_verb_busy_extra || (v >= 23 && v <= 31) || v == 38 || v == 39 || (v >= 42 && v <= 56) || (v >= 59 && v <= 61) || v == 88 || v == 89 ||
+    return g_verb_busy_extra || g_verb_busy_bow || (v >= 23 && v <= 31) || v == 38 || v == 39 || (v >= 42 && v <= 56) || (v >= 59 && v <= 61) || v == 88 || v == 89 ||
            v == 97 || v == 106 || v == 107 || (v >= 110 && v <= 113) || v == 199 || v == 205 || v == 214 || v == 229 ||
            v == 239 || v == 240;
 }

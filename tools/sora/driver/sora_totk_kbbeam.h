@@ -23,7 +23,7 @@
 //    until its range, logged at start: report question), Anti / Mickey / Roxas / Link's BotW weapon (no such state in Tears
 //    yet), multiplayer (Tears is single player), the Drive / Valor gauges (none yet).
 // Settings (sora_totk_cfg: env, else totk.ini without TOTK_), LoK's live keys as env read at start:
-//   TOTK_SORA_KBBEAM=1 (default 0 until proven in Tears; LoK kbbeam)   _LOG=0 (default 1 here: Tears logs every action)
+//   TOTK_SORA_KBBEAM=1 (default 1 = LoK kbbeam; 0 = off)   _LOG=0 (default 1 here: Tears logs every action)
 //   _SPD=<m/s> (40)  _RANGE=<m> (20)  _R=<cm> (30)  _POW=<%> (33)  _CONE=<deg> (30)  _TURN=<mrad a KH frame> (100)
 //   _FIN=0 (1)  _ROLL=0|1|2 (1)  _ROLLDEG=<deg> (-1)
 //   TOTK_SORA_KBBEAM_TEST=1 (TEST AID, LoK kbbeamtest): one crescent from Sora's chest once a live enemy is within range,

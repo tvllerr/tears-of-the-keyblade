@@ -36,12 +36,14 @@
 //                  the pad"). A load resets the baseline (no hurt from a save's different life).
 // Settings (sora_totk_cfg: env, else totk.ini): TOTK_SORA_HURT=0|1 (default HURT_DEFAULT; 0 = exactly the step 10
 // driver: no life watch at all), TOTK_SORA_HURT_BIG=<quarter hearts> (0 = drops never blow, verbs still do),
-// TOTK_SORA_HURTLOG=0 (no per-event lines; the summary line keeps the counts). Test aid: TOTK_SORA_HURT_HEAL_AT=<world s>
+// TOTK_SORA_HURTLOG=0 (no per-event lines; the summary line keeps the counts). (s324 kbA300) TOTK_SORA_HURT_LANDWAIT=0|1
+// (sora_totk_kbland.h: the blow's landing waits for Link's Cct ground step, LoK; default 1), TOTK_SORA_HURT_TRACE=1 (TEST AID log). Test aid: TOTK_SORA_HURT_HEAL_AT=<world s>
 // (once, at that world second: Link's life is set to his max through sora_totk_link_set_life, a heal with no food, to
 // prove a heal plays nothing; default off).
 #pragma once
 __declspec(dllimport) int sora_totk_link_set_life(int32_t life);
 #include "sora_totk_dot.h"   // (s321 zipfix: damage over time / a max-hearts drop = no flinch, LoK malnoflinch)
+#include "sora_totk_kbland.h"   // (s324 kbA300: the blow's landing waits for Link's body on the ground, LoK LINK_GROUND)
 // (s321 zipfix, LoK 1f161c4a) true while the exe still retries Sora's bake read (sora_draw_state 0): sora_mod_frame waits
 // with its start-up (an exe without sora_draw_state: no wait, as before). One line when the wait ends.
 static bool sora_totk_draw_wait(void) {
@@ -91,6 +93,7 @@ static void hurt_init(void) {
     if ((e = sora_totk_cfg("TOTK_SORA_HURTLOG")) && *e) g_hurtlog = *e != '0';
     if ((e = sora_totk_cfg("TOTK_SORA_HURT_HEAL_AT")) && *e) g_hurt_heal_at = atof(e);
     if ((e = sora_totk_cfg("TOTK_SORA_DOT_NOFLINCH")) && *e) g_dot_on = *e != '0';
+    kbl_init();
     int dn = 0;
     if (dot_test_parse(sora_totk_cfg("TOTK_SORA_HURT_DOT_AT"), &g_dot_test_at, &g_dot_test_every, &dn)) g_dot_test_left = (unsigned)dn;
     LOG("hurt: damage over time %s (TOTK_SORA_DOT_NOFLINCH, default %d, LoK malnoflinch)%s", g_dot_on ? "takes life with no flinch, a max-hearts drop is no hit"
@@ -249,12 +252,20 @@ static void hurt_tick(int verb, const float feet[3]) {
             hurt_start(m, HU.on ? "knockdown verb after the hit" : "knockdown verb (no life drop)", HU.life, HU.life, verb, back ? "behind" : "front");
         }
     }
+    int cct = kbl_cct_mode();   // (s324 kbA300: Link's Cct step mode, 1 = his body in the air)
+    kbl_trace(verb, feet, cct, HU.on, HU.blow, HU.landing, S.motion, S.clock, A.special != SP_NONE);
     if (!HU.on) return;
     // the blow (sora.c): its loop plays while Link is knocked down or in the air; once Link's verb says he is up (or on
     // the ground with a plain verb), the landing + get-up (motion + 1) plays out
     if (HU.blow && !HU.landing) {
-        if (big_verb || verb_hurt(verb) || air) HU.down_seen = true;
-        bool up = hurt_up_verb(verb) && !air && (HU.down_seen || t - HU.at > 0.3);
+        bool bair = kbl_blow_air(air, cct, g_kbl_on > 0);   // (s324 kbA300: key on = also while his Cct step flies, LoK LINK_GROUND)
+        if (big_verb || verb_hurt(verb) || bair) HU.down_seen = true;
+        bool up = hurt_up_verb(verb) && !bair && (HU.down_seen || t - HU.at > 0.3);
+        if (!up && bair && !air && hurt_up_verb(verb)) {   // (s324 kbA300: the verb says up, the body still flies: one line per blow)
+            static double said = -1;
+            if (said != HU.at) said = HU.at, g_kbl_waits++, LOG("hurt: blow landing waits: verb %d %s is up but Link's Cct step is in the air (mode %d, feet y %.3f) at world %.2f s (%.2f s after the hit)",
+                                                                verb, verb_name(verb), cct, feet[1], t, t - HU.at);
+        }
         if (up && mot_of(S.motion + 1)) {
             int m = S.motion + 1;
             if (g_hurtlog) LOG("hurt: blow landing %d -> %d at world %.2f s (%.2f s after the hit), verb %d %s", S.motion, m, t, t - HU.at, verb, verb_name(verb));

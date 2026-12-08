@@ -106,7 +106,7 @@ static void def_tick(int v, double t) {
         if (best >= 0) {
             for (int i = 0; i < SL_NC && !lv; i++)
                 if (g_sl[i].used && g_sl[i].actor == e[best].actor && g_sl[i].id == e[best].id) lv = sl_dmg_lv(&g_sl[i]);
-            if (!lv) lv = g_worldlv > 0 ? g_worldlv : sl_life_level(e[best].life);   // (LoK: SW.lv, else by its life now)
+            if (!lv) lv = g_sl_enemy_lv ? g_sl_enemy_lv(&e[best]) : g_worldlv > 0 ? g_worldlv : sl_life_level(e[best].life);   // (LoK: SW.lv, else by its life now; s323 worldlv: + the boss rows / the table, sora_totk_worldlv.h)
             lv = lv < 1 ? 1 : lv > 99 ? 99 : lv;
             dfn = g_hd_defender ? hd_def_add(hd_has(HD_DEFENDER_ID), life, max) : 0;
             const SlLvpm2 *r = &SL_LVPM2[lv - 1];

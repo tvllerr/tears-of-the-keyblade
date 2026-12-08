@@ -12,7 +12,7 @@
 //   the cast frame + MP spend (:10118-10130) and the HUD feed of hud_update (:4190, :4246-4268).
 //   Ported later in other files (hooks below): Wisdom's shots + the Drive gauge per hit (sora_totk_form.h / drive.h),
 //   element Boosts (abil.h), the airhold pop (airhold.h), (s322 magic2) Magnet / Reflect + Scan / Leaf Bracer / Magic
-//   Lock-On (sora_totk_magic2.h). NOT ported: mgelem (BotW's own freeze / shock: job magicelem), fire on BotW's world
+//   Lock-On (sora_totk_magic2.h). TotK's own freeze / shock (LoK mgelem): sora_totk_magicelem.h. NOT ported: fire on BotW's world
 //   (fire_world / brk_spell / bb_spell), the duel, Roxas' menus.
 //
 // KH2 numbers (VERIFIED, re-read s320 in D:/KH2Extract/kh2_first/original/03system.bin): cmd 0x31 / 0x33 / 0x32 / 0x34
@@ -46,7 +46,7 @@
 // Fuse / Ascend / Recall / Autobuild on L, weapon / shield / item quick menus + the whistle on the d-pad); LoK's confirm
 // is A while Sora's attack in TotK is Y (LoK had attack + confirm on one button).
 //
-// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_MAGIC=1 (default 0 = OFF: no menu input, no MP,
+// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_MAGIC=1 (default 1 = ON; 0 = OFF: no menu input, no MP,
 // MP 100 / 100 on the HUD and the top page at Attack, exactly the driver before it), TOTK_SORA_MAGIC_L=0 (no shortcut
 // page: L stays TotK's), TOTK_SORA_MAGIC_AIR=0 (casts on the ground only), TOTK_SORA_MAGIC_LOG=0 (no per-event lines),
 // TOTK_SORA_CUREQ=<quarter hearts> (default 8), TOTK_SORA_MP_CHARGE=<KH frames> (default 3000), TOTK_SORA_BLIZ_HOME=0,
@@ -327,6 +327,9 @@ static bool fx_alive(int h) { return MGX.alive && h >= 0 && MGX.alive(h); }
 static int (*g_mg_level)(void);
 static int (*g_mg_mag)(void);
 static void (*g_mg_on_hit)(const SoraTotkEnemy *e, int after);
+// (s323 worldobj, sora_totk_world.h; NULL = nothing) LoK brk_spell + bb_spell: a spell's area vs TotK's world objects (how 0
+// Fire wave, 1 Blizzard shard, 2 Thunder burst; centre + radius / below / above in metres); returns the objects hit
+static int (*g_mg_world)(int how, const float c[3], float r, float below, float above);
 static void (*g_mg_on_dg)(int atkp);   // (s320 drive: a spell hit's atkp key for the Drive gauge, sora_totk_drive.h dg_hit)
 static int mg_lv(void) { int l = g_mg_level ? g_mg_level() : 1; return l < 1 ? 1 : l > 99 ? 99 : l; }
 static int mg_mag(void) { return g_mg_mag ? g_mg_mag() : MG_SORA_MAG; }
@@ -534,6 +537,8 @@ static void spell_tick(float kh, const float feet[3]) {
                     float dx = (e->pos[0] - o->pos[0]) * 100, dy = (e->pos[1] - o->pos[1]) * 100, dz = (e->pos[2] - o->pos[2]) * 100;
                     if (fire_in(dx, dy, dz, o->tier)) spell_hit(o, e, last ? SP_FIRE_LAST[o->tier] : 50, last ? 1 : 0, o->pos), hit++;
                 }
+                if (g_mg_world)   // (s323 worldobj: LoK brk_spell(BRKHIT_FIRE, pos, r, h, 2 h) + bb_spell, each wave)
+                    g_mg_world(0, o->pos, SP_FIRE_R[o->tier] * KH_SCALE, SP_FIRE_H[o->tier] * KH_SCALE, 2 * SP_FIRE_H[o->tier] * KH_SCALE);
                 if (g_mg_log) LOG("magic: fire wave %d at t %.0f: %d enemies near, %d hit (r %d cm)", w, t0, n, hit, SP_FIRE_R[o->tier]);
             }
             if (o->t >= 44) o->on = false, fx_kill(o->fx);   // (KH2 magi FireTime 44 kills the kept ring)
@@ -579,6 +584,8 @@ static void spell_tick(float kh, const float feet[3]) {
                     float dx = (e->pos[0] - o->pos[0]) * 100, dy = (e->pos[1] - o->pos[1]) * 100, dz = (e->pos[2] - o->pos[2]) * 100;
                     if (bliz_in(dx, dy, dz, o->tier)) spell_hit(o, e, SP_POW[o->tier], 0, feet), o->on = false;
                 }
+                float wr = SP_BLIZ_RAD[o->tier] * KH_SCALE;   // (s323 worldobj: LoK brk_spell(BRKHIT_ICE, pos, r, 2 r, 2 r): first hit ends it)
+                if (o->on && g_mg_world && g_mg_world(1, o->pos, wr, 2 * wr, 2 * wr)) o->on = false;
             }
             float sp[3] = {o->pos[0], o->pos[1] + 100 * KH_SCALE, o->pos[2]};
             fx_move(o->fx, sp, atan2f(o->dir[0], o->dir[1]));
@@ -599,6 +606,8 @@ static void spell_tick(float kh, const float feet[3]) {
                 float dx = (e->pos[0] - at[0]) * 100, dy = (e->pos[1] - at[1]) * 100, dz = (e->pos[2] - at[2]) * 100;
                 if (thunder_in(dx, dy, dz, o->tier)) spell_hit(o, e, SP_POW[o->tier], 1, feet);
             }
+            float wr = SP_THU_R[o->tier] * KH_SCALE;   // (s323 worldobj: LoK brk_spell(BRKHIT_THUNDER, at, r, 2 r, 2 r) + bb_spell)
+            if (g_mg_world) g_mg_world(2, at, wr, 2 * wr, 2 * wr);
             sora_fx_event("thunder_bolt", at, S.face, KH_SCALE);
             LOG("magic: thunder at %.2f %.2f %.2f (%s): %d hit", at[0], at[1], at[2], on_target ? "the target" : "300 cm ahead", o->nhit);
             o->on = false;

@@ -198,7 +198,7 @@ static bool kbdfx_grip(const float feet[3], float out[3], float *h_cm) {
     int nb = sora_draw_bone_count();
     if (!S.mot || g_fm_mots || nb <= SORA_RAG_SORA_BONES || nb > POSE_BUF_BONES || !sora_draw_slot_pose(S.mot->slot, S.clock, g_kbdfx_pose)) return false;
     const float *q = g_kbdfx_pose + SORA_RAG_SORA_BONES * 12 + 9;
-    float s = sinf(S.face), c = cosf(S.face);
+    float face = S.face + rootyaw_at(S.clock), s = sinf(face), c = cosf(face);   // (s323 wall: LoK kbdfx_blade_mid's rootyaw)
     out[0] = feet[0] + (c * q[0] + s * q[2]) * KH_SCALE, out[1] = feet[1] + q[1] * KH_SCALE, out[2] = feet[2] + (-s * q[0] + c * q[2]) * KH_SCALE;
     if (h_cm) *h_cm = q[1];
     return true;

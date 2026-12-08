@@ -1,6 +1,6 @@
 """Tests for chests.py (s320 chestabil: TotK's field chests from the player's romfs, for chest abilities) and the install's
 chests step, on a small made-up romfs (romfs.bin + index.json, zstd map units with u64 Hash values, a ZsDic pack). No game data.
-CHESTS_ROMFS=<a real TotK romfs folder> also reads that one (1406 field chests, the shrine chests left out).
+CHESTS_ROMFS=<a real TotK romfs folder> also reads that one (1406 field chests + 166 shrine chests, s324).
     python tools/sora/installer/test_chests.py"""
 import json
 import os
@@ -110,7 +110,7 @@ def make_romfs(base):
         "Banc/MainField/Cave/Cave_Test_Static.bcett.byml.zs": unit(box(0x3333)),
         "Banc/MinusField/X_Static.bcett.byml.zs": unit(box(0x4444)),
         "Banc/LargeDungeon/LD_Static.bcett.byml.zs": unit(box(0x5555)),
-        "Banc/SmallDungeon/Dungeon000_Dynamic.bcett.byml.zs": unit(box(0x6666, "TBox_Dungeon_Stone")),   # (a shrine chest: out)
+        "Banc/SmallDungeon/Dungeon000_Dynamic.bcett.byml.zs": unit(box(0x6666, "TBox_Dungeon_Stone")),   # (a shrine chest: area SmallDungeon, s324)
         "Banc/MainField/B-1_Static.bcett.byml.zs": unit({"Gyaml": "Obj_Tree", "Hash": U64(7)}),
         "Banc/MainField/C-1_Static.bcett.byml.zs": unit({"Gyaml": "TBox_Field_Wood", "Translate": [0.0, 0.0, 0.0]}),   # (no Hash)
     }
@@ -131,16 +131,17 @@ def test_find(base):
     rom = make_romfs(base)
     logs = []
     c = chests.find(rom, logs.append)
-    assert c == [(0x2222, "Sky"), (0x3333, "Cave"), (0x4444, "MinusField"), (0x5555, "LargeDungeon"),
+    assert c == [(0x2222, "Sky"), (0x3333, "Cave"), (0x4444, "MinusField"), (0x5555, "LargeDungeon"), (0x6666, "SmallDungeon"),
                  (0x1111111111111111, "MainField"), (0xF000000000000001, "MainField")], c
-    assert any("1 shrine chests left out" in l for l in logs) and any("without an instance Hash" in l for l in logs), logs
-    assert chests.areas(c) == "Cave 1, LargeDungeon 1, MainField 2, MinusField 1, Sky 1"
+    assert any("1 of the chests are shrine chests" in l for l in logs) and any("without an instance Hash" in l for l in logs), logs
+    assert chests.areas(c) == "Cave 1, LargeDungeon 1, MainField 2, MinusField 1, Sky 1, SmallDungeon 1"
     out = os.path.join(base, "o", "world", "totk_chests.txt")
-    assert chests.main(["--romfs", rom, "--out", out]) == 1 and not os.path.exists(out), "6 chests < 1000: refused"
-    assert chests.main(["--romfs", rom, "--out", out, "--min", "6"]) == 0
+    assert chests.main(["--romfs", rom, "--out", out]) == 1 and not os.path.exists(out), "7 chests < 1000: refused"
+    assert chests.main(["--romfs", rom, "--out", out, "--min", "7"]) == 0
     lines = open(out, encoding="ascii").read().split("\n")
     assert lines[0].startswith("# TKCH 1") and lines[1].startswith("#") and lines[2] == "0000000000002222\tSky", lines[:3]
-    assert "f000000000000001\tMainField" in lines and len([l for l in lines if l and not l.startswith("#")]) == 6
+    assert "f000000000000001\tMainField" in lines and len([l for l in lines if l and not l.startswith("#")]) == 7
+    assert "0000000000006666	SmallDungeon" in lines
     assert lines[-1] == "" and not os.path.exists(out + ".tmp")
     assert chests.main(["--romfs", os.path.join(base, "nope"), "--out", out + "2"]) == 1, "no romfs: exit 1"
 
@@ -160,7 +161,7 @@ def test_step(base):
     os.makedirs(root)
     c = _Ctx(root, rom)
     r = kbuild.step_chests(c)
-    assert r.get("failed") and not kbuild.current_chests(c, r), "6 chests < MIN_CHESTS: the step fails, not the install"
+    assert r.get("failed") and not kbuild.current_chests(c, r), "7 chests < MIN_CHESTS: the step fails, not the install"
     assert any("could not be read" in l for l in c.logs), c.logs
     old = chests.MIN_CHESTS
     chests.MIN_CHESTS = 3
@@ -169,7 +170,7 @@ def test_step(base):
     finally:
         chests.MIN_CHESTS = old
     out = os.path.join(root, brand.SORA_DATA, "world", "totk_chests.txt")
-    assert r == {"chests": 6, "sha256": kbuild.sha256(out)} and kbuild.current_chests(c, r), r
+    assert r == {"chests": 7, "sha256": kbuild.sha256(out)} and kbuild.current_chests(c, r), r
     k1 = kbuild.key_chests(c)
     assert k1 == kbuild.key_chests(c) and len(k1) > 8
     with open(os.path.join(rom, "romfs.bin"), "ab") as f:   # another romfs: another key
@@ -188,8 +189,9 @@ def test_real():
         print("test_chests: CHESTS_ROMFS not set: the real romfs is not read")
         return
     c = chests.find(rom, lambda s: None)
-    assert len(c) == 1406 and len({h for h, _a in c}) == 1406, len(c)
-    print("test_chests: real romfs %s: 1406 chests (%s)" % (rom, chests.areas(c)))
+    sd = sum(1 for _h, a in c if a == "SmallDungeon")
+    assert len(c) == 1572 and len({h for h, _a in c}) == 1572 and sd == 166, (len(c), sd)
+    print("test_chests: real romfs %s: 1572 chests, 166 of them shrine chests (%s)" % (rom, chests.areas(c)))
 
 
 def main():

@@ -27,7 +27,7 @@ static void LOG(const char *fmt, ...) {
 
 // ---- stubs (as sora_levels_test.c)
 typedef struct { uint64_t actor; uint32_t id; int32_t state; float pos[3]; float dist; int32_t life, max_life; char name[48]; } SoraTotkEnemy;
-typedef struct { uint64_t actor; uint32_t id; int32_t max_life; uint8_t kh_level; } SlCredit;
+typedef struct { uint64_t actor; uint32_t id; int32_t max_life; uint8_t kh_level; uint8_t tab, named, pct, flags; uint16_t exp; bool boss; } SlCredit;   // (s324 fixups: + the s323 worldlv members levels.h reads, as chests2's sora_chestabil_test.c)
 static SlCredit g_cr;
 static const SlCredit *sl_credit(const SoraTotkEnemy *e) { g_cr.actor = e->actor, g_cr.id = e->id; return &g_cr; }
 static double sora_totk_world_s(void) { return 0; }

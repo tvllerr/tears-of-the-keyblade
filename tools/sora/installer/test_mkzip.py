@@ -115,6 +115,14 @@ def main():
             raise AssertionError("a readme that is not a .txt must be refused")
         except SystemExit as e:
             assert "not a .txt" in str(e)
+        # (s324 relprep) a README with a @TODO@ spot left to fill is refused
+        rd3 = fakes.write(os.path.join(base, "todo", "README - tester build.txt"), "plain words\n@TODO@ a line goes here\n")
+        try:
+            mkzip.build_folder(os.path.join(base, "rel_rd3"), "0.1.0-alpha", dll, libs, kh2kit=kh2kit, kh2src=kh2src, readme=rd3)
+            raise AssertionError("a readme with a @TODO@ line must be refused")
+        except SystemExit as e:
+            assert "@TODO@" in str(e)
+        assert not os.path.exists(os.path.join(base, "rel_rd3")), "refused before anything is copied"
         # a kit whose tools were built from other sources, no kit, no expect.json: refused
         kj = os.path.join(kh2kit, "kit.json")
         good = open(kj, encoding="utf-8").read()

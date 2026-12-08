@@ -128,7 +128,9 @@ def make_kh2(kh2, tk, work):
         objs.append((1000 + a, m))
         rows = b"".join(struct.pack("<BBhBBhhhhhhh", 0, 0, 0, kb_bake.ATTACK_TYPE, kb_bake.SPHERE, kb_bake.GRIP_BONE,
                                     -20 * (k + 1), 0, 0, 0, 10 + k, 10 + k) for k in range(2))
-        coll = struct.pack("<i", 2) + b"\0" * 60 + rows
+        # (s323 wall) + the tip marker every KH2 Keyblade model has (kb_bake.tip_cm: one type-15 row on bone 2's -x)
+        rows += struct.pack("<BBhBBhhhhhhh", 0, 0, 0, kb_bake.TIP_TYPE, 0, kb_bake.GRIP_BONE, -78 - a, 0, 0, 0, 0, 0)
+        coll = struct.pack("<i", 3) + b"\0" * 60 + rows
         fakes.write(os.path.join(orig, "obj", m + ".mdlx"), bar([(23, "coll", coll)]))
     # abilities (abil_bake: one type-0x13 item per camp_text name message of the rows + the Keyblade abilities)
     keys = abil_bake.camp_keys(os.path.join(tk, "sorabuild", "ours", "hud", "camp_text.txt"))

@@ -28,8 +28,11 @@
 // by time): night (19:00..05:00, LoK ofx_night) -> Halloween Town, cold -> Christmas Town (cold wins), else Normal; a change
 // must hold OF_HOLD_S (LoK OF_HOLD_MS 2000) before it applies; the Outfit row, when not Normal, wins. The hour = TotK's clock
 // (sora_totk_light.h lt_hour_now, engine.md 11.1; its TEST AID TOTK_SORA_LIGHT_HOUR wins, as LoK's lighthour does). Cold: LoK
-// reads BotW's weather byte (snow) / climate; Tears has no weather / climate read yet (engine.md 11.2: a function call), so
-// cold is only TOTK_SORA_OUTFIT_COLD=1 (LoK dbmcold 1, a test force; default -1 = snow weather = never in Tears for now).
+// reads BotW's weather byte (snow 4 / 5) / climate; (s323 env, gap audit J5) Tears reads TotK's weather through the exe's
+// sora_totk_world_env (sora_totk_light.h lt_cold_now): cold = TotK's Snowy icon (raw 4 / 5 / 10 = LoK's snow), no read yet =
+// not cold. TOTK_SORA_OUTFIT_COLD=1 forces it (LoK dbmcold 1), 0 = never (LoK dbmcold 0), default -1 = the weather (LoK).
+// TOTK_SORA_OUTFIT_COLD_C=<deg C> (no LoK key, default unset = off): also cold below that temperature of Link (TotK's
+// QueryGetTemperature) - the stand-in for LoK's climate path (dbmcold >= 2 = a BotW climate id; TotK has no climate id read).
 // TOTK_SORA_OUTFIT_AUTO=1 shows the row (default 0 = no row, exactly as before); its value starts 0 (LoK) and rides a hot
 // reload in the env ("au="); TEST AID TOTK_SORA_OUTFIT_AUTO_ON=1 = the row's value 1 at the start (LoK live dbmautoout 1).
 // Not here: Roxas / Mickey (not in Tears).
@@ -68,6 +71,8 @@ static int g_outfit;            // Debug Menu "Outfit" 0..OF_N - 1
 static int g_outfit_auto;       // (s321 dream) Debug Menu "Auto Outfits" (LoK g_outfit_auto, default 0)
 static int g_of_auto_row, g_of_cold = -1;   // TOTK_SORA_OUTFIT_AUTO (the row shown), TOTK_SORA_OUTFIT_COLD (LoK dbmcold)
 static float (*g_of_hour)(void);   // (sora_totk_light.h light_init: lt_hour_now; NULL / < 0 = no hour: keep what is on)
+static int (*g_of_cold_now)(void);   // (s323 env: sora_totk_light.h lt_cold_now; NULL / < 0 = no weather read: not cold)
+static float g_of_cold_c = NAN;      // (s323 env) TOTK_SORA_OUTFIT_COLD_C, NaN = off
 static int g_of_on = OUTFIT_DEFAULT, g_of_reserve = 12;
 static struct {
     bool init;
@@ -162,11 +167,11 @@ static bool ofx_night(float hour) { return hour >= 19.0f || hour < 5.0f; }   // 
 static int ofx_auto_pick(void) {
     float hour = g_of_hour ? g_of_hour() : -1.0f;
     if (hour < 0) return -1;
-    bool cold = g_of_cold == 1;   // (LoK: || snow weather || climate; no TotK read yet)
+    int wc = g_of_cold == -1 && g_of_cold_now ? g_of_cold_now() : -1;   // (s323 env: LoK's snow weather, TotK's Snowy icon)
+    bool cold = g_of_cold == 1 || wc == 1;
     int a = cold ? 2 : ofx_night(hour) ? 1 : 0;
     if (OF.auto_n++ % 300 == 0)
-        LOG("[outfit] auto env: hour %.2f weather - climate - (no TotK read) cold %d -> %s", hour, g_of_cold,
-            cold ? "cold (Christmas Town)" : a ? "night (Halloween Town)" : "day (Normal)");
+        LOG("[outfit] auto env: hour %.2f weather cold %d (%s) cold key %d -> %s", hour, wc, wc < 0 ? "no TotK weather read" : "TotK's Snowy icon / COLD_C", g_of_cold, cold ? "cold (Christmas Town)" : a ? "night (Halloween Town)" : "day (Normal)");
     return a;
 }
 static int ofx_want(void) {
@@ -301,6 +306,7 @@ static void outfit_init(void) {
     // (s321 dream) Auto Outfits: the row only with TOTK_SORA_OUTFIT_AUTO=1
     if ((e = sora_totk_cfg("TOTK_SORA_OUTFIT_AUTO")) && *e) g_of_auto_row = *e == '1';
     if ((e = sora_totk_cfg("TOTK_SORA_OUTFIT_COLD")) && *e) g_of_cold = atoi(e) == 1 ? 1 : atoi(e) == 0 ? 0 : -1;
+    if ((e = sora_totk_cfg("TOTK_SORA_OUTFIT_COLD_C")) && *e) g_of_cold_c = (float)atof(e);   // (s323 env, no LoK key: off unset)
     if (!g_of_auto_row) g_outfit_auto = 0;
     else if ((e = sora_totk_cfg("TOTK_SORA_OUTFIT_AUTO_ON")) && *e == '1') ofx_auto_set(1, "TEST AID TOTK_SORA_OUTFIT_AUTO_ON");
     g_fm_body_pick = ofx_body_pick;
@@ -308,7 +314,8 @@ static void outfit_init(void) {
     g_tc_row_state[OF_ROW] = ofx_row_state, g_tc_row_set[OF_ROW] = ofx_row_set;
     if (g_of_auto_row) g_tc_row_state[OF_ROW_AUTO] = ofx_auto_state, g_tc_row_set[OF_ROW_AUTO] = ofx_auto_set;
 #endif
-    if (g_of_auto_row) LOG("[outfit] Auto Outfits row ON (value %d, cold %d; the hour: TotK's clock through sora_totk_light.h)", g_outfit_auto, g_of_cold);
+    if (g_of_auto_row) LOG("[outfit] Auto Outfits row ON (value %d, cold %d, cold below %.1f C; the hour + weather: TotK's through sora_totk_light.h)",
+                           g_outfit_auto, g_of_cold, g_of_cold_c);
     LOG("[outfit] ON: Debug Menu row Outfit (%d values), bodies from %s; exe calls: capacity %s (%d), bone_count %s, body %s; reserve %d actors%s",
         OF_N, OF.dir, OF.cap ? "ok" : "MISSING", OF.cap ? OF.cap() : 0, OF.bones ? "ok" : "MISSING", OF.body ? "ok" : "MISSING (no swap)",
         g_of_reserve, OF.ntest ? ", TEST AID TOTK_SORA_OUTFIT_TEST" : "");

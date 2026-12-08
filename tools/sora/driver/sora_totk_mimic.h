@@ -8,7 +8,7 @@
 // ortho_rows) and the puppet rule of sora_mod_frame_body :9105 (Sora takes Link's pose on the IDLE motion's frame 0
 // whenever Sora does not drive; the Keyblade hidden). The Sora -> Link joint map, the KH2 skeleton numbers and their
 // loader are LoK's own runtime/sora_ragmap.h, included unchanged (on the driver's -I list); the KH2 numbers come from
-// the player's KH2 files through data/ragmap/sora.bin, as in LoK. Not ported: Roxas / Mickey rigs, Drive Form blades,
+// the player's KH2 files through data/ragmap/sora.bin, as in LoK. Not ported: the Roxas rig (Mickey's: s324 mickey2, g_mimic_rig_pick), Drive Form blades,
 // the hand pose (hp_apply), the bow / throw / chest mimics, net (LoK extras).
 //
 // TotK side: Link's bone world matrices = runtime/sora_bones_win.c (sora_totk_link_bones, his body skeleton found by the
@@ -29,7 +29,8 @@
 //   power  UseSpecialPower, SageSkill*, SageJump*; (s322 abilpick) and the WHOLE use of an ability (Ultrahand / Fuse /
 //          Ascend / Recall / Autobuild: verb 61 sits in AS slot 1, slot 0 shows 40 Wait / 1 Walk; g_mimic_power, VERIFIED live s322 m1/m2)
 //   other  verbs KH2 has no motion for: Crouch / CrouchMove / CrouchStep, Slide, Dance, Sleep, Eat, Lift / Carry / Throw,
-//          PickUp, Do, Talk, Whistle, UseBow / DrawnBow, UseTool, OpenDoor, Sit / Stand / WakeUp, CampWait ...
+//          PickUp, Do, Talk, Whistle, UseBow / DrawnBow, UseTool, OpenDoor, Sit / Stand / WakeUp, CampWait ...; (s323 bow) and
+//          LoK's bow mode (ZR held) + weapon throw (R held) whatever the verb (g_mimic_bow, sora_totk_bow.h)
 //   dive   (s321 skydive) Glide (TotK's R dive), AirDive, GuideDive: ONLY while R1 holds TotK's dive (sora_totk_skydive.h, TOTK_SORA_SKYDIVE=1);
 //          else Sora's own KH2 Fall as before
 //   event  an event (cutscene) runs (sora_totk_world_flags SORA_WORLD_EVENT, not while loading): Sora drawn in Link's
@@ -43,7 +44,7 @@
 // Bones that fail LoK's sane check (finite, within 3 m of Link's feet, not all on one point) for a few updates in a
 // row end it (the last good pose is held until then).
 //
-// Settings (sora_totk_cfg: env, else totk.ini without "TOTK_"): TOTK_SORA_MIMIC=0|1 (default MIMIC_DEFAULT 0: off =
+// Settings (sora_totk_cfg: env, else totk.ini without "TOTK_"): TOTK_SORA_MIMIC=0|1 (default MIMIC_DEFAULT 1: off =
 // exactly the driver before s320 mimic, no bone read at all), TOTK_SORA_MIMIC_EVENT=0|1 (default 1), TOTK_SORA_MIMIC_BLOW
 // =0|1 (default 1), TOTK_SORA_MIMIC_CLASSES=climb,swim,down,ride,power,other,event,dive (default all), TOTK_SORA_MIMIC_IN /
 // _OUT=<KH frames>, TOTK_SORA_MIMIC_LOG=0 (no per-start / end lines), TOTK_SORA_RAGMAP=<path> (default
@@ -196,6 +197,10 @@ static int g_mimic = -1, g_mimic_log = 1, g_mimic_blow = 1;
 // puppet, sora_slate.h st = LINK_OTHER); 0 = only the slot-0 verbs above, exactly as before.
 static bool g_mimic_power;
 static int g_mimic_abil = 1;
+// (s324 mickey2) a guest body's own rig (sora_totk_mickey.h mk_rig_pick: Mickey's, LoK sora.c RIG_CUR + rag_retarget's ysc) for the class
+// wanted; NULL, or a NULL return = Sora's g_mrig with ysc 1, exactly as before
+static RagRig *(*g_mimic_rig_pick)(int cls, float *ysc);
+static bool g_mimic_bow;   // (s323 bow, sora_totk_bow.h: LoK's bow / throw mode = the puppet, LINK_OTHER: class "other"; false = as before)
 static bool (*g_mimic_chest)(float *pose, int nb);   // (s320 world: sora_totk_chestanim.h cxp_blend while TOTK_SORA_CHESTANIM=1; NULL = as before)
 static unsigned g_mimic_classes;
 static float g_mimic_in = 8, g_mimic_out = MIMIC_RAG_BLEND, g_mimic_ofs;
@@ -269,11 +274,15 @@ static void mimic_map_joints(int n) {
 }
 
 // one retarget into g_mpose: Link's pose on the idle motion's frame 0 (LoK puppet); false = no usable bones this update
-static bool mimic_retarget(const float feet[3], float face, bool start) {
+static bool mimic_retarget(const float feet[3], float face, bool start, int cls) {
     const Mot *idle = mot_of(MOT_IDLE);   // (a form's own idle while in one: its motion table goes first)
     int nb = sora_draw_bone_count();
-    bool form = g_fm_mots && nb > SORA_RAG_BONES && nb <= POSE_BUF_BONES;   // (s320 drive2; LoK rag_retarget s69: a form's 252)
-    if (!g_mrig.ok || !idle || (nb != SORA_RAG_BONES && !form)) return false;
+    float ysc = 1.0f;
+    RagRig *rg = g_mimic_rig_pick ? g_mimic_rig_pick(cls, &ysc) : NULL;   // (s324 mickey2: LoK RIG_CUR)
+    bool guest = rg != NULL;
+    if (!guest) rg = &g_mrig, ysc = 1.0f;
+    bool form = !guest && g_fm_mots && nb > SORA_RAG_BONES && nb <= POSE_BUF_BONES;   // (s320 drive2; LoK rag_retarget s69: a form's 252; LoK !IN_GUEST)
+    if (!rg->ok || !idle || (nb != rg->nbones && !form)) return false;
     int n = sora_totk_link_bones(g_mlb, MIMIC_LINK_MAX);
     if (n <= 0) return false;
     if (n > MIMIC_LINK_MAX) n = MIMIC_LINK_MAX;
@@ -309,8 +318,8 @@ static bool mimic_retarget(const float feet[3], float face, bool start) {
         if (g_mimic_log)
             LOG("mimic: Link's Head axes: x . neck->head %.2f, z . his left %.2f -> head turn %s", du, dl, MI.head_on ? "on (BotW's axes)" : "OFF (the neck carries the head)");
     }
-    rgc_retarget(&g_mrig, (const float (*)[3])L, hu, hl, g_mpose, nb, form, 1.0f, MI.head_on, &MI.err, &MI.turn);   // (LoK rag_retarget_core, form: the blade on 86)
-    mimic_keyblade_hide(g_mpose, &g_mrig);
+    rgc_retarget(rg, (const float (*)[3])L, hu, hl, g_mpose, nb, form, ysc, MI.head_on, &MI.err, &MI.turn);   // (LoK rag_retarget_core, form: the blade on 86; s324 mickey2: a guest's rig + ysc)
+    mimic_keyblade_hide(g_mpose, rg);
     if (form) mimic_keyblade2_hide(g_mpose, SORA_RAG_BONES, nb);   // (LoK keyblade2_hide)
     return true;
 }
@@ -318,7 +327,7 @@ static bool mimic_retarget(const float feet[3], float face, bool start) {
 // the class wanted now (MC_NONE: Sora's own motion), Sora's KH2 motions first
 static int mimic_want(int verb, unsigned wf, bool *blow) {
     *blow = false;
-    int c = g_mimic_abil && g_mimic_power ? MC_POWER : mimic_verb_class(verb);   // (s322 abilpick: an ability in use = power)
+    int c = g_mimic_abil && g_mimic_power ? MC_POWER : g_mimic_bow ? MC_OTHER : mimic_verb_class(verb);   // (s322 abilpick: an ability in use = power; s323 bow)
     if (c == MC_DIVE && !g_mimic_dive) c = MC_NONE;   // (s321 skydive: R1 not held = Sora's KH2 Fall)
     if ((wf & SORA_WORLD_EVENT) && !(wf & SORA_WORLD_LOADING) && (g_mimic_classes & (1u << MC_EVENT))) c = MC_EVENT;
     else if (c != MC_NONE && !(g_mimic_classes & (1u << c))) c = MC_NONE;   // (events off: the verb's class)
@@ -346,7 +355,7 @@ static bool mimic_tick(int verb, unsigned wf, float kh, const float feet[3]) {
     sora_totk_link_face(&face);
     double t = sora_totk_world_s();
     bool start = want != MC_NONE && MI.cls == MC_NONE;
-    bool got = want != MC_NONE && mimic_retarget(feet, face, start || !MI.have);
+    bool got = want != MC_NONE && mimic_retarget(feet, face, start || !MI.have, want);
     if (want != MC_NONE && !got) {
         if (MI.cls == MC_NONE) {   // (never started: Sora's motion)
             static double said;

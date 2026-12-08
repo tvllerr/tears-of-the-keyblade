@@ -174,6 +174,45 @@ SORA_API float sora_totk_tbox_near(float pos[3], char *name, int n) {
     return best;
 }
 
+// (s323 worldobj) the world objects near Link: sora_totk_enemies' walk with the name test turned round (not "Enemy_")
+// and a Life component required (a name read only for the ones that pass the distance test)
+SORA_API int sora_totk_objects(SoraTotkEnemy *out, int max, float radius) {
+    float lp[3];
+    if (!out || max <= 0 || !link_pos(lp)) return 0;
+    uint64_t base = q(MOD_MAIN_BASE + UNIT_POOL_BASE);
+    uint32_t n = d(MOD_MAIN_BASE + UNIT_POOL_COUNT);
+    if (!base || !n || n > 100000 || !ok(base, (uint64_t)n * UNIT_SIZE)) return 0;
+    float r2 = radius > 0 ? radius * radius : 3.4e38f;
+    int got = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t u = base + (uint64_t)i * UNIT_SIZE;
+        uint32_t id = *(volatile const uint32_t *)(uintptr_t)(u + UNIT_ID);
+        uint64_t pr = *(volatile const uint64_t *)(uintptr_t)(u + UNIT_PROC);
+        if (id == 0xffffffffu || !pr || pr == g_player || !actor_ok(pr, id)) continue;
+        const float *p = (const float *)(uintptr_t)(pr + ACT_POS);
+        float dx = p[0] - lp[0], dy = p[1] - lp[1], dz = p[2] - lp[2], d2 = dx * dx + dy * dy + dz * dz;
+        if (!(d2 <= r2)) continue;
+        int at = got;
+        while (at > 0 && out[at - 1].dist * out[at - 1].dist > d2) at--;
+        if (at >= max) continue;
+        uint64_t nm = q(pr + ACT_NAME);
+        if (!ok(nm, 6) || !memcmp((const void *)(uintptr_t)nm, "Enemy_", 6)) continue;
+        uint64_t lc = life_comp(pr);
+        if (!lc) continue;
+        int last = got < max ? got : max - 1;
+        memmove(&out[at + 1], &out[at], (size_t)(last - at) * sizeof *out);
+        if (got < max) got++;
+        SoraTotkEnemy *e = &out[at];
+        e->actor = pr, e->id = id, e->state = (int32_t)d(pr + ACT_STATE);
+        memcpy(e->pos, p, 12);
+        e->dist = __builtin_sqrtf(d2);
+        e->life = e->max_life = -1;
+        lc_read(lc, &e->life, &e->max_life);
+        copy_name(nm, e->name, sizeof e->name);
+    }
+    return got;
+}
+
 SORA_API int sora_totk_enemy_life(uint64_t actor, uint32_t id, int32_t *life, int32_t *max) {
     uint64_t lc = actor_ok(actor, id) ? life_comp(actor) : 0;
     return lc ? lc_read(lc, life, max) : -1;

@@ -32,14 +32,15 @@ static bool logged(const char *s) { return strstr(g_seen, s) != NULL; }
 
 // ---- stubs (as sora_abil_test.c)
 typedef struct { uint64_t actor; uint32_t id; int32_t state; float pos[3]; float dist; int32_t life, max_life; char name[48]; } SoraTotkEnemy;
-typedef struct { uint64_t actor; uint32_t id; int32_t max_life; uint8_t kh_level; } SlCredit;
+typedef struct { uint64_t actor; uint32_t id; int32_t max_life; uint8_t kh_level; uint8_t tab, named, pct, flags; uint16_t exp; bool boss; } SlCredit;   // (s324 chests2: + the s323 worldlv members levels.h reads)
 static SlCredit g_cr;
 static const SlCredit *sl_credit(const SoraTotkEnemy *e) { g_cr.actor = e->actor, g_cr.id = e->id; return &g_cr; }
 static double sora_totk_world_s(void) { return 0; }
 static int sora_totk_enemy_life(uint64_t a, uint32_t id, int32_t *life, int32_t *mx) { (void)a, (void)id, (void)life, (void)mx; return -1; }
-static const char *g_cfg_ab = "1", *g_cfg_ab_file, *g_cfg_ch = "1", *g_cfg_chfile, *g_cfg_fx, *g_cfg_first, *g_cfg_fake;
+static const char *g_cfg_ab = "1", *g_cfg_ab_file, *g_cfg_ch = "1", *g_cfg_chfile, *g_cfg_fx, *g_cfg_first, *g_cfg_fake, *g_cfg_shrine;
 static const char *sora_totk_cfg(const char *n) {
     return !strcmp(n, "TOTK_SORA_ABIL") ? g_cfg_ab : !strcmp(n, "TOTK_SORA_ABIL_FILE") ? g_cfg_ab_file
+         : !strcmp(n, "TOTK_SORA_CHESTSHRINE") ? g_cfg_shrine
          : !strcmp(n, "TOTK_SORA_CHESTABIL") ? g_cfg_ch : !strcmp(n, "TOTK_SORA_CHESTS_FILE") ? g_cfg_chfile
          : !strcmp(n, "TOTK_SORA_CHESTFX") ? g_cfg_fx : !strcmp(n, "TOTK_SORA_CHESTFIRST") ? g_cfg_first
          : !strcmp(n, "TOTK_SORA_CHESTFAKE") ? g_cfg_fake : !strcmp(n, "TOTK_SORA_LVUP_BIN") ? "0" : NULL;
@@ -71,10 +72,16 @@ static int fake_b64(uint64_t key, int *v) {
     *v = i < g_open;
     return 1;
 }
+// (s324 chests2) the IsTreasureBoxOpen Bools: shrine chests 0x9000 + j (j < 4) open = j < g_sopen; field chest 0x1005's Bool = g_fbool
+static int g_sopen, g_fbool, g_bool_calls;
 static int fake_u32(int type, uint32_t hash, uint32_t *v) {
-    if (type != 0 || hash != CH_PARASAIL) return 0;
-    *v = (uint32_t)g_parasail;
-    return 1;
+    if (type != 0) return 0;
+    if (hash == CH_PARASAIL) { *v = (uint32_t)g_parasail; return 1; }
+    g_bool_calls++;
+    for (int j = 0; j < 4; j++)
+        if (hash == ch_open_bool(0x9000ull + (unsigned)j)) { *v = j < g_sopen; return 1; }
+    if (hash == ch_open_bool(0x1005)) { *v = (uint32_t)g_fbool; return 1; }
+    return 0;
 }
 static void fake_surv_set(int m) { g_surv_mask = m; }
 static int fake_surv_count(int *what) { if (what) *what = g_surv_what; return g_surv_n; }
@@ -282,6 +289,63 @@ int main(int argc, char **argv) {
     sweep();
     CHECK(g_chestfirst == 0 && CH.mask == bit(19) && learned(id_of(25)) && learned(id_of(50)), "chestfirst 0: Second Chance first, Guard + roll at LV 1");
     cht_unload();
+
+    // ---- (s324 chests2) the shrine chests: GameData Bool "IsTreasureBoxOpen.<decimal Hash>", TOTK_SORA_CHESTSHRINE
+    CHECK(ch_mm3("IsGet.Parasail") == CH_PARASAIL && ch_mm3("abc") == 0xb3dd93fau && ch_mm3("ab") == 0x9bbfd75fu && ch_mm3("a") == 0x3c2569b2u &&
+          ch_mm3("") == 0, "murmur3 vectors (python mm3)");
+    CHECK(ch_open_bool(0x9000) == 0x741f6b5au && ch_open_bool(~0ull) == 0x4e514546u, "IsTreasureBoxOpen.<decimal> hashes (%#x %#x)",
+          ch_open_bool(0x9000), ch_open_bool(~0ull));
+    char chlist2[600];
+    snprintf(chlist2, sizeof chlist2, "%s/chests2.txt", dir);
+    f = fopen(chlist2, "wb");
+    fputs("# TKCH 1: made up, with shrine rows\n# hash\tarea (44 chests)\n", f);
+    for (int i = 0; i < 40; i++) fprintf(f, "%016llx\t%s\n", 0x1000ull + (unsigned)i, i < 30 ? "MainField" : "Sky");
+    for (int j = 0; j < 4; j++) fprintf(f, "%016llx\tSmallDungeon\n", 0x9000ull + (unsigned)j);
+    fclose(f);
+    g_cfg_first = "0", g_cfg_chfile = chlist2;
+    // key off (default): the SmallDungeon rows are left out, no Bool read: today's 40 chests
+    memset(&CH, 0, sizeof CH), CH.fx = 1, CH.fake = -1;
+    SetEnvironmentVariableA(CH_ENV, NULL);
+    g_chestfirst = 0, g_ab_glider = 0, g_seen[0] = 0;
+    cht_init();
+    bind_exe();
+    CHECK(!CH.shrine && CH.n == 40 && CH.n_skip == 4 && CH.n_area == 2 && !CH.bh && logged("40 chests from") &&
+          logged("4 SmallDungeon (shrine) chests in the list left out"), "CHESTSHRINE off: 40 chests, 4 shrine rows left out (n %d skip %d)", CH.n, CH.n_skip);
+    load_slot("slot_11", "test load");
+    g_open = 2, g_sopen = 3, g_fbool = 1, g_bool_calls = 0;
+    sweep();
+    CHECK(CH.last_open == 2 && CH.last_found == 38 && g_bool_calls == 0, "off: Bool64bitKey only (open %d found %d, Bool reads %d)", CH.last_open,
+          CH.last_found, g_bool_calls);
+    cht_unload();
+    // an old list (no shrine rows), key off: no new line
+    g_cfg_chfile = lst, g_seen[0] = 0;
+    memset(&CH, 0, sizeof CH), CH.fx = 1, CH.fake = -1;
+    cht_init();
+    CHECK(CH.n == 40 && !CH.n_skip && !logged("SmallDungeon") && !logged("shrine chests"), "off + an old list: no shrine line");
+    cht_unload();
+    // key on: 44 chests; shrine chests count by their Bool, a field chest with Bool64bitKey 0 but its Bool set counts once
+    g_cfg_chfile = chlist2, g_seen[0] = 0;
+    memset(&CH, 0, sizeof CH), CH.fx = 1, CH.fake = -1;
+    SetEnvironmentVariableA(CH_ENV, NULL);
+    g_cfg_shrine = "1";
+    cht_init();
+    bind_exe();
+    CHECK(CH.shrine && CH.n == 44 && !CH.n_skip && CH.n_area == 3 && CH.bh && CH.bh[40] == ch_open_bool(0x9000) && CH.bh[0] == ch_open_bool(0x1000) &&
+          logged("shrine chests ON") && logged("(4 SmallDungeon rows in the list)"), "CHESTSHRINE on: 44 chests, the Bool hashes");
+    load_slot("slot_12", "test load");
+    g_open = 2, g_sopen = 3, g_fbool = 1, g_bool_calls = 0;
+    sweep();
+    CHECK(CH.last_open == 2 + 3 + 1 && CH.last_found == 38 + 4 && g_bool_calls > 0,
+          "on: 2 field + 3 shrine + 1 by its Bool = 6 open, 42 found (open %d found %d)", CH.last_open, CH.last_found);
+    g_open = 6;   // (0x1005 open in Bool64bitKey AND its Bool: counted once)
+    sweep();
+    CHECK(CH.last_open == 6 + 3, "a chest open in both stores counts once (open %d)", CH.last_open);
+    CHECK(cac_popcount(CH.mask) == cac_rewards_for(9, g_chestfirst), "rewards for 9 chests (%d)", cac_popcount(CH.mask));
+    CH.u32 = NULL;   // an exe without the Bool reader: Bool64bitKey only
+    sweep();
+    CHECK(CH.last_open == 6 && CH.last_found == 38, "no u32 reader: Bool64bitKey only (open %d)", CH.last_open);
+    cht_unload();
+    g_cfg_shrine = NULL, g_cfg_first = NULL, g_cfg_chfile = lst;
 
     // ---- ABIL off: chest abilities off
     memset(&CH, 0, sizeof CH), CH.fx = 1, CH.first = 1, CH.fake = -1;

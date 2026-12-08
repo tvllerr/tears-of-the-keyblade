@@ -45,8 +45,17 @@ and keeps its own from then on.
 - Drive Forms: Valor, Wisdom, Limit, Master, Final, Anti.
 - Donald and Goofy (after the paraglider) with their party Limits; summons Chicken Little, Genie and Peter Pan with
   their Limits; Mickey's rescue in big fights.
-- Updrafts and campfires lift the Glide; hold R1 to dive.
-- Save points at every shrine; chests teach abilities; prize orbs from enemies; each Keyblade with its own effects.
+- Updrafts and campfires lift the Glide; hold R1 to dive; glide into a wall to grab it and climb.
+- Save points at every shrine; chests (shrine chests too) teach abilities; prize orbs from enemies; each Keyblade with
+  its own effects and its own swing-trail length.
+- Link's gear: wear or take off his armor from the KH2 Equipment page; aim his bow with Sora holding it; throw his weapon.
+- The Keyblade bounces off walls with KH2's clank, cuts down trees and breaks signs.
+- Enemy KH2 levels follow how far your story is, as in Legend of Kairi (TotK's own enemy list, read from your game at
+  install).
+- Firelight and weather / indoor light on Sora, feet that stand on slopes, the fast-travel glow, KH2's Game Over,
+  Mickey copying Link's climb / swim pose, Drive Form changes that blend in.
+- Chop logs: a felled tree's log splits into a Bundle of Wood with one Keyblade hit, as in Legend of Kairi.
+- Title logo: the title screen reads Tears of the Keyblade, with the Kingdom Key from your own KINGDOM HEARTS in place of the Master Sword (made by the installer from your own files; set SORA_LOGO = 0 in totk.ini to bring back TotK's logo).
 
 <img src="docs/sora_magic.gif" width="100%" alt="Sora in a Drive Form casting magic from the KH2 Shortcuts menu (Fire, Blizzard, Thunder, Cure)">
 
@@ -62,9 +71,11 @@ L1 + face button magic shortcuts · D-pad command menu · L2 (LT) tap lock-on, h
 Triangle + R1 throw the Keyblade · R1 while falling or gliding: dive · + KH2 pause menu. Full list: README in the zip.
 
 ## Reporting bugs
-Open an [issue](../../issues). Say what you did just before it happened, attach `logs\totk.log` from the Tears folder
-(right after the problem, before playing again), your graphics card + driver version, and a screenshot or clip if it
-looks wrong. Install problems: attach the `build-cache\logs` folder.
+Open an [issue](../../issues). Say what you did just before it happened, then double-click **Make bug report.bat** in
+the Tears folder (right after the problem, before playing again): it puts one zip on your Desktop with the game's and
+the install's logs and your Windows / graphics card / driver details (no saves, no game files, your user name and PC
+name removed). Attach that zip, and a screenshot or clip if it looks wrong. By hand instead: `logs\totk.log`, your
+graphics card + driver version, and for install problems the `build-cache\logs` folder.
 
 ## Credits
 Made by **tvllerr**.

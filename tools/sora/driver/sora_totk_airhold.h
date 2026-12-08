@@ -30,7 +30,7 @@
 //   no ragdoll read in Tears, every enemy counts as "no ragdoll"; a killed enemy is let go at once and dropped after 10
 //   frames, LoK's "no death ragdoll" branch), the exe knobs ahreq / ahsnap / ahrbreq (BotW exe fixes), co-op netreact.
 //
-// Settings (sora_totk_cfg: env, else totk.ini): TOTK_SORA_AIRHOLD=1 (LoK's key `ah`; default 0 = OFF: the hit kinds and
+// Settings (sora_totk_cfg: env, else totk.ini): TOTK_SORA_AIRHOLD=1 (LoK's key `ah`; default 1 = ON since s321; 0 = OFF: the hit kinds and
 // calls are exactly the driver before it, no enemy is moved), and LoK's live keys as start settings TOTK_SORA_<KEY> with
 // LoK's names and defaults: AHLOG 0/1/2, AHHOP, AHBLOW, AHHOPH (cm), AHTHR (cm/frame), AHVMAX (m/s), AHAIR (cm), AHCC,
 // AHSIZE, AHHGAIN, AHCCHIT, AHDEAD, AHTHHOLD (KH frames), AHFORMRISE (%), AHCCHELD, AHFRZ, AHGFL, AHGF54, AHSLV, AHSRAY,

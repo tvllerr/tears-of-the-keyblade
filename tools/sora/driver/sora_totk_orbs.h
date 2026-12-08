@@ -14,7 +14,7 @@
 // What LoK does and Tears does the same (LoK's live keys = Tears' start keys, read once; LoK's compiled defaults kept):
 //   - a kill (LoK sl_kill -> orb_kill; Tears: the levels kill credit, sora_totk_levels.h g_tl_kill_hook) drops the orbs at
 //     the enemy's last listed position (else 1.5 m in front of Sora), pop + gravity + landing at the spawn height (LoK
-//     with no floor ray: the floor = the spawn height; TOTK_SORA_ORB_RAY=1 = LoK's ray, s321), 15 s life + 3 s blink, the magnet (4 m + Draw)
+//     with no floor ray: the floor = the spawn height; TOTK_SORA_ORB_RAY = LoK's ray, s321, ON since s323), 15 s life + 3 s blink, the magnet (4 m + Draw)
 //     from 0.5 s, picked within 0.9 m from 0.35 s, gone beyond 150 m (its Drive paid then).
 //   - counts: LoK's GUESS tiers by the credit row's HP % and flags. Every Tears credit row is HP % 100, flags 0
 //     (sora_totk_hits.h sl_credit: no TotK enemy table), so every kill is tier 0: 2 small Drive orbs, an MP orb with 50 %
@@ -47,7 +47,7 @@
 // `if (!orb_kill(c)) dg_kill(...)` = drive's kill hook skips its instant points when orb_kill_took() says the orbs carry them.
 //
 // Settings (sora_totk_cfg: env, else totk.ini without TOTK_; read once):
-//   TOTK_SORA_ORB=1               the feature (default 0 = OFF: no kill hook, no enemy list read, no lines, exactly as before)
+//   TOTK_SORA_ORB=1               the feature (default 1 = ON; 0 = OFF: no kill hook, no enemy list read, no lines, exactly as before)
 //   TOTK_SORA_ORB_FX=0            invisible orbs (pickups still work)                                     (LoK orbfx)
 //   TOTK_SORA_ORB_MODEL=0         the stand-ins instead of KH2's prize orb                                (LoK orbmodel)
 //   TOTK_SORA_ORB_RSCALE=<%>      the prize orb's size (100)  TOTK_SORA_ORB_SCALE=<%> the stand-ins' (35) (LoK orbrscale / orbscale)
@@ -57,7 +57,7 @@
 //   TOTK_SORA_ORB_HPDROP=1        HP orbs drop (default 0, s131 user: healing = hearts, food, Cure)       (LoK orbhpdrop)
 //   TOTK_SORA_ORB_HP / _MP=<%>    HP / MP orb value scale (100)                                           (LoK orbhp / orbmp)
 //   TOTK_SORA_ORB_LOG=0           no per-drop / pickup lines (default 1)                                  (LoK orblog)
-//   TOTK_SORA_ORB_RAY=1           (s321 share) LoK's floor ray for a falling orb (default 0: the spawn height, as before)
+//   TOTK_SORA_ORB_RAY=0|1         (s321 share) LoK's floor ray for a falling orb (default ORB_RAY_DEFAULT; 0 = the spawn height)
 //   TOTK_SORA_DRAWAB=0, TOTK_SORA_JACKPOT=0   Draw / Jackpot do nothing (default 1)                       (LoK drawab / jackpot)
 //   Test aids (LoK's debug keys, once at the first free-play update): TOTK_SORA_ORB_PT=<n> (orbpt: n orbs of each kind at
 //   Sora's feet), TOTK_SORA_ORB_MUNNYSET=<n> (orbmunnyset). Tears tests only (no LoK twin, no feature): TOTK_SORA_ORB_TEST_MP=<n>
@@ -122,16 +122,22 @@ static void orb_spawn_at(Orb *o, int kind, int big, int amt, const float at[3]) 
 // and ends its fx)
 static Orb *orb_slot_pick(void) { return orbc_slot_pick(ORB.o); }
 // the core's floor (sora_orbs_core.h orbc_floor; LoK: linkpos_raycast 0.6 m above to 0.6 m below the orb).
-// TOTK_SORA_ORB_RAY=1 (default 0; s321 share): LoK's exact rule through the exe's world ray (sora_totk_raycast, s321 rollfix,
+// TOTK_SORA_ORB_RAY (default ORB_RAY_DEFAULT = 1 since s323 env; s321 share): LoK's exact rule through the exe's world ray (sora_totk_raycast, s321 rollfix,
 // LoK's linkpos_raycast signature; g_orb_ray below, set by orbs_init). Off, or an exe without the ray: the floor = the spawn
 // height (the enemy's feet), i.e. LoK's ray answer on flat ground (GUESS: on a slope / a ledge the orb floats or sinks a
 // little; LoK's 2 s fallback alone would let every orb fall through the ground for 2 s and come back metres away), so a
 // falling orb lands at y0 + 0.3 m once it is within 0.35 m of y0, exactly as before s321.
+#ifndef ORB_RAY_DEFAULT
+#define ORB_RAY_DEFAULT 1   // (s323 env, gap audit K3: LoK's ray; ON after its live PASS)
+#endif
 static int (*g_orb_ray)(const float from[3], const float to[3], float hit[3], float normal[3]);
+static unsigned g_orb_rays, g_orb_ray_hits;   // (s323 env) the floor rays cast / hit (the unload line)
 static bool orbc_floor(const Orb *o, float h[3], float n[3]) {
     if (g_orb_ray) {   // LoK: a = 0.6 m above, b = 0.6 m below; 1 = hit (0 no hit, -1 no ray now: LoK's 2 s fallback)
         float a[3] = {o->pos[0], o->pos[1] + 0.6f, o->pos[2]}, b[3] = {o->pos[0], o->pos[1] - 0.6f, o->pos[2]};
-        return g_orb_ray(a, b, h, n) == 1;
+        int got = g_orb_ray(a, b, h, n);
+        g_orb_rays++, g_orb_ray_hits += got == 1;
+        return got == 1;
     }
     h[0] = o->pos[0], h[1] = o->y0, h[2] = o->pos[2];
     n[0] = 0, n[1] = 1, n[2] = 0;
@@ -340,7 +346,8 @@ static void orbs_init(void) {
     ORBX.count = (int (*)(void))(void *)GetProcAddress(exe, "sora_fx_count");
     ORBX.serial = (uint32_t (*)(int))(void *)GetProcAddress(exe, "sora_fx_serial");
     if (!ORBX.alive || !ORBX.move || !ORBX.kill) ORB.fx = 0;   // (an exe without the s320 magic fx calls: invisible orbs)
-    if ((e = sora_totk_cfg("TOTK_SORA_ORB_RAY")) && *e && *e != '0') {   // (s321 share) LoK's floor ray; off = no line, as before
+    e = sora_totk_cfg("TOTK_SORA_ORB_RAY");
+    if (e && *e ? *e != '0' : ORB_RAY_DEFAULT) {   // (s321 share) LoK's floor ray; off = no line, as before
         g_orb_ray = (int (*)(const float *, const float *, float *, float *))(void *)GetProcAddress(exe, "sora_totk_raycast");
         LOG("[orb] floor: %s", g_orb_ray ? "LoK's ray, 0.6 m above to 0.6 m below a falling orb (sora_totk_raycast, TOTK_SORA_ORB_RAY=1)"
                                          : "the spawn height (TOTK_SORA_ORB_RAY=1, but this exe has no sora_totk_raycast)");
@@ -434,6 +441,12 @@ static void orbs_tick(const float p[3], unsigned wf, double t) {
     last_t = t;
     if (dt > 0.05f) dt = 0.05f;  // a pause / load gap: no teleporting
     ORBX.updates++;
+    {   // (s323 env) the floor ray's count on a change, at most every 2 s (the live proof of LoK's ray)
+        static unsigned said_rays;
+        static double said_t = -10;
+        if (ORB.log && g_orb_rays != said_rays && t - said_t >= 2.0)
+            said_rays = g_orb_rays, said_t = t, LOG("[orb] floor rays %u (hit %u: the orbs landed on TotK's ground)", g_orb_rays, g_orb_ray_hits);
+    }
     {  // the enemies' last positions (a kill comes after the actor left the list)
         SoraTotkEnemy es[64];
         int n = sora_totk_enemies(es, 64, 0);
@@ -478,8 +491,9 @@ static void orbs_rest(void) {
 static void orbs_unload(void) {
     if (!ORB.on) return;
     orb_clear();   // (the looping prize orbs would outlive this DLL in the exe's fx slots)
-    LOG("[orb] drops %u, picked HP %d MP %d Drive %d munny %d, out of reach %u, faded %u; munny %d", ORB.drops, ORB.picked[ORB_HP],
-        ORB.picked[ORB_MP], ORB.picked[ORB_DRIVE], ORB.picked[ORB_MUNNY], ORB.gone_far, ORB.expired, ORB.munny);
+    LOG("[orb] drops %u, picked HP %d MP %d Drive %d munny %d, out of reach %u, faded %u; munny %d; floor rays %u (hit %u)", ORB.drops,
+        ORB.picked[ORB_HP], ORB.picked[ORB_MP], ORB.picked[ORB_DRIVE], ORB.picked[ORB_MUNNY], ORB.gone_far, ORB.expired, ORB.munny,
+        g_orb_rays, g_orb_ray_hits);
 }
 // the KH2 menu's Munny row (sora_totk.c fills TcIn from the update, LoK camp_vals): the rupees, or the munny counter
 static void orb_camp_munny(int32_t *munny, bool *ok) {

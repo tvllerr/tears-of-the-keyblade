@@ -17,8 +17,8 @@
 //
 //   TOTK_SORA_HIDE_TOTK_HUD (live: re-read when the settings change; default 1 since the s319 shots)
 //       0 = off (TotK's HUD untouched: no write at all)
-//       1 = hide the hearts + the stamina wheel while KH2's gauge shows (the default)
-//       2 = hide the hearts only
+//       1 = hide the hearts + the stamina wheel while KH2's gauge shows (the s319 default)
+//       2 = hide the hearts only (the default since s323: LoK keeps the stamina wheel, TKHUD_DEFAULT)
 //       <Name_00,Name_00,...> = hide these screens (layout names; tests)
 //   TOTK_SORA_HIDE_TOTK_HUD_LOG=1   log the open screens whenever the set changes (to find a screen's name)
 //
@@ -46,6 +46,13 @@ enum { SM_COUNT = 0x8, SM_SCREENS = 0x10, SCR_LAYOUT = 0x28, SCR_STATE = 0x16e, 
 #define GAUGE_FRESH_NS 250000000ull   // KH2's gauge drawn within this: TotK's hidden (sora_hud_win.c STALE_NS)
 #define GAUGE_FRESH_PRESENTS 4        // ... or within this many presents (a slow frame)
 #define RESCAN_NS 200000000ull
+// (s323 env, gap audit H2; user s322: "stamina wheel = SHOW like LoK") the compiled default of TOTK_SORA_HIDE_TOTK_HUD.
+// Legend of Kairi keeps BotW's stamina wheel on screen with Link hidden (sw-a41 runtime/sora.c g_wheel 1, "set wheel":
+// wheel_tick forces the stamina screen's +0x9e on) and hides only BotW's hearts (g_hearts_hide 1). Tears' mode 2 = hide
+// TotK's hearts only, PlayerStatus3D_00 (the wheel) stays = LoK's look. "1" = the s319 default (hearts + wheel hidden).
+#ifndef TKHUD_DEFAULT
+#define TKHUD_DEFAULT "2"   // (s323 env: flipped after its FULL shot, the wheel beside Sora with KH2's HUD)
+#endif
 
 static int ok(uint64_t a, uint64_t n) { return a >= 0x10000 && a < (1ull << 47) && !(a & 7) && mem_guest_readable(a, n); }
 static uint64_t q(uint64_t a) { return ok(a, 8) ? *(volatile const uint64_t *)(uintptr_t)a : 0; }
@@ -70,7 +77,7 @@ static void key_read(void) {
     if (K.read && v == K.ver) return;
     K.ver = v;
     const char *s = cfg_get("TOTK_SORA_HIDE_TOTK_HUD");
-    if (!s || !*s) s = "1";   // default ON (s319: shots proved hearts + stamina gone, KH2's gauge there, both back off)
+    if (!s || !*s) s = TKHUD_DEFAULT;   // (s319: 1 after its shots; s323 env: 2 = LoK's wheel, see TKHUD_DEFAULT)
     int mode = 0, n = 0;
     char names[MAX_NAMES][40];
     if (s && *s && strcmp(s, "0")) {

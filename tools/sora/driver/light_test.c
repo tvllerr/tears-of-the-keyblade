@@ -45,6 +45,30 @@ int main(void) {
     CHECK(q[15] == 0, "lightsat 100 = 0 (unchanged)");
     lt_block(13, 0, 0, 0, 0, 1, 70, 65, 105, 20, 130, q);
     CHECK(fabsf(q[4] - p[4] * 1.2f) < 1e-5f && fabsf(q[6] - p[6] * 0.8f) < 1e-5f, "lwarm 20: r x1.2, b x0.8");
+    // ---- (s323 env) TotK's weather + indoor -> LoK's rain / snow / indoor (LoK light_weather + light_tick)
+    float ra, sn, ra2, sn2;
+    for (int w = 0; w <= 8; w++) {   // raw 0..8 = BotW's enum: LoK's own mapping, value for value
+        lt_weather(w, 2, &ra, &sn), light_weather(w, &ra2, &sn2);
+        CHECK(ra == ra2 && sn == sn2, "raw %d = LoK light_weather (%.2f %.2f / %.2f %.2f)", w, ra, sn, ra2, sn2);
+    }
+    lt_weather(9, 0, &ra, &sn);
+    CHECK(fabsf(ra - 0.7f) < 1e-6f && sn == 0, "raw 9 (icon Rainy) = LoK rain 2");
+    lt_weather(10, 4, &ra, &sn);
+    CHECK(ra == 0 && fabsf(sn - 0.7f) < 1e-6f, "raw 10 (icon Snowy) = LoK snow 4");
+    lt_weather(-1, -1, &ra, &sn);
+    CHECK(ra == 0 && sn == 0, "no read = dry (LoK !ok)");
+    lt_weather(6, 3, &ra, &sn);
+    CHECK(ra == 1.0f && sn == 0, "thunder storm = full rain");
+    CHECK(lt_indoor(2, 2.0f) == 1 && lt_indoor(2, 1.0f) == 0 && lt_indoor(0, 2.0f) == 0, "indoor = banc read + stage 2");
+    CHECK(lt_ease(0, 1, 0.25f) == 0.25f && lt_ease(1, 0, 0.25f) == 0.75f && lt_ease(0.9f, 1, 0.25f) == 1, "ease: 1 per s, no overshoot");
+    CHECK(lt_cold(4, 20, NAN) && !lt_cold(2, -30, NAN) && lt_cold(2, -5, 0) && !lt_cold(2, 5, 0) && !lt_cold(2, NAN, 0),
+          "cold: Snowy icon (LoK snow), temperature only with COLD_C");
+    float eb[16];
+    lt_block(13, 0, 1.0f, 0, 0, 1, 70, 65, 105, 0, 130, eb);
+    CHECK(lum(eb + 4) < lum(p + 4), "rain: a dimmer sun (%.2f < %.2f)", lum(eb + 4), lum(p + 4));
+    lt_block(13, 0, 0, 0, 1.0f, 1, 70, 65, 105, 0, 130, eb);
+    light_compose(2, 0, 0, 0, 1.0f, 1, 0.70f, 0.65f, r);
+    CHECK(fabsf(eb[0] - r[0]) < 1e-5f && fabsf(eb[1] - r[1]) < 1e-5f, "indoor: the same fixed light at 13:00 and 02:00");
     printf("light_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }
