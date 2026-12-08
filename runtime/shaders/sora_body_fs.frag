@@ -72,13 +72,16 @@ float flame_front(out vec3 sc) {
     float ze0 = 1.0 / gl_FragCoord.w, fa = 0.0;
     for (int i = 0; i < 2; i++) {
         vec4 ff = i == 0 ? u.ff0 : u.ff1;
-        if (ff.w <= 0.0) continue;
+        // (s324 ghostcrash) no `continue` in this loop: with it, NVIDIA's compiler (driver 617.14, nvgpucomp64.dll
+        // +0x3c56354) crashed building the ghost prepass (sora_draw_win.c ghost_pipe, colour write mask 0 = the colour
+        // output is dead). The same test as one nested block: the same result for every pixel.
         vec3 fp = ff.xyz + pc.q.xyz;   // (relative to the actor's feet, as pc.mvp takes)
         vec4 cf = pc.mvp * vec4(fp, 1.0), ct = pc.mvp * vec4(fp + vec3(0.0, ff.w, 0.0), 1.0);
-        if (cf.w <= 0.05 || ct.w <= 0.05 || cf.w > ze0 - 0.15) continue;   // (the flame is not in front of this pixel)
-        vec2 sf = u.ff3.xy + (cf.xy / cf.w * 0.5 + 0.5) * u.ff3.zw, st = u.ff3.xy + (ct.xy / ct.w * 0.5 + 0.5) * u.ff3.zw;
-        float rp = max(length(st - sf), 1.0), dp = length(gl_FragCoord.xy - sf);
-        fa = max(fa, 1.0 - smoothstep(0.7, 1.15, dp / rp));
+        if (ff.w > 0.0 && cf.w > 0.05 && ct.w > 0.05 && cf.w <= ze0 - 0.15) {   // (else the flame is not in front of this pixel)
+            vec2 sf = u.ff3.xy + (cf.xy / cf.w * 0.5 + 0.5) * u.ff3.zw, st = u.ff3.xy + (ct.xy / ct.w * 0.5 + 0.5) * u.ff3.zw;
+            float rp = max(length(st - sf), 1.0), dp = length(gl_FragCoord.xy - sf);
+            fa = max(fa, 1.0 - smoothstep(0.7, 1.15, dp / rp));
+        }
     }
     if (fa <= 0.0) return 0.0;
     vec2 uv = (gl_FragCoord.xy - u.ff3.xy) / max(u.ff3.zw, vec2(1.0));
