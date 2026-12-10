@@ -71,6 +71,23 @@ int main(void) {
     CHECK(kbg_flash_edge(&last, true, false, 1) == 0 && last == -1, "Link's state: no flash, edge reset");
     CHECK(kbg_flash_edge(&last, false, true, 1) == 0 && last == 0, "back from Link's state: no flash on the way back");
 
+    {   // (s324 t013c) LoK kbdfx_from_grip's turn
+        CHECK(KBDFX_ORIENT_DEFAULT == 1, "the turn is ON (s328: the user verified it; = LoK)");
+        float rot[9], up[3] = {0, 2.5f, 0}, flat[3] = {0, 0, 3}, zero[3] = {0, 0, 0};
+        CHECK(kbg_orient_rot(up, 0.7f, 0.7f, rot), "a blade straight up turns");
+        CHECK(fabsf(rot[0]) < 1e-5f && fabsf(rot[3] - 1) < 1e-5f && fabsf(rot[6]) < 1e-5f, "+Y up: model +x = up (%.3f %.3f %.3f)", rot[0], rot[3], rot[6]);
+        CHECK(fabsf(rot[1]) < 1e-5f && fabsf(rot[4]) < 1e-5f && fabsf(rot[7] - 1) < 1e-5f, "near vertical: y = his forward (LoK's reference)");
+        CHECK(kbg_orient_rot(flat, 0.3f, 0.3f, rot), "a level blade turns");
+        CHECK(fabsf(rot[0]) < 1e-5f && fabsf(rot[3]) < 1e-5f && fabsf(rot[6] - 1) < 1e-5f, "+Y ahead in the pose, draw face = the flash's yaw: model +x = model +z");
+        CHECK(fabsf(rot[4] - 1) < 1e-5f, "level: y = world up");
+        float d = rot[0] * rot[2] + rot[3] * rot[5] + rot[6] * rot[8], det = rot[0] * (rot[4] * rot[8] - rot[5] * rot[7]) -
+                  rot[1] * (rot[3] * rot[8] - rot[5] * rot[6]) + rot[2] * (rot[3] * rot[7] - rot[4] * rot[6]);
+        CHECK(fabsf(d) < 1e-5f && fabsf(det - 1) < 1e-4f, "x, y, z square and right-handed (det %.4f)", det);
+        CHECK(kbg_orient_rot(flat, 0.3f + 1.5707963f, 0.3f, rot), "a root yaw of 90 deg");
+        CHECK(fabsf(rot[0] - 1) < 1e-5f && fabsf(rot[6]) < 1e-5f, "the draw's extra 90 deg (root yaw) shows in the model axis: +z -> +x");
+        CHECK(!kbg_orient_rot(zero, 0, 0, rot), "a zero axis = no turn (sora_fx_orient NULL)");
+    }
+
     printf("kbtog_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail != 0;
 }

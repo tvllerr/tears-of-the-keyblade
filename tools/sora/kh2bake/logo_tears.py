@@ -2,7 +2,9 @@
 from the player's OWN files at install time, nothing of it shipped.
 
   python -E -P logo_tears.py <Title archive in> <texture out> <kbexport dir> [--sorabake <exe> --kh2 <dir> --dotnet <dir>]
-                             [--arc <archive out>] [--preview <dir>]
+                             [--load-mask <out> --load-outline <out>] [--arc <archive out>] [--preview <dir>]
+
+(s324 loadlogo) --load-mask / --load-outline: also the loading screen's two logo textures from the same art (logo_load.py).
 
 <Title archive in> = TotK 1.4.3's UI/LayoutArchive/Title.Product.140.Nin_NX_NVN.blarc, already zstd-decoded (the installer's
 logo step does that, tools/sora/installer/logo.py). The title screen (blyt/Title_00) draws its western logo from the texture
@@ -370,21 +372,44 @@ def main(argv=None):
     ap.add_argument("--sorabake")
     ap.add_argument("--kh2")
     ap.add_argument("--dotnet")
-    ap.add_argument("--arc", help="dev: also the archive with the new texture")
-    ap.add_argument("--preview", help="dev: tears_logo.png into this folder")
+    ap.add_argument("--arc", help="dev: also the archive with the new texture(s)")
+    ap.add_argument("--preview", help="dev: tears_logo.png (+ tears_load_mask.png, tears_load_outline.png) into this folder")
+    ap.add_argument("--load-mask", help="(s324 loadlogo) also the loading screen's mask texture bytes (logo_load.py)")
+    ap.add_argument("--load-outline", help="(s324 loadlogo) and its outline texture bytes; both or neither")
     a = ap.parse_args(argv)
+    if bool(a.load_mask) != bool(a.load_outline):
+        ap.error("--load-mask and --load-outline go together")
     kbexport(a.kbdir, a.sorabake, a.kh2, a.dotnet)
     arc = open(a.arc_in, "rb").read()
     sw, out, img, new, cx = build(arc, a.kbdir)
     write(a.tex_out, sw)
+    print("[logo] %s: Tears of the Keyblade logo (sword axis x %.1f) -> %s (%d bytes, sha256 %s)" % (
+        TEX, cx, a.tex_out, len(sw), sha256(sw)))
+    load = None
+    if a.load_mask:
+        # (s324 loadlogo) the loading screen's logo from the same art. Not fatal: the title logo is made; on a failure the
+        # loading screen keeps TotK's logo (the installer sees no files and logs it)
+        try:
+            import logo_load
+            load = logo_load.build(arc, img, new, sword_mask(img))
+        except Exception as e:      # (a texture this tool does not know, a codec failure)
+            print("[logo] the loading-screen logo was not made (%s: %s); the title logo is" % (type(e).__name__, e))
+        else:
+            write(a.load_mask, load["mask"])
+            write(a.load_outline, load["outline"])
+            out = logo_load.patch(out, load)
+            print("[logo] loading screen: %s -> %s, %s -> %s (%d + %d blocks drawn again, sha256 %s / %s)" % (
+                logo_load.MASK[0], a.load_mask, logo_load.OUTLINE[0], a.load_outline, load["stats"][0], load["stats"][1],
+                sha256(load["mask"]), sha256(load["outline"])))
     if a.arc:
         write(a.arc, out)
     if a.preview:
         from PIL import Image
         os.makedirs(a.preview, exist_ok=True)
         Image.fromarray(new, "RGBA").save(os.path.join(a.preview, "tears_logo.png"))
-    print("[logo] %s: Tears of the Keyblade logo (sword axis x %.1f) -> %s (%d bytes, sha256 %s)" % (
-        TEX, cx, a.tex_out, len(sw), sha256(sw)))
+        if load:
+            Image.fromarray(load["mask_img"], "L").save(os.path.join(a.preview, "tears_load_mask.png"))
+            Image.fromarray(load["outline_img"], "RGBA").save(os.path.join(a.preview, "tears_load_outline.png"))
 
 
 if __name__ == "__main__":

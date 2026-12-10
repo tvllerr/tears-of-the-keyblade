@@ -399,6 +399,12 @@ static void kt_hit(LmShot *o, SoraTotkEnemy *e, const float feet[3]) {
     totk_on_hit(e->actor, e->id, dmg, dir, 0, o->atkp);   // (helper flinch: the reaction, as a swing's hit)
 }
 
+// (s325 tcoop05c) the co-op duel: the thrown Keyblade against the duel opponent (LoK s289 kbthrow, sora_limit.h lm_frame ->
+// sora_duel.h du_throw; sora_totk_netfx.h -> sora_totk_netduel.h): true = a hit on the way out (the blade turns back). Single
+// player: never
+#ifndef DU_THROW
+#define DU_THROW(prev, o) ((void)(prev), false)
+#endif
 // LoK lm_frame for the base blade: fly, hit, draw, catch
 static void kt_flight(float kh, const float feet[3]) {
     LmShot *o = &g_kt_shot;
@@ -408,6 +414,7 @@ static void kt_flight(float kh, const float feet[3]) {
     const float *tp = NULL;
     for (int i = 0; i < n && o->target; i++)
         if (es[i].actor == o->target && es[i].id == o->target_id && es[i].life > 0) tp = es[i].pos;
+    float prev[3] = {o->pos[0], o->pos[1], o->pos[2]};   // (s325 tcoop05c, LoK s289 kbthrow: the blade one frame before, a duel hit's "from")
     if (lmc_fly(o, kh, feet, tp, KH_SCALE)) {
         if (o->fx >= 0 && KTX.fx_kill) KTX.fx_kill(o->fx);
         sora_fx_event("limit_catch", o->pos, S.face, KH_SCALE);
@@ -421,6 +428,7 @@ static void kt_flight(float kh, const float feet[3]) {
         kt_hit(o, &es[i], feet);
         lmc_hit_done(o, es[i].actor);   // (the Keyblade turns back at its target)
     }
+    if (o->on && DU_THROW(prev, o)) o->back = true, o->nhit = 0;   // (s325 tcoop05c, LoK s289 duelthrow: the duel opponent; a hit on the way out turns the blade back, as at an enemy target)
     lmc_tail(o, kh);   // (no target reached: back after `out` frames; the spin)
     if (KTX.weapon_at) {   // (the body shown now; a body switch mid-flight puts the old one's blade back)
         int cur = KTX.body ? KTX.body() : 0;

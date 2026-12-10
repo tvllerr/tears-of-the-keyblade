@@ -36,7 +36,7 @@ def hold_run_lock(work):
 
 def load_steps(cfg=None):
     """every step of steps/*.py; (s292) a step with opt=<key> only when cfg[<key>] is true"""
-    steps = {}
+    steps, off = {}, set()
     for f in sorted(glob.glob(os.path.join(sb.HERE, "steps", "*.py"))):
         g = os.path.splitext(os.path.basename(f))[0]
         if g.startswith("_"):
@@ -47,11 +47,18 @@ def load_steps(cfg=None):
         for s in getattr(m, "STEPS", []):
             s.group = s.group or g
             if getattr(s, "opt", None) and not (cfg or {}).get(s.opt):
+                off.add(s.name)
+                continue
+            if getattr(s, "opt_not", None) and (cfg or {}).get(s.opt_not):  # (s328 fxpack)
+                off.add(s.name)
                 continue
             if s.name in steps:
                 raise SystemExit("[sorabuild] step %s defined twice (%s, %s)" % (s.name, steps[s.name].group, g))
             steps[s.name] = s
     for s in steps.values():
+        # (s324 heartless2) a dep on an opt-in step that is OFF is dropped: fx_final / sfx_final wait for the Heartless pack steps
+        # only when config "heartless" is true (off = the same graph as before)
+        s.deps = [d for d in s.deps if d not in off or d in steps]
         for d in s.deps:
             if d not in steps:
                 raise SystemExit("[sorabuild] step %s needs unknown step %s" % (s.name, d))

@@ -66,6 +66,19 @@ static uint16_t *rank = gen_rank;
 static const RtPatchPick *picks = gen_picks;
 static const char *const *probe_names;
 
+#if RT_PATCH_COUNT
+// (Sora in TotK, s325 helper tcoop06) Tears of the Keyblade's co-op start: the soraai set (TOTK_SORA_AI, the enemy-sync
+// brain-off sites, runtime/sora_esync_win.c) is ON by default when the start turns the co-op net on (TOTK_SORA_NET=1, the
+// co-op driver's own switch, read as Legend of Kairi reads SAVAGEWIND_SORA_NET: atoi == 1; tools/sora/driver/sora_totk_net.h).
+// Only the generated default changes: TOTK_SORA_AI set (environment or totk.ini) still decides, so TOTK_SORA_AI=0 stays off,
+// and a start without TOTK_SORA_NET=1 (every single-player start) gets the set's own default 0 as before.
+static int sora_coop_default(const char *env, int def) {
+    if (strcmp(env, "TOTK_SORA_AI")) return def;
+    const char *n = cfg_get("TOTK_SORA_NET");
+    return n && atoi(n) == 1 ? 1 : def;
+}
+#endif
+
 void rt_patches_init(void) {
 #if RT_PATCH_COUNT
     if (!plat_mem_commit(RT_PATCH_PAGE, 0x1000))
@@ -77,7 +90,11 @@ void rt_patches_init(void) {
     for (int i = 0; i < RT_PATCH_COUNT; i++) {
         const char *e = cfg_get(sets[i].env);
         // a set with a row in the settings table takes its default from there; the generated default serves the rest
-        rt_patch_on[i] = (uint8_t)(cfg_meta(sets[i].env) ? cfg_bool(sets[i].env) : e && *e ? strcmp(e, "0") != 0 : sets[i].on);
+        int def = sora_coop_default(sets[i].env, sets[i].on);   // (s325 tcoop06: Tears co-op, above)
+        rt_patch_on[i] = (uint8_t)(cfg_meta(sets[i].env) ? cfg_bool(sets[i].env) : e && *e ? strcmp(e, "0") != 0 : def);
+        if (def != sets[i].on && !(e && *e) && !cfg_meta(sets[i].env))
+            rt_log("patches: %s on by the co-op default (TOTK_SORA_NET=1 and no %s of its own; %s=0 = off)", sets[i].name,
+                   sets[i].env, sets[i].env);
         n += (size_t)snprintf(list + n, sizeof list - n, "%s%s %s", i ? ", " : "", sets[i].name,
                               rt_patch_on[i] ? "on" : "off");
         if (n >= sizeof list) n = sizeof list - 1;

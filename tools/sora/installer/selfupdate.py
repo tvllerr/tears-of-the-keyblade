@@ -13,6 +13,7 @@ import argparse, hashlib, http.client, json, os, re, shutil, subprocess, sys, ti
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brand  # noqa: E402
+import pkgkind  # noqa: E402  (s328 tmpzip: single player / multiplayer, each install takes only the download of its own kind)
 import sigcheck  # noqa: E402
 
 BS = chr(92)   # a backslash, for the Windows paths in messages
@@ -76,9 +77,11 @@ def http_open(url, accept=None):
         raise Fail("Could not reach GitHub. Check your internet connection and try again. (%s)" % getattr(e, "reason", e))
 
 
-def find_newest(api):
+def find_newest(api, multi=False):
     """-> (tag, version, asset, sig asset) of the newest usable release, or None; refusals are printed.
-    Only full releases of the stable channel (no drafts, no pre-releases), only the asset named brand.asset_name(version)."""
+    Only full releases of the stable channel (no drafts, no pre-releases), only the asset named brand.asset_name(version, multi):
+    (s328 tmpzip, LoK twopkg) multi = the install is the multiplayer download: only Tears-of-the-Keyblade-<v>-multiplayer.zip is
+    taken, else only Tears-of-the-Keyblade-<v>.zip (the single-player one)."""
     with http_open(api, "application/vnd.github+json") as r:
         try:
             raw = r.read(MAX_API + 1)
@@ -95,7 +98,7 @@ def find_newest(api):
         ver = tag[1:] if tag[:1] in ("v", "V") else tag
         if not VER_RE.fullmatch(ver):
             continue
-        asset = next((a for a in rel.get("assets") or [] if str(a.get("name", "")) == brand.asset_name(ver)), None)
+        asset = next((a for a in rel.get("assets") or [] if str(a.get("name", "")) == pkgkind.win_asset(ver, multi)), None)
         if not asset:
             continue
         if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(asset.get("digest") or "")):
@@ -257,19 +260,20 @@ def run(a):
     if m.get("release") != brand.APP_ID:
         raise Fail("%s is not a %s folder (no valid manifest.json)." % (root, brand.NAME))
     cur = str(m.get("version", "0"))
+    multi = pkgkind.is_multi(m)      # (s328 tmpzip, LoK twopkg) the kind of THIS install: its updates are of the same kind
     if not os.path.isfile(os.path.join(root, brand.RECORD)):
         raise Fail("%s was never installed here. Run Install %s first." % (brand.NAME, brand.NAME))
     if not a.check:
         cleanup_old(root)
-    best = find_newest(a.api)
+    best = find_newest(a.api, multi)
     if best is None:
-        raise Fail("Could not find any downloadable %s release on GitHub." % brand.NAME)
+        raise Fail("Could not find any downloadable %s%s release on GitHub." % ("multiplayer " if multi else "", brand.NAME))
     tag, ver, asset, sig = best
     if version_tuple(ver) <= version_tuple(cur) and not a.force:
-        print("%s %s is up to date (newest on GitHub: %s)." % (brand.NAME, cur, ver))
+        print("%s %s (%s) is up to date (newest on GitHub: %s)." % (brand.NAME, cur, pkgkind.label(multi), ver))
         return 2
     size = int(asset["size"])
-    print("%s %s is available (you have %s), download size %d MB." % (brand.NAME, ver, cur, size >> 20))
+    print("%s %s (%s) is available (you have %s), download size %d MB." % (brand.NAME, ver, pkgkind.label(multi), cur, size >> 20))
     if a.check:
         return 0
     if not a.yes:
@@ -304,6 +308,10 @@ def run(a):
     if nm.get("release") != brand.APP_ID or nm.get("version") != ver or any(not os.path.isfile(os.path.join(new, p)) for p in need):
         shutil.rmtree(out, ignore_errors=True)
         raise Fail("The downloaded release looks incomplete or is not the version GitHub announced. Nothing was changed.")
+    if pkgkind.is_multi(nm) != multi:     # (s328 tmpzip) a zip of the other kind under this kind's name: never installed
+        shutil.rmtree(out, ignore_errors=True)
+        raise Fail("The download is the %s one, but this install is %s. Nothing was changed." % (
+            pkgkind.label(pkgkind.is_multi(nm)), pkgkind.label(multi)))
     _rm(zpath)
     if a.no_launch:
         print(new)

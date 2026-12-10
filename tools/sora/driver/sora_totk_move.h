@@ -381,6 +381,9 @@ static bool mv_special(void) { return A.special || RO.on || GU.on; }
 // face = MV.face. NULL = nothing (key off)
 static void (*g_mv_special_move)(float move[2], float kh, const float dir[2], float mag, float *face);
 static bool (*g_mv_push)(float move[2], float kh, float face);   // (s323 wall, sora_totk_repel.h: LoK R.push; NULL = nothing)
+// (s325 sephtears, sora_totk_seph.h: KH2 Sephiroth's fire wall pull, LoK linkpos_move) cm per KH frame added to this update's move
+// (world x, z); NULL = nothing (TOTK_SORA_SEPH 0)
+static bool (*g_mv_add)(float add[2]);
 static void move_root(float clock_old) {
     MV.root[0] = MV.root[1] = MV.root[2] = 0;
     g_mv_clock_old = clock_old;   // (s323 growth: Quick Run's hold at the roll's frame 10, LoK qr_tick's clock_old)
@@ -825,6 +828,8 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
         }
         MX.rise(cap);
     }
+    float mv_add[2];
+    if (g_mv_add && kh > 0 && g_mv_add(mv_add)) vx += mvk_ms(mv_add[0] * kh, kh), vz += mvk_ms(mv_add[1] * kh, kh);   // (s325 sephtears)
     MX.set_vel(1, vx, vz);
     MX.set_vel_y(vy_on, vy);
     MX.set_yaw(MV.face);

@@ -68,6 +68,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+// (s325 tcoop05c) the co-op duel's Magnet / Reflect against the duel opponent (LoK s289 duelmagnet / duelreflect, sora_duel.h
+// du_magnet_lock / du_magnet_pull / du_reflect_burst; sora_totk_netfx.h -> sora_totk_netduel.h). Single player: nothing.
+#ifndef DU_MAGNET_LOCK
+#define DU_MAGNET_LOCK(target, p) false
+#endif
+#ifndef DU_MAGNET_PULL
+#define DU_MAGNET_PULL(c, tier, left) ((void)0)
+#endif
+#ifndef DU_REFLECT_BURST
+#define DU_REFLECT_BURST(bt, second, btier, tier, feet, R, H) ((void)0)
+#endif
 
 // ---- tables (LoK sora_magic2.h, same names; tier 0 / 1 / 2 = Lv1 / Lv2 / Lv3)
 static const int MG_MAG_H[3] = {180, 270, 360}, MG_MAG_GROW[3] = {16, 24, 32}, MG_MAG_HOLD[3] = {135, 150, 165}, MG_MAG_R[3] = {250, 500, 800};
@@ -346,6 +357,7 @@ static void mg_magnet_spawn(const float feet[3], float face, uint64_t target, ui
     bool lock = false;
     for (int i = 0; i < n && !lock; i++)
         if (target && es[i].actor == target && es[i].id == target_id && es[i].life > 0) memcpy(p, es[i].pos, sizeof p), lock = true;
+    if (!lock && DU_MAGNET_LOCK(target, p)) lock = true;   // (s325 tcoop05c, LoK s289 duelmagnet: locked on the duel opponent = his feet)
     if (!lock) cast_tip(feet, p);   // KH2: element 1's position = the Keyblade tip (GUESS cast_tip, LoK)
     float h = MG_MAG_H[m->tier] * KH_SCALE, a[3] = {p[0], p[1] + h, p[2]}, b[3] = {p[0], p[1] - h, p[2]}, hit[3], nr[3];
     int r = M2.ray ? M2.ray(a, b, hit, nr) : -1;
@@ -420,6 +432,7 @@ static void mg_magnet_tick(float kh) {
             LOG("[magic] magnet: pulling %s %llx at %.2f %.2f %.2f, %.2f m from the centre, hold radius %.0f cm, swirl %.0f cm/frame", e->name,
                 (unsigned long long)e->actor, e->pos[0], e->pos[1], e->pos[2], sqrtf(dx * dx + dy * dy + dz * dz), pl->hold, pl->swirl);
         }
+        DU_MAGNET_PULL(m->c, T, t_pull_end - m->t);   // (s325 tcoop05c, LoK s289 duelmagnet: the duel opponent, grabbed once a cast: HIT + PULL)
         // one velocity per pulled enemy per update (the exe's lift lapses after 2 updates without a call)
         for (int k = 0; k < MG_PULL_N; k++) {
             MgPull *pl = &m->pull[k];
@@ -533,6 +546,7 @@ static void mg_reflect_burst_hits(MgReflect *r, const float feet[3], bool second
             mg_hit("reflect", SPELL_REFLECT, T, e, feet, MG_REF_POW_A, MG_REF_ROW_A[B], MG_REF_REACT_A[B], MG_REF_KB_A[B], 0, MG_REF_REACT_A[B] == 4 ? HR_F54_LARGE : HR_F54_SMALL);   // (LoK 0x14 / 0x0f)
         }
     }
+    DU_REFLECT_BURST(r->bt, second, B, T, feet, R, H);   // (s325 tcoop05c, LoK s289: the duel opponent, as an enemy: same cylinder, same burst clock)
 }
 static void mg_reflect_tick(float kh, const float feet[3]) {
     MgReflect *r = &MGR;

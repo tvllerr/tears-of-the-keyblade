@@ -189,7 +189,11 @@ uint64_t mem_heap_uncommitted(void);                       // heap bytes set by 
                                                            // (TOTK_HEAP_LAZY): commit the game can still claim
 int mem_guest_readable(uint64_t a, uint64_t n);            // [a, a+n) can be read without a fault: inside a loaded
                                                            // module or the committed heap answered from the layout,
-                                                           // anything else by plat_mem_readable (an OS query)
+                                                           // anything else by plat_mem_readable (an OS query); a
+                                                           // mapped alias range answers "yes" from memory.c's page
+                                                           // table on Windows (TOTK_GUEST_READ_OS: 1 = OS, 2 = both)
+int mem_guest_read_mode(int mode);                         // selftest: sets that mode (0 OS, 1 table, 2 cross-check;
+                                                           // < 0 = unchanged), returns the old one
 
 // ---- short out-of-memory spells (oom.c)
 enum { RT_OOM_COMMIT, RT_OOM_STAGING, RT_OOM_IMAGE, RT_OOM_CHUNK, RT_OOM_SITES };

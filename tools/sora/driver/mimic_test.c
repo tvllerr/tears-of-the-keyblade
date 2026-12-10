@@ -172,6 +172,21 @@ int main(void) {
         CHECK(mimic_verb_class(own[i]) == MC_NONE, "verb %d stays Sora's own", own[i]);
     CHECK(mimic_class_mask("climb,event") == ((1u << MC_CLIMB) | (1u << MC_EVENT)), "class list");
     CHECK(mimic_class_mask("swimx,ride") == (1u << MC_RIDE), "unknown names ignored");
+    // (s328 fix328e, review328e L2) a knockdown = LoK's ragdoll: the Keyblade kept (local draw + wire); every other class = LoK's puppet
+    CHECK(MIMIC_DOWNKB_DEFAULT == 1 && g_mimic_downkb == 1 && mimic_kb_kept(MC_DOWN, 1, false) && !mimic_kb_kept(MC_DOWN, 0, false), "down keeps the Keyblade (key 0 = hidden, as before)");
+    CHECK(!mimic_kb_kept(MC_DOWN, 1, true) && !g_mimic_wpn_busy, "down with Link's weapon in use: the old empty hand (review328f T1)");
+    for (int c = MC_NONE; c < MC_N; c++)
+        if (c != MC_DOWN) CHECK(!mimic_kb_kept(c, 1, false), "class %s hides the Keyblade (LoK puppet)", MC_NAME[c]);
+    // 8. (s328 holdfix) TotK's hold in AS slot 1: s328 selftest m6 "verbs 40 44 ..." (slot 0 Wait, slot 1 Carry)
+    CHECK(mimic_slot_verb(40, 44, true) == 44 && mimic_verb_class(mimic_slot_verb(40, 44, true)) == MC_OTHER, "Wait + slot-1 Carry = other (key on)");
+    CHECK(mimic_slot_verb(1, 44, true) == 44 && mimic_slot_verb(33, 42, true) == 42 && mimic_slot_verb(13, 46, true) == 46,
+          "Walk / Fall / Jump + slot-1 PreLift .. Throw = the slot-1 verb");
+    CHECK(mimic_slot_verb(40, 44, false) == 40 && mimic_slot_verb(1, 43, false) == 1, "key off = slot 0, exactly as before");
+    CHECK(mimic_slot_verb(70, 44, true) == 70 && mimic_slot_verb(97, 44, true) == 97 && mimic_slot_verb(188, 44, true) == 188,
+          "slot 0 with its own class (climb / swim / down) wins over the hold");
+    static const int notheld[] = {-1, 0, 41, 47, 49, 61, 55};   // (none, None, GetAngry, ThrowWeapon, Put, UseSpecialPower, PickUp)
+    for (int i = 0; i < (int)(sizeof notheld / sizeof *notheld); i++)
+        CHECK(mimic_slot_verb(40, notheld[i], true) == 40, "slot-1 verb %d is no hold: slot 0", notheld[i]);
     {   // (s320 drive2; LoK rag_follow_bone / keyblade2_hide) a form's 2nd blade bones ride bone 86 rigidly, then shrink to its palm
         static float pose[252 * 12];
         float *h = pose + MIMIC_KB2_PARENT * 12, old[12];

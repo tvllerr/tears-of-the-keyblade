@@ -58,6 +58,9 @@ typedef void (*TlSlotsFn)(char *loaded, int lcap, unsigned *loads, char *saved, 
                           int pcap);   // = runtime/sora_host_win.c sora_totk_save_slots
 
 #define TL_NC 16
+#ifndef TL_LOAD_HOOK   // (s324 tcoop03: the co-op driver's hook, sora_totk_netfx.h; the single-player driver: nothing)
+#define TL_LOAD_HOOK(slot)
+#endif
 #define TL_ENV "SORA_TOTK_LV_STATE"
 #ifdef TL_HOST_TEST   // (s320 drive: sora_totk_hits.h declares these in the driver; a host test of levels alone has none)
 static void (*g_on_kill)(int pct, int flags);
@@ -268,6 +271,7 @@ typedef struct { int level, n_lines; uint32_t line[2], name; } TlLevelUp;   // =
 #define TL_LVUP_MAG 0x102u
 #define TL_LVUP_DEF 0x103u
 #define TL_LVUP_AP 0x104u
+#define TL_LVUP_DRIVE 0x105u   // (s325 lwtears, LoK s324 seph2 SORA_LVUP_DRIVE) "Drive Gauge Powered Up!" (sys.bar 0xae4, lvup.bin key drv)
 #define TL_LVUP_ABILITY(item) (0x10000u + (uint32_t)(item))   // "<icon><name>!" (the KH2 item's name; a Keyblade too)
 #define TL_LVUP_NAME_SORA 0u
 static void (*g_tl_lvup_fn)(const TlLevelUp *u);   // (tl_bind: the exe's sora_hud_levelup; NULL = no panel)
@@ -485,6 +489,7 @@ static void tl_load_slot(const char *slot, const char *why) {
     tl_set_exp(got ? e : 0, got ? k : 0, w);
     tl_extra_in(got, w);   // (s320 menub: the hooks' fields of the same file)
     for (int i = 0; i < TL_NC; i++) TL.c[i].used = false;
+    TL_LOAD_HOOK(slot);   // (s324 tcoop03: the co-op driver's load reset, LoK sora_levels.h; empty in single player)
 }
 // every update while Link is in the world. A load = the game read a slot's progress.sav, then the world shows the load.
 // (Run s320lv3, a quick load: the reads came while no player update ran, the first update after them had world flag 2

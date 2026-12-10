@@ -27,7 +27,9 @@
 // NOT ported (each one log line at start; questions in recon/s321/S321_HELPER_P1.md):
 //   - (s321 ghost: PORTED, sora_totk_ghost.h ghost_party_member: LoK s87c's water ghost, Link's Cct water surface vs their
 //     feet at Sora's ghost alpha, TOTK_SORA_GHOST + TOTK_SORA_PARTY_WET)
-//   - co-op (pcap / net / pmpdmg): single player only.
+//   - co-op (pcap / net / pmpdmg): single player only. (s324 tcoop02: the CO-OP driver (SORA_TOTK_NET) defines the hooks
+//     PT_PCAP_COMMIT / PT_PCAP_WEAPON (LoK pcap_commit / pcap_weapon at these draw sites) and PT_MP_SCALE (LoK pmpdmg) in
+//     sora_totk_netfx.h; the single-player driver has none of them: they compile to nothing / d unchanged here)
 // (s321 partyfx) PORTED since p1: the stand-ins' own KH2 sparks + swing ribbon (LoK s223 rikufx, sora_pfx.h through the core;
 // TOTK_SORA_PARTY_PFX, LoK "set pfx"): the sparks spawn by name through the exe's sora_fx_find / sora_fx_event (any exe since
 // s321 polish), the ribbon on the exe's party ribbons 2 / 3 (sora_fx_trail_slots / sora_fx_trail_put, s321 partyfx exe; an
@@ -76,6 +78,17 @@
 int sora_sfx_play_at(int id, float gain, const float pos[3]);   // (sora_totk_sfx.c = BotW's sora_sfx.c)
 
 #define PT_EXPORT_(name) (void *)GetProcAddress(GetModuleHandleA(NULL), name)   // (the exe's exports, looked up by name as LoK)
+
+#ifndef PT_PCAP_COMMIT   // (s324 tcoop02: the co-op driver's LoK pcap hooks, sora_totk_netfx.h; single player: nothing)
+#define PT_PCAP_COMMIT(i, chr, pos, face, slot, clock, floor_y, ghost, blend, from_slot, from_clock, w, sh) ((void)0)
+#define PT_PCAP_WEAPON(i, shown) ((void)0)
+#endif
+#ifndef PT_MP_SCALE
+#define PT_MP_SCALE(d) (d)   // (s324 tcoop02: LoK pmpdmg in the co-op driver; single player: the damage unchanged)
+#endif
+#ifndef PT_COOP_ROW   // (s324 tcoop02: LoK s267 "one party member per player" on a Party row pick, co-op driver only)
+#define PT_COOP_ROW(slot, none, c, val, why) ((void)0)
+#endif
 
 // ---- settings + state (Tears)
 #ifndef PT_PFX_DEF
@@ -701,7 +714,10 @@ static void pfx_ribbon(int i, float to_u) {
         else LOG("[party] pfx: exe has %d ribbon slots: stand-in ribbons on %d / %d", nslots, pfx_ribbon_slot(0, nslots), pfx_ribbon_slot(1, nslots));
     }
     int r = pfx_ribbon_slot(i, nslots);
-    if (r < 0 || !ex) { was_on[i] = false; return; }   // (LoK av_ribbon_busy: co-op only, never in Tears)
+#ifndef PFX_RIBBON_BUSY
+#define PFX_RIBBON_BUSY(r) false   // (s324 tcoop01: the co-op driver's sora_totk_netav.h av_ribbon_busy; single player: never)
+#endif
+    if (r < 0 || !ex || PFX_RIBBON_BUSY(r)) { was_on[i] = false; return; }   // (LoK av_ribbon_busy: a shown co-op friend's ribbon wins)
     const PMember *m = &P.m[i];
     int c = g_pchar[i];
     const PfxIds *d = pfx_ids(c);
@@ -740,7 +756,7 @@ static int party_dmg_cb(int i, uint64_t actor, int32_t life, int power, int magi
     } else
         d = sl_kh_apply(c, st, power, why, (int)sizeof why);   // (LoK s109: KH2's own function; KH2 has no party multiplier: no pdmg)
     if (PT.lvlog) LOG("[party] lvdmg %s LV%d %s id %u: %s %d: %s -> %d", PARTY[i].name, lv, e->name, e->id, magic ? "Mag+staff" : "Str+weapon", st, why, d);
-    return d;
+    return PT_MP_SCALE(d);   // (s324 tcoop02: LoK party_mp_scale, x25% while a co-op friend is connected; single player: d)
 }
 static void party_hit_cb(int i, uint64_t actor, int dmg, int f54, int f40, const float at[3], const char *fx, int atkp) {
     (void)f40;   // (BotW's damage flags; LoK's airhold f54 tweak is BotW-only)
@@ -793,7 +809,7 @@ static void party_fx_end_cb(int h, float fade) {
     if (fade > 0 && PFX.fadeout) PFX.fadeout(h, fade);
     else if (PFX.kill) PFX.kill(h);
 }
-static void party_weapon_cb(int i, bool shown) { if (PD.weapon && g_party_id[i] > 0) PD.weapon(g_party_id[i], shown); }
+static void party_weapon_cb(int i, bool shown) { PT_PCAP_WEAPON(i, shown); if (PD.weapon && g_party_id[i] > 0) PD.weapon(g_party_id[i], shown); }
 static const PHooks PARTY_HOOKS = {party_dmg_cb, party_hit_cb, party_heal_cb, party_fx_cb, party_fx_move_cb, party_fx_end_cb,
                                    party_weapon_cb, party_sound_cb};
 
@@ -936,6 +952,7 @@ static int party_swap(int slot, int c, const char *why) {
     g_party_id[slot] = id;
     if (id > 0) PD.shape(id, PARTY[slot].shadow_r, 0, 0, 0);
     if (id > 0 && PD.weapon) PD.weapon(id, true);
+    PT_PCAP_WEAPON(slot, true);   // (LoK s267 review F1: the friend's copy shows the new member's weapon too; co-op driver only)
     if (id > 0 && PD.weapon_at) PD.weapon_at(id, NULL, 0, 0);
     g_pw_on[slot] = false, g_pw_hid[slot] = false, g_pb_cur_ok[slot] = false;
     PS.m[slot].seen = false, PS.m[slot].voice = -1;
@@ -974,6 +991,12 @@ static void party_pick_restore(void) {
             if (g_party_id[s2] > 0 && PD.off) PD.off(g_party_id[s2]);
             LOG("[party] hot reload: slot %d (%s's place) stays empty (Debug Menu None)", s2, s2 ? "Goofy" : "Donald");
         }
+#ifdef SORA_TOTK_NET   // (s324 tcoop02, co-op driver only: LoK s269 F3, the co-op rule's None marks: the room's end gives the slot back)
+    bool au[PARTY_N];
+    party_pick_auto_parse(b, au);
+    for (int s2 = 0; s2 < PARTY_N; s2++)
+        if (au[s2] && g_pslot_off[s2]) g_coop_auto[s2] = true, LOG("[party] hot reload: slot %d's None was made by the co-op rule", s2);
+#endif
     party_pick_persist();
 }
 static void party_all_off(void) {
@@ -1020,12 +1043,14 @@ static int party_row_state(int slot) { return party_slot_off(slot) ? PCH_NONE : 
 static int party_row_set(int slot, int val, const char *why) {
     if (val == PCH_NONE || val < 0) {
         if (!party_none_set(slot, true, why)) return g_pchar[slot];
+        PT_COOP_ROW(slot, true, PCH_NONE, val, why);   // (LoK s267: the player's own None: not given back when the room ends)
         party_pick_persist();
         return PCH_NONE;
     }
     if (party_slot_off(slot) && !party_none_set(slot, false, why)) return PCH_NONE;
     int c = party_swap(slot, val, why);
     LOG("[dbgmenu] party: %s in %s's place (%s)%s", PCH_TAB[c].name, slot ? "Goofy" : "Donald", why, c != val ? " (refused: the [party] line says why)" : "");
+    PT_COOP_ROW(slot, false, c, val, why);   // (LoK s267 co-op: this pick wins, the other row goes None)
     return c;
 }
 static int party_row10_state(void) { return party_row_state(0); }
@@ -1150,11 +1175,18 @@ static void party_draw_member(int i, float to_u) {
     float floor_y = m->kd == KD_AIR ? m->floor_t : m->floor_s;
     PD.shadow(id, floor_y, 0.55f);   // (LoK blob_str(0.55): BotW's time-of-day blob scale; GUESS the base strength)
     ghost_party_member(i, id, m->pos[1]);   // (s321 ghost: LoK s87c's water ghost, sora_totk_ghost.h; TOTK_SORA_GHOST 0 = nothing)
+#ifdef SORA_TOTK_NET   // (s324 tcoop02, co-op driver only: LoK's pcap_commit arguments, the wet ghost + Goofy's flying shield)
+    float pc_sh[5] = {0};
+    bool pc_has_sh = false, pc_wet = WGH.key > 0 && WGH.actor_ghost && gh_party_wet(WGH.pwet, m->pos[1], WGH.surf);
+#endif
     if (PD.weapon_at) {   // (LoK s58: Goofy Bash's shield in flight, spinning with KH2's W_EX030 motion 201; s321 partyfx)
         float wp[3], wy, wt;
         static int spun[PARTY_N];   // (log: the flight frames drawn with the spin this flight)
         static float spun_t[PARTY_N];
         if (pc_bash_shield(i, wp, &wy, &wt)) {
+#ifdef SORA_TOTK_NET
+            memcpy(pc_sh, wp, sizeof wp), pc_sh[3] = wy, pc_sh[4] = wt, pc_has_sh = true;
+#endif
             const float *wb = PT.spin && PD.weapon_at_b ? pwf_sample(i, wt) : NULL;
             if (wb) PD.weapon_at_b(id, wb, g_pwf[i].nb, wp, wy, to_u), spun[i]++, spun_t[i] = wt;
             else PD.weapon_at(id, wp, wy, to_u);   // (SPIN 0 / old exe / no flight bake: rigid, the p1 call)
@@ -1170,7 +1202,7 @@ static void party_draw_member(int i, float to_u) {
     if (PD.weapon) {   // (LoK s218: Riku's Way to the Dawn off on his field slots)
         bool hid = !g_pwfield && party_weapon_field_hidden(i, slot, m->blend >= 0, m->from_slot);
         if (hid != g_pw_hid[i]) {
-            PD.weapon(id, !hid), g_pw_hid[i] = hid;
+            PD.weapon(id, !hid), g_pw_hid[i] = hid, PT_PCAP_WEAPON(i, !hid);   // (LoK s267: the friend's copy hides it too)
             if (P.log) LOG("[party] %s: weapon %s (slot %d%s)", PARTY[i].name, hid ? "hidden: field slot" : "shown", slot, m->blend >= 0 ? ", blending" : "");
         }
     }
@@ -1196,10 +1228,12 @@ static void party_draw_member(int i, float to_u) {
         }
         g_pb_cur_ok[i] = true;
         PD.world(id, g_pb_cur[i], m->pos, m->face, to_u);
+        PT_PCAP_COMMIT(i, g_pchar[i], m->pos, m->face, slot, clock, floor_y, pc_wet, true, m->from_slot, m->from_clock, w, pc_has_sh ? pc_sh : NULL);   // (LoK s267)
         return;
     }
     g_pb_cur_ok[i] = false;
     PD.pose(id, slot, clock, m->pos, m->face, to_u);
+    PT_PCAP_COMMIT(i, g_pchar[i], m->pos, m->face, slot, clock, floor_y, pc_wet, false, 0, 0, 0, pc_has_sh ? pc_sh : NULL);   // (LoK slice 3)
 }
 
 // ---- the world ray (rollfix: sora_totk_raycast, LoK's linkpos_raycast signature)

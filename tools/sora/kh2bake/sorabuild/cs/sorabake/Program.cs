@@ -301,6 +301,13 @@ case "colinfo":  // (s89 anti) OpenKH's ObjectCollision layout (reflection), rea
 case "kbinfo":
     KbInfo();
     break;
+case "kbcutinfo": {   // (s324 buster) kbcutinfo <kh2cut:...>: what the alt entry cuts (verts, groups, atlas, scale, tip), read-only
+    CutKb(args[1], 12, out var cutInfo);
+    Console.WriteLine(cutInfo);
+    break; }
+case "kbpic":   // (s324 buster) kbpic <kh2cut:...> <out.png>: the Equipment picture of a cut weapon, 512x512 RGBA, drawn from the player's KH2
+    KbPic(args[1], args[2]);
+    break;
 case "obj":
     Obj(args[1], args[2], int.Parse(args[3]), int.Parse(args[4]), args[5]);
     break;
@@ -719,6 +726,8 @@ void Model(string outPath) {
     // SORABAKE_KB_ALT / SORABAKE_KB2_ALT = "id=mdlx,..." more blades skinned to the SAME chain bones (same 12-bone
     // skeleton, so pose + motion stay the same); the exe's sora_draw_actor_blade picks which id draws per chain.
     // (s214/s215) a value "ours:<file>.skkb" = our own Keyblade file in the folder SORABAKE_OURS_KB.
+    // (s324 buster) a value "kh2cut:<obj>:<root bone>:<axes>:<scale>" = a weapon CUT out of a KH2 body model (CutKb below: Cloud's
+    // Buster Sword inside N_HB550_BTL), read from the player's KH2 at bake time and added like our own files (rigid on the grip bone).
     int kbId = int.Parse(Env("SORABAKE_KB_ID", "0")), kb2Id = int.Parse(Env("SORABAKE_KB2_ID", "0"));
     if (kbId < 0 || kbId > 63 || kb2Id < 0 || kb2Id > 63) throw new Exception($"SORABAKE_KB_ID {kbId} / SORABAKE_KB2_ID {kb2Id}: not 0..63");
     Add(model, 0, 0, 0);
@@ -747,8 +756,11 @@ void Model(string outPath) {
                     throw new Exception($"{env}: \"{item}\": ours: takes a plain <file>.skkb name");
                 kv[1] = Path.Combine(od, fn);
             }
-            if (kv[1].EndsWith(".skkb", StringComparison.OrdinalIgnoreCase)) {  // (s214) our own Keyblade file, no KH2 data
-                var own = OwnKb.Read(kv[1], nChain);
+            bool cut = kv[1].StartsWith("kh2cut:", StringComparison.Ordinal);  // (s324 buster)
+            if (cut || kv[1].EndsWith(".skkb", StringComparison.OrdinalIgnoreCase)) {  // (s214) our own Keyblade file, no KH2 data
+                string cutInfo = null;
+                var own = cut ? CutKb(kv[1], nChain, out cutInfo) : OwnKb.Read(kv[1], nChain);
+                if (cut) Console.WriteLine($"alt {id}: {cutInfo}");
                 int tbo = images.Count;
                 ownTex[tbo] = own;
                 images.Add(null);  // (a slot: its pixels come from ownTex)
@@ -1840,6 +1852,202 @@ string FormCombo() {
     sb.AppendLine("// (later form levels add Combo Plus at LV4 + LV6: fmlv rows, S64 recon 2 - not in this header)");
     sb.AppendLine($"#define {Form.ToUpperInvariant()}_COMBO_GROUND {g}\n#define {Form.ToUpperInvariant()}_COMBO_AIR {a}\n#define {Form.ToUpperInvariant()}_COMBO_FINISHERS {fin}");
     return sb.ToString();
+}
+
+// ------------------------------------------------------------------------------------------- (s324 buster) kh2cut
+// An alt blade CUT out of a KH2 body model, from the player's KH2 at bake time (nothing of it is shipped): Cloud's Buster Sword is
+// part of his body model N_HB550_BTL (bone 239's subtree, recon/s324/S324_HELPER_BOSSRECON.md C; partybake PARTYBAKE_WROOT cuts
+// it the same way for the party stand-in). Entry: "kh2cut:<obj>:<root bone>:<axes>:<scale>"
+//   obj    a plain object name, found in kh2_sixth, kh2_first, kh2_fifth, kh2_fourth, kh2_third, kh2_second (first hit)
+//   root   the weapon's root bone: every group whose vertices all sit on its subtree is the weapon (a group with only some = error)
+//   axes   the chain's grip bone X Y Z as signed axes of the root bone's frame, e.g. "-x-z-y" = grip X = -root x, Y = -root z,
+//          Z = -root y. VERIFIED s324 (busterprobe): Cloud's blade runs along 239's +x (tip 196.7 cm), width along z, thickness
+//          along y; the Kingdom Key's along bone 2's -x, width y, thickness z; in the two idles (Cloud slot 0, Sora slot 2) the
+//          hands' frames agree (both rigs' hand bones have the same bind axes) and Cloud's blade / flat / width point within ~16 deg
+//          of the Kingdom Key's blade / -thickness / -width, so "-x-z-y" holds the sword the way Cloud holds it.
+//   scale  a number, or "auto" = Sora's height / the model's (P_EX100's top bind bone y / the cut model's): the weapon at its KH2 size
+//          relative to its owner, scaled to Sora (GUESS: height as the hand ratio; Cloud 199.1 cm -> Sora 159.8 = 0.8026).
+// The grip = the root bone's origin on the chain's grip bone (KBCUT_GRIP = 2, the Kingdom Key's grip, as tools/kbreach_gen.py).
+// Every vertex is rigid on the grip bone (bind pose, the subtree's own bones flattened: Cloud's sword bones do not bend).
+// Textures: the ones the cut groups use, stacked into ONE atlas (top to bottom, in index order; PS2 alpha 0x80 = 1 doubled as the
+// KH2 path does), so the blade is one texture and two groups (lit opaque + lit alpha pass) per chain: the two-chain Drive Form
+// bakes sit at 148-153 of the exe's MAX_GROUPS 160. Every cut UV must lie in 0..1 (an atlas cannot wrap): checked.
+const int KBCUT_GRIP = 2;
+string KbCutObj(string name) {
+    if (name.Length == 0 || name.IndexOfAny(new[] { '/', '\\', '.', ':' }) >= 0) throw new Exception($"kh2cut: \"{name}\" is not a plain object name");
+    foreach (var part in new[] { "kh2_sixth", "kh2_first", "kh2_fifth", "kh2_fourth", "kh2_third", "kh2_second" }) {
+        var p = $"{Kh2}/{part}/original/obj/{name}.mdlx";
+        if (File.Exists(p)) return p;
+    }
+    throw new Exception($"kh2cut: {name}.mdlx is not in the KH2 extract {Kh2}");
+}
+OwnKb CutKb(string spec, int nChain, out string info) {
+    var t = spec.Split(':');
+    if (t.Length != 5 || t[0] != "kh2cut") throw new Exception($"{spec}: want kh2cut:<obj>:<root bone>:<axes>:<scale|auto>");
+    string path = KbCutObj(t[1]);
+    if (!int.TryParse(t[2], out int root)) throw new Exception($"{spec}: root bone \"{t[2]}\" is not a number");
+    var ax = new (int src, float sgn)[3];
+    {
+        int k = 0, i = 0; string a = t[3];
+        while (i < a.Length) {
+            float s = 1;
+            if (a[i] == '-' || a[i] == '+') { s = a[i] == '-' ? -1 : 1; i++; }
+            int c = i < a.Length ? "xyz".IndexOf(a[i]) : -1;
+            if (c < 0 || k >= 3) throw new Exception($"{spec}: axes \"{a}\" is not three signed axes like -x-z-y");
+            ax[k++] = (c, s); i++;
+        }
+        if (k != 3 || ax.Select(q => q.src).Distinct().Count() != 3) throw new Exception($"{spec}: axes \"{a}\" must name x, y and z once each");
+    }
+    if (nChain <= KBCUT_GRIP) throw new Exception($"{spec}: the chain has {nChain} bones, the grip is bone {KBCUT_GRIP}");
+    var bar = Bar.Read(new MemoryStream(File.ReadAllBytes(path)));
+    var md = OpenKh.Kh2.Models.ModelSkeletal.Read(bar.First(e => e.Type == Bar.EntryType.Model).Stream);
+    var tex = ModelTexture.Read(bar.First(e => e.Type == Bar.EntryType.ModelTexture).Stream);
+    if (root < 0 || root >= md.Bones.Count) throw new Exception($"{spec}: root bone {root} not in {md.Bones.Count}");
+    var W = BindWorld(md.Bones);
+    float scale;
+    if (t[4] == "auto") {
+        var sw = BindWorld(OpenKh.Kh2.Models.ModelSkeletal.Read(Bar.Read(new MemoryStream(File.ReadAllBytes(ObjFile("P_EX100", "mdlx")))).First(e => e.Type == Bar.EntryType.Model).Stream).Bones);
+        scale = sw.Max(m => m.M42) / W.Max(m => m.M42);
+    } else if (!float.TryParse(t[4], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out scale)) throw new Exception($"{spec}: scale \"{t[4]}\"");
+    if (!(scale > 0.05f && scale < 20)) throw new Exception($"{spec}: scale {scale} out of range");
+    var wset = new HashSet<int> { root };
+    for (bool more = true; more;) {
+        more = false;
+        foreach (var b in md.Bones) if (!wset.Contains(b.Index) && wset.Contains(b.ParentIndex)) { wset.Add(b.Index); more = true; }
+    }
+    System.Numerics.Matrix4x4.Invert(W[root], out var inv);
+    var cutG = new List<int>();
+    for (int gi = 0; gi < md.Groups.Count; gi++) {
+        var vs = md.Groups[gi].Mesh.Vertices;
+        int on = vs.Count(v => v.BPositions.All(bp => wset.Contains(bp.BoneIndex))), any = vs.Count(v => v.BPositions.Any(bp => wset.Contains(bp.BoneIndex)));
+        if (any > on || (on > 0 && on < vs.Count)) throw new Exception($"{spec}: group {gi} is partly on the weapon ({on} of {vs.Count} vertices)");
+        if (on > 0) cutG.Add(gi);
+    }
+    if (cutG.Count == 0) throw new Exception($"{spec}: no group on bone {root}'s subtree");
+    // the atlas
+    var texIds = cutG.Select(g => (int)md.Groups[g].Header.TextureIndex).Distinct().OrderBy(x => x).ToList();
+    if (texIds.Any(x => x >= tex.Images.Count)) throw new Exception($"{spec}: a group uses a texture the model has not got");
+    int aw = texIds.Max(x => tex.Images[x].Size.Width), ah = texIds.Sum(x => tex.Images[x].Size.Height);
+    var atlas = new byte[aw * ah * 4]; var ty0 = new Dictionary<int, int>(); int yy = 0;
+    foreach (var x in texIds) {
+        var im = tex.Images[x]; var px = OpenKh.Imaging.ImageExtensions.ToBgra32(im);
+        int w = im.Size.Width, h = im.Size.Height, amax = 0;
+        for (int i = 3; i < px.Length; i += 4) amax = Math.Max(amax, px[i]);
+        for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) {
+            int s = 4 * (r * w + c), d = 4 * ((yy + r) * aw + c);
+            atlas[d] = px[s + 2]; atlas[d + 1] = px[s + 1]; atlas[d + 2] = px[s];   // BGRA -> RGBA (OwnKb.Tex)
+            atlas[d + 3] = amax <= 0x80 ? (byte)Math.Min(255, px[s + 3] * 2) : px[s + 3];   // (PS2 alpha: 0x80 = 1, as Model())
+        }
+        ty0[x] = yy; yy += h;
+    }
+    var k2 = new OwnKb { Path = spec, W = aw, H = ah, Tex = atlas };
+    var order = new List<uint>(); var gidx = new Dictionary<uint, List<int>>();
+    float tip = 0, pommel = 0, uvBad = 0;
+    foreach (int gi in cutG) {
+        var g = md.Groups[gi]; uint key = (uint)g.Header.AttributesBitfield & 0x40000001u;   // the bits OwnKb keeps: alpha pass, NoLight
+        if (!gidx.ContainsKey(key)) { gidx[key] = new List<int>(); order.Add(key); }
+        var im = tex.Images[(int)g.Header.TextureIndex]; int vb = k2.Verts.Count;
+        foreach (var v in g.Mesh.Vertices) {
+            var acc = System.Numerics.Vector3.Zero;
+            foreach (var bp in v.BPositions) {
+                var p = bp.Position; float w = p.W == 0 ? 1 : p.W;
+                acc += System.Numerics.Vector3.Transform(new System.Numerics.Vector3(p.X, p.Y, p.Z), W[bp.BoneIndex]) * w;
+            }
+            var l = System.Numerics.Vector3.Transform(acc, inv); float[] c = { l.X, l.Y, l.Z };
+            float ox = ax[0].sgn * c[ax[0].src] * scale, oy = ax[1].sgn * c[ax[1].src] * scale, oz = ax[2].sgn * c[ax[2].src] * scale;
+            float u = v.U / 4096f, vv = v.V / 4096f;
+            uvBad = Math.Max(uvBad, Math.Max(Math.Max(-u, u - 1), Math.Max(-vv, vv - 1)));
+            u = Math.Clamp(u, 0, 1); vv = Math.Clamp(vv, 0, 1);
+            k2.Verts.Add((KBCUT_GRIP, ox, oy, oz, u * im.Size.Width / aw, (ty0[(int)g.Header.TextureIndex] + vv * im.Size.Height) / ah));
+            tip = Math.Max(tip, -ox); pommel = Math.Max(pommel, ox);
+        }
+        foreach (var tr in g.Mesh.Triangles) foreach (var i in tr) gidx[key].Add(vb + i);
+    }
+    if (uvBad > 0.01f) throw new Exception($"{spec}: a UV lies {uvBad:F3} outside 0..1 (the atlas cannot wrap)");
+    var all = new List<int>();
+    foreach (var key in order) { k2.Groups.Add((key, all.Count, gidx[key].Count)); all.AddRange(gidx[key]); }
+    k2.Idx = all.ToArray();
+    info = FormattableString.Invariant($"kh2cut {t[1]} bone {root} ({wset.Count} bones): KH2 groups {string.Join(",", cutG)} -> {k2.Groups.Count} groups, ") +
+           FormattableString.Invariant($"{k2.Verts.Count} verts, {k2.Idx.Length / 3} tris, textures {string.Join(",", texIds)} -> atlas {aw}x{ah}, axes {t[3]}, ") +
+           FormattableString.Invariant($"scale {scale:F4}{(t[4] == "auto" ? " (auto: Sora's height / the model's)" : "")}, tip {tip:F1} cm (KH2 {tip / scale:F1}), pommel {pommel:F1} cm, rigid on chain bone {KBCUT_GRIP}");
+    return k2;
+}
+// the Equipment picture: the cut weapon flat-on (view along the grip bone's Z), blade from the lower left to the upper right as KH2's
+// Keyblade pictures, textured + a soft light, 4x4 supersampled, transparent around it; 512x512 RGBA (itempic_bake's cell size).
+void KbPic(string spec, string outPath) {
+    var k = CutKb(spec, 12, out var info);
+    const int N = 512, SS = 4, M = N * SS;
+    float c45 = MathF.Sqrt(0.5f);
+    // screen: blade (-x) -> up-right, width (y) -> up-left; depth = +z toward the viewer
+    (float x, float y) S(float x, float y) => ((-x) * c45 + y * -c45, -((-x) * c45 + y * c45));
+    float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+    foreach (var v in k.Verts) { var s = S(v.x, v.y); x0 = Math.Min(x0, s.x); x1 = Math.Max(x1, s.x); y0 = Math.Min(y0, s.y); y1 = Math.Max(y1, s.y); }
+    float sc = (M - 2 * 28 * SS) / Math.Max(x1 - x0, y1 - y0), ox = (M - (x1 - x0) * sc) / 2 - x0 * sc, oy = (M - (y1 - y0) * sc) / 2 - y0 * sc;
+    var col = new float[M * M * 4]; var zb = new float[M * M];
+    Array.Fill(zb, float.NegativeInfinity);
+    var light = System.Numerics.Vector3.Normalize(new System.Numerics.Vector3(-0.35f, 0.45f, 0.82f));   // grip-frame: from the viewer, a little up-left
+    (float r, float g, float b, float a) Tex(float u, float v) {
+        int tx = Math.Clamp((int)(u * k.W), 0, k.W - 1), ty = Math.Clamp((int)(v * k.H), 0, k.H - 1), o = 4 * (ty * k.W + tx);
+        return (k.Tex[o] / 255f, k.Tex[o + 1] / 255f, k.Tex[o + 2] / 255f, k.Tex[o + 3] / 255f);
+    }
+    for (int pass = 0; pass < 2; pass++)
+        foreach (var g in k.Groups) {
+            if ((int)(g.attr & 1) != pass) continue;
+            for (int q = g.first; q + 2 < g.first + g.n; q += 3) {
+                var a = k.Verts[k.Idx[q]]; var b = k.Verts[k.Idx[q + 1]]; var c = k.Verts[k.Idx[q + 2]];
+                var n = System.Numerics.Vector3.Cross(new System.Numerics.Vector3(b.x - a.x, b.y - a.y, b.z - a.z), new System.Numerics.Vector3(c.x - a.x, c.y - a.y, c.z - a.z));
+                if (n.LengthSquared() < 1e-8f) continue;
+                float sh = 0.45f + 0.55f * Math.Abs(System.Numerics.Vector3.Dot(System.Numerics.Vector3.Normalize(n), light));
+                var pa = S(a.x, a.y); var pb = S(b.x, b.y); var pc = S(c.x, c.y);
+                float ax_ = pa.x * sc + ox, ay_ = pa.y * sc + oy, bx = pb.x * sc + ox, by = pb.y * sc + oy, cx = pc.x * sc + ox, cy = pc.y * sc + oy;
+                float area = (bx - ax_) * (cy - ay_) - (by - ay_) * (cx - ax_);
+                if (Math.Abs(area) < 1e-6f) continue;
+                int ix0 = Math.Max(0, (int)MathF.Floor(Math.Min(ax_, Math.Min(bx, cx)))), ix1 = Math.Min(M - 1, (int)MathF.Ceiling(Math.Max(ax_, Math.Max(bx, cx))));
+                int iy0 = Math.Max(0, (int)MathF.Floor(Math.Min(ay_, Math.Min(by, cy)))), iy1 = Math.Min(M - 1, (int)MathF.Ceiling(Math.Max(ay_, Math.Max(by, cy))));
+                for (int py = iy0; py <= iy1; py++) for (int px = ix0; px <= ix1; px++) {
+                    float fx = px + 0.5f, fy = py + 0.5f;
+                    float w0 = ((bx - fx) * (cy - fy) - (by - fy) * (cx - fx)) / area, w1 = ((cx - fx) * (ay_ - fy) - (cy - fy) * (ax_ - fx)) / area, w2 = 1 - w0 - w1;
+                    if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                    float z = w0 * a.z + w1 * b.z + w2 * c.z; int i = py * M + px;
+                    if (z <= zb[i]) continue;
+                    var tc = Tex(w0 * a.u + w1 * b.u + w2 * c.u, w0 * a.v + w1 * b.v + w2 * c.v);
+                    if (tc.a < 1f / 255) continue;
+                    float al = pass == 0 ? 1 : tc.a;
+                    if (pass == 0) zb[i] = z;
+                    int o = 4 * i;
+                    col[o] = col[o] * (1 - al) + tc.r * sh * al; col[o + 1] = col[o + 1] * (1 - al) + tc.g * sh * al; col[o + 2] = col[o + 2] * (1 - al) + tc.b * sh * al;
+                    col[o + 3] = Math.Max(col[o + 3], pass == 0 ? 1 : al);
+                }
+            }
+        }
+    var rgba = new byte[N * N * 4];
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        float r = 0, g = 0, b = 0, a = 0;
+        for (int sy = 0; sy < SS; sy++) for (int sx = 0; sx < SS; sx++) { int o = 4 * ((y * SS + sy) * M + x * SS + sx); r += col[o] * col[o + 3]; g += col[o + 1] * col[o + 3]; b += col[o + 2] * col[o + 3]; a += col[o + 3]; }
+        int d = 4 * (y * N + x);
+        if (a > 0) { rgba[d] = (byte)Math.Clamp(r / a * 255 + 0.5f, 0, 255); rgba[d + 1] = (byte)Math.Clamp(g / a * 255 + 0.5f, 0, 255); rgba[d + 2] = (byte)Math.Clamp(b / a * 255 + 0.5f, 0, 255); }
+        rgba[d + 3] = (byte)Math.Clamp(a / (SS * SS) * 255 + 0.5f, 0, 255);
+    }
+    WritePngRgba(outPath, N, N, rgba);
+    Console.WriteLine($"{outPath}: {N}x{N} RGBA picture; {info}");
+}
+void WritePngRgba(string path, int w, int h, byte[] rgba) {   // (s324 buster) as WritePng, colour type 6 (RGBA, straight alpha)
+    var raw = new byte[h * (1 + w * 4)];
+    for (int y = 0; y < h; y++) { raw[y * (1 + w * 4)] = 0; Buffer.BlockCopy(rgba, y * w * 4, raw, y * (1 + w * 4) + 1, w * 4); }
+    byte[] z;
+    using (var zs = new MemoryStream()) { using (var d = new System.IO.Compression.ZLibStream(zs, System.IO.Compression.CompressionLevel.Optimal, true)) d.Write(raw, 0, raw.Length); z = zs.ToArray(); }
+    var crcT = new uint[256];
+    for (uint n = 0; n < 256; n++) { uint c = n; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; crcT[n] = c; }
+    uint Crc(byte[] d) { uint c = 0xFFFFFFFFu; foreach (var b in d) c = crcT[(c ^ b) & 0xFF] ^ (c >> 8); return c ^ 0xFFFFFFFFu; }
+    void BE(Stream s, uint v) { s.WriteByte((byte)(v >> 24)); s.WriteByte((byte)(v >> 16)); s.WriteByte((byte)(v >> 8)); s.WriteByte((byte)v); }
+    void Chunk(Stream s, string type, byte[] data) {
+        var td = Encoding.ASCII.GetBytes(type).Concat(data).ToArray();
+        BE(s, (uint)data.Length); s.Write(td, 0, td.Length); BE(s, Crc(td));
+    }
+    using var f = File.Create(path);
+    f.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, 0, 8);
+    var ihdr = new MemoryStream(); BE(ihdr, (uint)w); BE(ihdr, (uint)h); ihdr.Write(new byte[] { 8, 6, 0, 0, 0 }, 0, 5);
+    Chunk(f, "IHDR", ihdr.ToArray()); Chunk(f, "IDAT", z); Chunk(f, "IEND", Array.Empty<byte>());
 }
 
 record Key(float t, float v, int type, float l, float r);

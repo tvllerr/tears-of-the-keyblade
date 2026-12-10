@@ -49,6 +49,11 @@
 //
 // Host test: tools/sora/hosttest/sora_items_test.c (SORA_IT_HOST: the pure part, an in-memory pouch).
 #pragma once
+// (s325 tcoop05c) the co-op duel's "Duel" text over page 2's slot 2 while a one-row text page leaves it in view (LoK s289 duelmenu,
+// sora_meals.h sub_text_rows -> dum_top_text; sora_totk_netfx.h -> sora_totk_netduelmenu.h). Single player: nothing added
+#ifndef DUM_TOP_TEXT
+#define DUM_TOP_TEXT(q, n, cap, ns) (n)
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -60,6 +65,9 @@
 #endif
 #else
 #define IT_LOG(...) LOG(__VA_ARGS__)
+#endif
+#ifndef DU_NO_ITEMS
+#define DU_NO_ITEMS() false   // (s325 tcoop05b: no items in a co-op duel, LoK du_no_items, sora_totk_netfx.h; single player: never)
 #endif
 
 // ---- the KH2 items: LoK's own rules (s321 share5: sw-a41 runtime/sora_items_core.h through -I $SORA_BOTW_SRC/runtime, as
@@ -230,6 +238,7 @@ static void it_sub_tick(uint64_t *press) {
         *press &= ~MG_A;
         // (LoK s93 review: no use at 0 life; the menu is dead for 8 KH frames after a use)
         int life = g_it_life ? g_it_life() : 1;
+        if (DU_NO_ITEMS()) { MG_SFX("error"); return; }   // (s325 tcoop05b: LoK sora_meals.h || du_no_items(), its log in netduel.h)
         if (M.dead > 0 || life == 0 || IT.cursor < 0 || IT.cursor >= IT.n || IT.pending >= 0) {
             MG_SFX("error"), IT_LOG("items: use refused (%s)", life == 0 ? "Link has 0 life" : "the menu is dead after a use");
             return;
@@ -704,6 +713,7 @@ static void it_page(SoraHudPage *pg) {
             for (int q = q0; q < o.n; q++)
                 for (int c = 0; c < 4; c++) g_it_lok[q].col[c] = col;
         }
+        o.n = DUM_TOP_TEXT(g_it_lok, o.n, 256, ns);   // (s325 tcoop05c, LoK sub_text_rows' dum_top_text: page 2's "Duel" while one row leaves slot 2 in view)
         n = o.n;
         for (int i = 0; i < n; i++) tc_quad_from_lok(&g_it_tq[i], &g_it_lok[i]);
         if (!g_it_text_shown) {

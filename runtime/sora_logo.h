@@ -15,6 +15,12 @@
 // touched: anything else (another game version, a mod's logo) keeps its own.
 // Switch read at start: TOTK_SORA_LOGO=1 on, 0 off, unset = SORA_LOGO_DEFAULT. TOTK_SORA_LOGO_TEX=<file> in place of
 // <folder of romfs-index.bin>/SORA_LOGO_FILE. Off, the file missing or the wrong size: exactly TotK's logo (logged).
+// (s324 loadlogo) The loading screen's logo too, as Legend of Kairi swaps BotW's (sw-a41 fs.c logo_tex_patch, Logo2D_00^d,
+// s135): blyt/LoadingFade_00 draws the western logo from SORA_LOGO_LOAD_MASK_TEX (its gauge fill) over
+// SORA_LOGO_LOAD_OUTLINE_TEX (the logo in black over a white glow), both on the title logo's texel grid, in the same two
+// archives. The setup bakes both (tools/sora/kh2bake/logo_load.py, from the new title logo); the sub-switch
+// TOTK_SORA_LOGO_LOAD (1 on, 0 off, unset = SORA_LOGO_LOAD_DEFAULT; only while TOTK_SORA_LOGO is on) copies them. Off, or
+// either file missing or the wrong size: the loading screen keeps TotK's logo (logged), the title logo is as before.
 // Pure (no Win32, no game): host test tools/sora/hosttest/sora_logo_test.c.
 #pragma once
 
@@ -33,11 +39,37 @@
 #define SORA_LOGO_FMT 0x2D06u                                  // ASTC 4x4 sRGB
 #define SORA_LOGO_SIZE 172032u                                 // its swizzled bytes (block height 8)
 
-// 1 when the logo is wanted: TOTK_SORA_LOGO "0" = off, any other non-empty value = on, unset or "" = the compiled default.
-static inline int sora_logo_want(const char *setting) {
-    if (!setting || !setting[0]) return SORA_LOGO_DEFAULT;
+#ifndef SORA_LOGO_LOAD_DEFAULT
+#define SORA_LOGO_LOAD_DEFAULT 1   // (s324 loadlogo) ON: live loading-screen check PASS 2026-12-07 (S324_HELPER_LOADLOGO.md)
+#endif
+#define SORA_LOGO_LOAD_MASK_FILE "sora-data/logo/tears_load_mask.bin"         // = tools/sora/installer/logo.py LOAD_OUT
+#define SORA_LOGO_LOAD_MASK_TEX "Logo_EN_S_00^s"                              // TotK 1.4.3: the loading logo's mask
+#define SORA_LOGO_LOAD_MASK_FMT 0x1D01u                                       // BC4
+#define SORA_LOGO_LOAD_MASK_SIZE 90112u                                       // its swizzled bytes (block height 8)
+#define SORA_LOGO_LOAD_OUTLINE_FILE "sora-data/logo/tears_load_outline.bin"
+#define SORA_LOGO_LOAD_OUTLINE_TEX "Logo_EN_S_Outline^w"                      // the loading logo's outline + glow
+#define SORA_LOGO_LOAD_OUTLINE_SIZE 172032u                                   // ASTC 4x4 sRGB (SORA_LOGO_FMT), block height 8
+
+// The textures this file can replace (the same 330 x 297 grid): the title logo, the loading logo's mask and outline.
+typedef struct { const char *tex, *file; uint32_t w, h, fmt, size; } sora_logo_part;
+enum { SORA_LOGO_TITLE, SORA_LOGO_LOAD_MASK, SORA_LOGO_LOAD_OUTLINE, SORA_LOGO_PARTS };
+static const sora_logo_part sora_logo_parts[SORA_LOGO_PARTS] = {
+    {SORA_LOGO_TEX, SORA_LOGO_FILE, SORA_LOGO_W, SORA_LOGO_H, SORA_LOGO_FMT, SORA_LOGO_SIZE},
+    {SORA_LOGO_LOAD_MASK_TEX, SORA_LOGO_LOAD_MASK_FILE, SORA_LOGO_W, SORA_LOGO_H, SORA_LOGO_LOAD_MASK_FMT, SORA_LOGO_LOAD_MASK_SIZE},
+    {SORA_LOGO_LOAD_OUTLINE_TEX, SORA_LOGO_LOAD_OUTLINE_FILE, SORA_LOGO_W, SORA_LOGO_H, SORA_LOGO_FMT, SORA_LOGO_LOAD_OUTLINE_SIZE},
+};
+
+// A switch's setting: "0" = off, any other non-empty value = on, unset or "" = dflt.
+static inline int sora_logo_switch(const char *setting, int dflt) {
+    if (!setting || !setting[0]) return dflt;
     return !(setting[0] == '0' && setting[1] == 0);
 }
+
+// 1 when the logo is wanted: TOTK_SORA_LOGO "0" = off, any other non-empty value = on, unset or "" = the compiled default.
+static inline int sora_logo_want(const char *setting) { return sora_logo_switch(setting, SORA_LOGO_DEFAULT); }
+
+// (s324 loadlogo) 1 when the loading screen's logo is wanted too: TOTK_SORA_LOGO_LOAD, same rule, SORA_LOGO_LOAD_DEFAULT.
+static inline int sora_logo_load_want(const char *setting) { return sora_logo_switch(setting, SORA_LOGO_LOAD_DEFAULT); }
 
 static inline uint16_t sora_logo_u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static inline uint32_t sora_logo_u32(const uint8_t *p) { return (uint32_t)sora_logo_u16(p) | (uint32_t)sora_logo_u16(p + 2) << 16; }
@@ -91,20 +123,46 @@ static inline long long sora_logo_bntx_find(const uint8_t *b, size_t n, const ch
     return -1;
 }
 
-// The logo into an unpacked layout archive: tex (SORA_LOGO_SIZE bytes) over SORA_LOGO_TEX of timg/__Combined.bntx.
-// 1 patched, 0 no such texture here, -1 there but not as expected (left alone).
-static inline int sora_logo_patch(uint8_t *arc, size_t n, const uint8_t *tex) {
+// Where part (sora_logo_parts[part])'s texture data starts in an unpacked layout archive (from the archive's start, > 0),
+// 0 no such texture here (or no such part), -1 there but not as expected.
+static inline long long sora_logo_part_at(const uint8_t *arc, size_t n, int part) {
+    if (part < 0 || part >= SORA_LOGO_PARTS) return 0;
+    const sora_logo_part *p = &sora_logo_parts[part];
     size_t s, e;
     if (!sora_logo_sarc_find(arc, n, "timg/__Combined.bntx", &s, &e)) return 0;
-    long long off = sora_logo_bntx_find(arc + s, e - s, SORA_LOGO_TEX, SORA_LOGO_W, SORA_LOGO_H, SORA_LOGO_FMT, SORA_LOGO_SIZE);
+    long long off = sora_logo_bntx_find(arc + s, e - s, p->tex, p->w, p->h, p->fmt, p->size);
     if (off == -1) return 0;
     if (off < 0) return -1;
-    memcpy(arc + s + (size_t)off, tex, SORA_LOGO_SIZE);
+    return (long long)s + off;
+}
+
+// One part (sora_logo_parts[part]) into an unpacked layout archive: tex (its size bytes) over its texture of
+// timg/__Combined.bntx. 1 patched, 0 no such texture here, -1 there but not as expected (left alone).
+static inline int sora_logo_patch_part(uint8_t *arc, size_t n, int part, const uint8_t *tex) {
+    long long at = sora_logo_part_at(arc, n, part);
+    if (at <= 0) return (int)at;
+    memcpy(arc + (size_t)at, tex, sora_logo_parts[part].size);
     return 1;
 }
 
-// The host side (runtime/sora_logo.c), called by runtime/romfs.c sora_logo_overlay at start: sora_logo_init (the switch,
-// the file, one log line; 1 when the logo is on and its file read), then sora_logo_build for each layout archive (in: its
+// (s324 loadlogo) The loading screen's two parts together: both patched (1), or neither (0 / -1 as for the first that is not
+// there as expected), so a layout archive never gets a new mask with TotK's outline or the other way round.
+static inline int sora_logo_patch_load(uint8_t *arc, size_t n, const uint8_t *mask, const uint8_t *outline) {
+    long long m = sora_logo_part_at(arc, n, SORA_LOGO_LOAD_MASK), o = sora_logo_part_at(arc, n, SORA_LOGO_LOAD_OUTLINE);
+    if (m <= 0 || o <= 0) return (int)(m <= 0 ? m : o);
+    memcpy(arc + (size_t)m, mask, SORA_LOGO_LOAD_MASK_SIZE);
+    memcpy(arc + (size_t)o, outline, SORA_LOGO_LOAD_OUTLINE_SIZE);
+    return 1;
+}
+
+// The title logo into an unpacked layout archive: tex (SORA_LOGO_SIZE bytes) over SORA_LOGO_TEX of timg/__Combined.bntx.
+// 1 patched, 0 no such texture here, -1 there but not as expected (left alone).
+static inline int sora_logo_patch(uint8_t *arc, size_t n, const uint8_t *tex) {
+    return sora_logo_patch_part(arc, n, SORA_LOGO_TITLE, tex);
+}
+
+// The host side (runtime/sora_logo.c), called by runtime/romfs.c sora_logo_overlay at start: sora_logo_init (the switches,
+// the files, a log line each; 1 when the logo is on and any of its files read), then sora_logo_build for each layout archive (in: its
 // packed bytes as served, zsdic: Pack/ZsDic.pack.zs as served; *out malloc'd: the archive with the logo, packed with the
 // same dictionary; 1 made, 0 not: logged). Not in the host test.
 int sora_logo_init(const char *index_dir);

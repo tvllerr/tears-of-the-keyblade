@@ -18,9 +18,10 @@
 // Tears' differences (all GUESS-free: the same calls on Tears' state): S.special = A.special (SP_REPEL below), S.swing =
 // A.swing, S.hit = A.hit, S.d74 = A.d74, ACT_AIR(S.act) = A.air, play() = the combo's cut (S.motion / S.clock / S.mot,
 // a new swing, frame-0 sounds); the push only while the KH2 movement servo drives (sora_totk_move.h, LoK's section 5 =
-// Tears' g_mv_push hook in the grounded step: TotK's body is not Sora's to push otherwise). Not ported: LoK's logchop
-// (BotW's felled logs: Tears has no world objects yet, gap audit F rows) and the breakables / trees / barrels / switches
-// that LoK hits before the repel (same).
+// Tears' g_mv_push hook in the grounded step: TotK's body is not Sora's to push otherwise). The breakables / trees / log
+// chop / barrels / switches that LoK hits before the repel = sora_totk_world.h through sora_totk_hits.h g_hit_world, called
+// before g_hit_repel (s323 / s324 worldobj). (s324 t013) LoK's logchop_at (a repel contact on a felled trunk = a chop, no repel,
+// sw-a41 sora.c:1559) = sora_totk_world.h wo_logchop_at, right after the enemy-shell test (TOTK_SORA_LOGCHOP_AT; off = false).
 // Motions VERIFIED in D:/SoraBotW/data/sora_motion.bin (s323): 41 -> slot 164 (60 frames), 43 -> slot 172 (40 frames)
 // (LoK "TODO verify" answered: both baked). mot_of() also asks the draw bake (sora_pose.bin): logged at init.
 // Keys (start-time env, read at the driver's init; a hot reload reads them again; LoK's live keys, LoK's defaults ON):
@@ -122,6 +123,7 @@ static bool repel_try(const SoraTotkHit *c, const float prev[6], const float now
         if (!(RP.enemy_contacts++ % 20)) LOG("[repel] blade ray hit an enemy body at %.2f %.2f %.2f: no repel", RP.rc.pos[0], RP.rc.pos[1], RP.rc.pos[2]);
         return false;
     }
+    if (wo_logchop_at(c, RP.rc.pos, now)) return false;   // (s324 t013, LoK :1559: the blade met a felled log: chopped, no repel)
     bool air = A.air;
     int from = S.motion, slot = S.mot ? S.mot->slot : -1, blade = c->window >= 32;
     float fclock = S.clock;

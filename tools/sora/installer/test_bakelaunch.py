@@ -173,7 +173,13 @@ def make_kh2(kh2, tk, work):
           "sora_bonus": [{"reward": 3, "item1": ids[1], "item2": 0}],
           "sora_base": [{}] * 4 + [{"start_items": [ids[2]]}]}
     fakes.write(os.path.join(work, "levels", "kh2_sora_levels.json"), json.dumps(lv))
-    return {"kb": len(alts) + len(kb_bake.OURS), "abil": len(ab_ids), "items": len(items_bake.ROWS), "params": params_bake.FILES}
+    # (s324 bustertears) a kh2cut row (Legend of Kairi's Buster Sword): its tip comes from the kit's sorabake kbcutinfo; no KH2 tool
+    # runs in this test, so its output line stands in (kh2bake.KBCUT_SELFTEST, as the kh2pick done marker stands in for kh2pick)
+    cuts = [v for _a, m, v in kb_bake.alts(os.path.join(tk, "sorabuild", "ours", "kb", "alt_main.txt")) if v and v.startswith(kb_bake.KH2CUT)]
+    fakes.write(os.path.join(work, "kbcut", "selftest_kbcutinfo.txt"), "".join(
+        "%s kh2cut made-up: 2 groups, tip 150.0 cm (KH2 150.0), pommel 20.0 cm\n" % v for v in cuts))
+    return {"kb": len(alts) + len(kb_bake.OURS) + len(cuts), "cuts": len(cuts), "abil": len(ab_ids), "items": len(items_bake.ROWS),
+            "params": params_bake.FILES}
 
 
 # ------------------------------------------------------------------ the zip layout's imports
@@ -298,6 +304,8 @@ def test_launch(base):
     kb = J("keyblades/kh2_keyblades.json")["keyblades"]
     assert len(kb) == fx["kb"] and kb[0]["model"] == "W_EX010", len(kb)
     assert kb[0]["name"] == "Fake Blade b" and kb[0]["reach"] == [[0, 20, 10], [0, 40, 11]], kb[0]
+    cut = [r for r in kb if r["model"].startswith("kh2cut:")]
+    assert len(cut) == fx["cuts"] and all(r["tip"] == 150 and r["id"] == 0x7e05 and r["str"] == 6 for r in cut), cut   # (s324)
     ab = J("abilities/kh2_abilities.json")
     assert len(ab["abilities"]) >= 26 and ab["abilities"][0]["lvup"][0] == 2 and len(ab["kb_abilities"]) == 8, ab["_meta"]
     it = J("items/kh2_items.json")["items"]

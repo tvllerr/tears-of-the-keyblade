@@ -365,10 +365,47 @@ static int g_sk_trace;              // (TOTK_SORA_TEST_SEEK_TRACE=1: a line ever
 #define SK_STICK_READS 6   // (the game reads the pad ~2x per update: lapses ~3 updates after the driver stops)
 #define SK_PRESS_READS 4   // (a tap: sora_input.h, 4 reads for a press the game takes)
 
+// (s324 t013b, TEST AID) TOTK_SORA_TEST_SEEK_TBOX=1: the target = the nearest treasure chest (exe sora_totk_tbox_near, the
+// read chestanim uses), so a run walks Link to a chest and taps TOTK_SORA_TEST_SEEK_BTN at it (1 = Switch A = TotK's open).
+// Life 1 = never a kill: it ends by the give-up / fight timer. Unset = exactly as before.
+// TOTK_SORA_TEST_SEEK_TBOX_AT=x,y,z: only the chest within 3 m of that point (from a romfs Banc read); while the nearest
+// chest is another one (or that one is not loaded yet) the target is that point itself, same id, so the walk goes on.
+static float (*g_sk_tbox)(float *, char *, int);
+static bool g_sk_tbox_at_on, g_sk_climb;
+static float g_sk_tbox_at[3];
+static int sk_tbox_list(SoraTotkEnemy *l, int max, float radius) {
+    char tn[48] = "";
+    float tp[3] = {0, 0, 0}, d = g_sk_tbox ? g_sk_tbox(tp, tn, sizeof tn) : -1;
+    if (max >= 1 && g_sk_tbox_at_on) {
+        float dx = tp[0] - g_sk_tbox_at[0], dy = tp[1] - g_sk_tbox_at[1], dz = tp[2] - g_sk_tbox_at[2];
+        if (!(d >= 0 && dx * dx + dy * dy + dz * dz <= 9.0f)) {
+            memcpy(tp, g_sk_tbox_at, sizeof tp), d = 0;
+            snprintf(tn, sizeof tn, "TBox (the TBOX_AT point)");
+        }
+    }
+    if (max < 1 || !(d >= 0 && d <= radius)) return 0;
+    memset(l, 0, sizeof *l);
+    l->actor = 1, l->id = 1, l->state = 4, l->dist = d, l->life = 1, l->max_life = 1;
+    memcpy(l->pos, tp, sizeof l->pos);
+    snprintf(l->name, sizeof l->name, "%s", tn);
+    return 1;
+}
+
 static void seek_init(void) {
     sk_defaults(&SK);
     const char *e = sora_totk_cfg("TOTK_SORA_TEST_SEEK");
     if (!(e && *e == '1')) return;   // (off: nothing looked up, nothing logged)
+    if ((e = sora_totk_cfg("TOTK_SORA_TEST_SEEK_TBOX")) && *e == '1') {
+        g_sk_tbox = (float (*)(float *, char *, int))(void *)GetProcAddress(GetModuleHandleW(NULL), "sora_totk_tbox_near");
+        if (g_sk_tbox) g_sk_list = sk_tbox_list;
+        if ((e = sora_totk_cfg("TOTK_SORA_TEST_SEEK_TBOX_AT")) && *e)
+            g_sk_tbox_at_on = sscanf(e, "%f,%f,%f", &g_sk_tbox_at[0], &g_sk_tbox_at[1], &g_sk_tbox_at[2]) == 3;
+        LOG("seek: TEST AID target = the nearest treasure chest (TOTK_SORA_TEST_SEEK_TBOX=1): exe sora_totk_tbox_near %s%s",
+            g_sk_tbox ? "found" : "MISSING: enemies as before", g_sk_tbox_at_on ? ", only the chest at TOTK_SORA_TEST_SEEK_TBOX_AT" : "");
+    }
+    if ((e = sora_totk_cfg("TOTK_SORA_TEST_SEEK_MAXDY")) && *e) SK.max_dy = (float)atof(e);
+    // (s324 t013b) TOTK_SORA_TEST_SEEK_CLIMB=1: a climb is not a block (Link keeps pushing up a ledge instead of letting go)
+    if ((e = sora_totk_cfg("TOTK_SORA_TEST_SEEK_CLIMB")) && *e) g_sk_climb = *e == '1';
     if ((e = sora_totk_cfg("TOTK_SORA_TEST_SEEK_SWING")) && *e) SK.swing = *e == '1';
     if ((e = sora_totk_cfg("TOTK_SORA_TEST_SEEK_MAX")) && *e) SK.max = atoi(e) > 0 ? atoi(e) : 1;
     if ((e = sora_totk_cfg("TOTK_SORA_TEST_SEEK_STOP")) && *e) SK.stop_r = (float)atof(e), SK.leave_r = SK.stop_r + 0.5f;
@@ -422,6 +459,7 @@ static void seek_tick(const float p[3], unsigned wf, double t, bool sora_shown, 
     in.t = t, in.ok = wf == 0 && sora_shown, in.hs = V.hs, in.swinging = A.special != SP_NONE;
     in.busy = in.swinging || HU.on || verb_hurt(verb) || (g_pad_ok && (g_pad.blocked & PAD_LSTICK));
     in.climbing = verb_phase(verb) == PH_CLIMB;
+    if (g_sk_climb && in.climbing) in.climbing = false, in.hs = in.hs < 1.0f ? 1.0f : in.hs;   // (TOTK_SORA_TEST_SEEK_CLIMB=1)
     memcpy(in.link, p, sizeof in.link);
     if (!sora_totk_link_face(&in.face)) in.face = S.face;
     double eye[3], tg[3];

@@ -24,7 +24,9 @@
 
 #include <stdint.h>
 
-#define SORA_ATTACH_SLOTS 8
+// (s328 holdshow) 8 -> 12: slots 0..4 are taken (gear 0, padhip 1, bow 2..4); the held items (sora_totk_holdshow.h) ask
+// for 5..9 = TotK's 5 held materials (s328 probe: one actor each). An older exe refuses slots past its count (attach = 0).
+#define SORA_ATTACH_SLOTS 12
 // flags
 #define SORA_ATTACH_SHOW 1   // its model is drawn even while Link is hidden (sora_host_win.c hide_link_frame leaves it shown)
 #define SORA_ATTACH_KEEP 2   // leave it where the game puts it (bone / off unused): with SHOW = Link's own gear drawn in its own place

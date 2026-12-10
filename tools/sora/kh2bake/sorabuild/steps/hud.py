@@ -15,7 +15,9 @@ _SRC = ("hudbake.csproj", "Program.cs")
 
 def _env(ctx):
     # (s182) font widths = fontinfo.bar "sys"; icon widths = work/sounds/kh2_hud.json (mined from the KH2 exe by sounds_mine/sounds_build)
-    return {"SORABUILD_KH2": ctx.kh2, "SORABUILD_HUDJSON": os.path.join(ctx.sndroot(), "kh2_hud.json")}
+    # (s324 buster) SORABUILD_KBCUT_DIR = where step kbcut_pics (bakes) drew the kh2cut Keyblades' Equipment pictures (itempic_bake)
+    return {"SORABUILD_KH2": ctx.kh2, "SORABUILD_HUDJSON": os.path.join(ctx.sndroot(), "kh2_hud.json"),
+            "SORABUILD_KBCUT_DIR": os.path.join(ctx.work, "kbcut")}
 
 
 def _hudbake(ctx):
@@ -98,6 +100,6 @@ STEPS = [
     Step("hud_roxface", _pyb("roxface_bake.py", "hud/roxface.bin"), outputs=["hud/roxface.bin"]),
     Step("hud_mkface", _pyb("mkface_bake.py", "hud/mkface.bin"), outputs=["hud/mkface.bin"]),
     Step("hud_sumface", _pyb("sumface_bake.py", "hud/sumface.bin"), outputs=["hud/sumface.bin"]),
-    Step("hud_itempic", _pyb("itempic_bake.py", "hud/itempic.bin"), outputs=["hud/itempic.bin"]),
+    Step("hud_itempic", _pyb("itempic_bake.py", "hud/itempic.bin"), outputs=["hud/itempic.bin"], deps=["kbcut_pics"]),  # (s324 buster)
 ]
 STEPS[0].stale = _stale

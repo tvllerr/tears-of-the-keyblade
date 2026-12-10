@@ -554,6 +554,84 @@ static void check_memory(void) {
     printf("memory: heap, physical memory, stack move, QueryMemory, GetInfo: %s\n", failures > before ? "FAIL" : "ok");
 }
 
+#ifdef _WIN32
+// (s328 tscanfix) mem_guest_readable's alias page table (memory.c GR_TABLE) gives the OS's answer (plat_mem_readable) for
+// every probe: unmapped and mapped pages, 1-byte and page-straddling ranges, n == 0, the region's edges, a partial unmap,
+// a frozen region, a moved stack's source while moved and after; then the cross-check mode (2) on a page the table
+// cannot know about (made PROT_NONE behind memory.c's back) returns the OS's "no" and logs it.
+#define GR_PROBE(x, n, want)                                                                                          \
+    CHECK(mem_guest_readable((x), (n)) == (want) && plat_mem_readable((x), (n)) == (want),                           \
+          "guest readable %s +%#llx (alias +%#llx): table %d, OS %d, want %d", #x, (unsigned long long)(n),           \
+          (unsigned long long)((x) - g->alias.base), mem_guest_readable((x), (n)), plat_mem_readable((x), (n)), (want))
+static void check_guest_readable(void) {
+    const RtGuestLayout *g = mem_layout();
+    int before = failures, old = mem_guest_read_mode(1);
+    uint64_t A = g->alias.base, E = g->alias.base + g->alias.size;
+    uint64_t a = A + 0x400000;   // 2 MiB aligned, clear of check_memory's pages
+    GR_PROBE(a, 1, 0);           // nothing mapped: a 1-byte probe (n / PAGE == 0) must not count zero pages
+    GR_PROBE(a + 0xff8, 16, 0);
+    CHECK(mem_map_physical(a, 0x4000) == 0, "MapPhysicalMemory 16 KiB");
+    GR_PROBE(a, 1, 1);
+    GR_PROBE(a + 0xfff, 1, 1);
+    GR_PROBE(a + 0xff8, 16, 1);
+    GR_PROBE(a, 0x4000, 1);
+    GR_PROBE(a + 0x3ff8, 16, 0);   // crosses into an unmapped page
+    GR_PROBE(a + 0x4000, 1, 0);
+    CHECK(mem_guest_readable(a, 0) == plat_mem_readable(a, 0) && mem_guest_readable(a + 0x4000, 0) == plat_mem_readable(a + 0x4000, 0),
+          "guest readable n == 0 differs from the OS");
+    CHECK(mem_unmap_physical(a + 0x1000, 0x1000) == 0, "UnmapPhysicalMemory of one page in the middle");
+    GR_PROBE(a, 0x4000, 0);
+    GR_PROBE(a + 0x1800, 1, 0);
+    GR_PROBE(a + 0xff8, 16, 0);
+    GR_PROBE(a + 0x2000, 8, 1);
+    GR_PROBE(a, 0x1000, 1);
+    // a moved stack's source is PROT_NONE while moved (the table still has its pages)
+    uint64_t stack = g->stack.base + 0x200000;
+    CHECK(mem_map(stack, a + 0x2000, 0x2000) == 0, "MapMemory alias -> stack");
+    GR_PROBE(a + 0x2000, 8, 0);
+    GR_PROBE(a + 0x3ff0, 16, 0);
+    GR_PROBE(a, 8, 1);
+    CHECK(mem_unmap(stack, a + 0x2000, 0x2000) == 0, "UnmapMemory stack -> alias");
+    GR_PROBE(a + 0x2000, 8, 1);
+    GR_PROBE(a + 0x3ff0, 16, 1);
+    CHECK(mem_unmap_physical(a, 0x4000) == 0, "UnmapPhysicalMemory 16 KiB");
+    GR_PROBE(a, 1, 0);
+    GR_PROBE(a + 0x2000, 8, 0);
+    // the region's edges: a range not wholly inside asks the OS
+    CHECK(mem_map_physical(A, 0x1000) == 0 && mem_map_physical(E - 0x1000, 0x1000) == 0, "MapPhysicalMemory at both ends");
+    GR_PROBE(A, 0x1000, 1);
+    GR_PROBE(E - 0x1000, 0x1000, 1);   // ends exactly at the region's end
+    GR_PROBE(E - 8, 8, 1);
+    CHECK(mem_guest_readable(A - 8, 16) == plat_mem_readable(A - 8, 16), "guest readable across the alias start differs from the OS");
+    CHECK(mem_guest_readable(E - 8, 16) == plat_mem_readable(E - 8, 16), "guest readable across the alias end differs from the OS");
+    CHECK(mem_unmap_physical(A, 0x1000) == 0 && mem_unmap_physical(E - 0x1000, 0x1000) == 0, "UnmapPhysicalMemory at both ends");
+    GR_PROBE(A, 1, 0);
+    GR_PROBE(E - 8, 8, 0);
+    // a frozen (read-only) region stays readable
+    CHECK(mem_map_physical(a, 0x200000) == 0, "MapPhysicalMemory 2 MiB");
+    CHECK(mem_freeze(a) && mem_frozen(a), "mem_freeze of a mapped 2 MiB alias region");
+    GR_PROBE(a + 0x1234, 64, 1);
+    GR_PROBE(a, 0x200000, 1);
+    mem_thaw(a, 0x200000);
+    // cross-check mode: a page the table thinks mapped but the OS has PROT_NONE (no real path does this; plugin_init's
+    // and the moved stacks' cases are covered above) -> mode 1 says yes, mode 2 asks the OS and says no
+    CHECK(plat_mem_protect(a + 0x10000, 0x1000, PLAT_PROT_NONE), "plat_mem_protect NONE");
+    CHECK(mem_guest_readable(a + 0x10000, 8) == 1, "table mode does not answer from the table");
+    mem_guest_read_mode(2);
+    CHECK(mem_guest_readable(a + 0x10000, 8) == 0, "cross-check mode returns the table's yes, not the OS's no");
+    GR_PROBE(a + 0x11000, 8, 1);
+    mem_guest_read_mode(0);
+    CHECK(mem_guest_readable(a + 0x10000, 8) == 0 && mem_guest_readable(a + 0x11000, 8) == 1, "OS mode differs from the OS");
+    mem_guest_read_mode(1);
+    CHECK(plat_mem_protect(a + 0x10000, 0x1000, PLAT_PROT_RW), "plat_mem_protect RW");
+    CHECK(mem_unmap_physical(a, 0x200000) == 0, "UnmapPhysicalMemory 2 MiB");
+    GR_PROBE(a + 0x1234, 64, 0);
+    mem_guest_read_mode(old);
+    printf("memory: guest readable from the alias page table: %s\n", failures > before ? "FAIL" : "ok");
+}
+#undef GR_PROBE
+#endif
+
 static int selftest(void) {
     static RtModule mods[MAX_MODULES];
     int n = rt_linked_modules(mods, MAX_MODULES);
@@ -588,6 +666,9 @@ static int selftest(void) {
     mem_kernel_free(k1, 0x200);
     CHECK(mem_kernel_alloc(0x200, 16) == k1, "a freed kernel-region block is not reused");
     check_memory();
+#ifdef _WIN32
+    check_guest_readable();
+#endif
 
     float used, total, proc;
     plat_mem_info(&used, &total, &proc);

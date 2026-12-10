@@ -248,6 +248,16 @@ static float lockcam_step(TgtCam *c, const TgtCamParams *P, int u1, int u2, floa
     return a > 1 ? 1 : a < -1 ? -1 : a;
 }
 
+// (s324 t013c lockpt, pure) LoK's lockpt_icon test (sora.c :2779): TotK's lock-on point a[] is used for the icon only
+// when it is a real point (no NaN: TotK's own getter refuses NaN) within TGT_LOCKPT_MAX_M of the enemy's feet
+// (LoK LOCKPT_MAX_U 30); otherwise the old placement (the origin + 1 m).
+#define TGT_LOCKPT_MAX_M 30.0f
+static bool tgt_lockpt_ok(const float a[3], const float feet[3]) {
+    if (a[0] != a[0] || a[1] != a[1] || a[2] != a[2]) return false;
+    float dx = a[0] - feet[0], dy = a[1] - feet[1], dz = a[2] - feet[2];
+    return dx * dx + dy * dy + dz * dz <= TGT_LOCKPT_MAX_M * TGT_LOCKPT_MAX_M;
+}
+
 #ifndef SORA_TGT_HOST
 // =================================================================== the driver glue (game calls)
 // (sora_world.h's sora_totk_lock_target prototype is the exe's side: looked up by name below, never linked)
@@ -268,6 +278,12 @@ static TgtFace g_tf;
 static int g_tgt_flick_state, g_tgt_swing_seen;
 static bool g_tgt_window;          // a turn_to_lock window ran last update
 static unsigned g_tgt_totk_fl = ~0u;   // (log) TotK's lock flags as last seen
+// (s331 tfps fix 1) TOTK_SORA_TGT_TOTKLOG_EVERY=N (N > 1): the log-only read of TotK's own lock in tgt_pre (LoK's route) runs
+// every Nth update only; unset / 0 / 1 = every update, as before. A flag that flips on and off inside N updates is then never
+// logged (the "TotK's own lock flags" line is left out of the key off / on compare). g_tgt_totklog_use = in force this update
+// (sora_totk.c sets it from sora_totk_perf.h's A/B windows; 1 = every update).
+static int g_tgt_totklog_every = 1, g_tgt_totklog_use = 1;
+static unsigned g_tgt_totklog_tick, g_tgt_totklog_reads;   // updates through the site with N > 1; reads made (the [tperf] line)
 static uint64_t g_tgt_totk_actor;
 static float g_tgt_face_before;     // (log) the facing at the swing's start
 static unsigned g_tgt_picks, g_tgt_turns;   // (summary) swings that had a target, swings turned
@@ -282,7 +298,21 @@ static TgtHudTargetFn g_tgt_hudtgt;
 static TgtHudEnemyFn g_tgt_hudenemy;
 // (s322 magic2, sora_totk_magic2.h: Scan, LoK pab_gauge_max; NULL = as before) the locked enemy's gauge max, 0 = hidden
 static int32_t (*g_tgt_gauge_hook)(uint64_t actor, uint32_t id, int32_t lmax);
+// (s324 dttears: sora_totk_heartless.h with TOTK_SORA_BOSS=1, LoK sora.c hl_boss_gauge: a KH2 boss out = its HP bars on the enemy
+// gauge, locked on or not; NULL / false = the locked enemy's, as before)
+static bool (*g_tgt_boss_gauge)(float out[2]);
 static int g_tgt_lockcam = 1;
+// (s324 t013c lockpt) LoK's lockpt (sora.c :2766, default 1 there since s288): the lock-on icon at the enemy's own
+// attention point instead of the origin + 1 m. TotK's lock-on marker (UIAttentionLockOnScreen, main+0x2136efc) projects
+// FUN main+0x2ac008(comp, 2, &p) with comp = [[actor+0x228]+0xe0] (main+0x1952678): kind 2 = the vec3 at comp+0x2c,
+// refused when NaN (then the marker uses actor+0x2b4) (VERIFIED static, Ghidra TotK 1.4.3; recon/s324/S324_HELPER_T013C.md).
+// TOTK_SORA_LOCKPT=0|1 (default TGT_LOCKPT_DEFAULT): 1 = the icon at that point (TotK's marker point, no CursorOffsetY:
+// TotK's marker adds none in code), 0 = exactly the old placement. Read with sora_totk_mem_read (an older exe: old place).
+#ifndef TGT_LOCKPT_DEFAULT
+#define TGT_LOCKPT_DEFAULT 1   // (s328: ON, the user verified the lock-on icon in his s327 play-test; s324 t013c had it OFF)
+#endif
+static int g_tgt_lockpt = TGT_LOCKPT_DEFAULT;
+static int (*g_tgt_rd)(uint64_t a, void *out, uint32_t n);
 static float g_tgt_iconr = 600;   // sora.c g_icon_range (s47 user: the icon showed only up close at 300)
 static TgtCamParams g_tgt_cp = {2.5f, 4, 1.0f, 3, true};
 static TgtCam g_tgt_lc;
@@ -320,6 +350,9 @@ static void tgt_init(void) {
     if ((e = getenv("TOTK_SORA_FGAIN")) && *e) g_tgt_cp.fgain = strtof(e, NULL) / 10;
     if ((e = getenv("TOTK_SORA_ICONR")) && *e) g_tgt_iconr = strtof(e, NULL);
     if ((e = getenv("TOTK_SORA_TURNFORM")) && *e) g_tgt_turnform = *e != '0';   // (s322 lokgaps: LoK's per-body turn_to_lock table)
+    if ((e = getenv("TOTK_SORA_LOCKPT")) && *e) g_tgt_lockpt = *e != '0';   // (s324 t013c: LoK's lockpt, TotK's marker point)
+    if ((e = getenv("TOTK_SORA_TGT_TOTKLOG_EVERY")) && *e) g_tgt_totklog_every = atoi(e) > 1 ? atoi(e) : 1;   // (s331 tfps fix 1)
+    g_tgt_totklog_use = g_tgt_totklog_every;
     if (!(g_tgt_cp.gain > 0)) g_tgt_cp.gain = 2.5f;
     if (!g_tgt_on) return;
     if (!g_combo_on) { LOG("target: off (the combo is off)"); g_tgt_on = 0; return; }
@@ -337,6 +370,12 @@ static void tgt_init(void) {
             g_tgt_hudtgt ? "ON" : "off (no sora_hud_target in this exe)", g_tgt_iconr, g_tgt_hudenemy ? "ON" : "off (no sora_hud_enemy in this exe)");
     }
     zlb_init(TGT_LOK);   // (s320 zlback: ZL to TotK during Link's abilities / shield moves, sora_totk_zlback.h)
+    if (TGT_LOK) {   // (s324 t013c lockpt) one line at the start: where the icon goes
+        g_tgt_rd = (int (*)(uint64_t, void *, uint32_t))(void *)GetProcAddress(GetModuleHandleA(NULL), "sora_totk_mem_read");
+        LOG("target: lockpt %d (TOTK_SORA_LOCKPT): %s", g_tgt_lockpt, !g_tgt_lockpt ? "the icon at the enemy's origin + 1 m (as before)"
+            : g_tgt_rd ? "the icon at TotK's own lock-on point ([[actor+0x228]+0xe0]+0x2c, Legend of Kairi's lockpt)"
+                       : "no sora_totk_mem_read in this exe: the old placement");
+    }
     char out[160];
     int n = 0;
     static const int extra[] = {152, 154};   // A301 / A303: the target entries' own motions (Type 2)
@@ -374,6 +413,9 @@ static const KhPtya *tgt_select(uint32_t bits, bool air) {
 
 // the enemy list as KH2 targets: TotK metres -> KH2 cm; the part = the body cylinder (hits.h enemy_body: the
 // default 0.5 x 1.6 m, BotW's table by name), its centre half the height above the enemy's feet
+// (s324 hltears, sora_totk_heartless.h with TOTK_SORA_HEARTLESS=1; NULL = as before) LoK hl_targets: more targets after the
+// TotK enemies (out / their gauge max mx, at most max); returns how many
+static int (*g_tgt_extra)(const float p[3], Target *out, int32_t *mx, int max);
 static int targets_build(const float p[3]) {
     SoraTotkEnemy es[TGT_MAX];
     int n = sora_totk_enemies(es, TGT_MAX, TGT_RADIUS_M), m = 0;
@@ -400,6 +442,7 @@ static int targets_build(const float p[3]) {
         }
         g_tg_max[m - 1] = es[i].max_life;   // (s320 lockon: the enemy gauge's max)
     }
+    if (g_tgt_extra && m < TGT_MAX) m += g_tgt_extra(p, g_tg + m, g_tg_max + m, TGT_MAX - m);   // (s324 hltears: the KH2 Heartless)
     return m;
 }
 
@@ -487,12 +530,34 @@ static void tgt_lockcam(const float p[3], float dt) {
     }
     last_rx = g_tgt_cam_rx;
 }
+// (s324 t013c lockpt) feet[] = the old placement's point (origin + 1 m): replaced by TotK's lock-on point when tgt_lockpt_ok
+static void tgt_lockpt(uint64_t actor, float io[3]) {
+    uint64_t comps = 0, comp = 0;
+    float a[3], feet[3] = {io[0], io[1] - 1.0f, io[2]};
+    if (!g_tgt_rd(actor + 0x228, &comps, 8) || !comps || !g_tgt_rd(comps + 0xe0, &comp, 8) || !comp || !g_tgt_rd(comp + 0x2c, a, 12))
+        return;
+    if (!tgt_lockpt_ok(a, feet)) return;
+    static uint64_t last_actor;
+    static double last_t;
+    double now = sora_totk_world_s();
+    if (g_tgt_log && (actor != last_actor || now - last_t > 2.0))   // (LoK's: one line per new target, then every 2 s)
+    {
+        last_actor = actor, last_t = now;
+        float org[3] = {0, 0, 0};   // (the log only: the actor's own position actor+0x2b4, TotK's marker fallback)
+        bool og = g_tgt_rd(actor + 0x2b4, org, 12);
+        if (!og) org[0] = feet[0], org[1] = feet[1], org[2] = feet[2];
+        LOG("target: lockpt %llx (%s): TotK's lock-on point %+.2f %+.2f %+.2f m from the actor's position%s (the old icon: +1.00 m up)",
+            (unsigned long long)actor, tgt_name(actor), a[0] - org[0], a[1] - org[1], a[2] - org[2], og ? "" : " (estimated)");
+    }
+    io[0] = a[0], io[1] = a[1], io[2] = a[2];
+}
 static void tgt_hud_feed(const float p[3], float link_face) {
     const Target *lk = g_tl.actor ? target_of(g_tg, g_ntg, g_tl.actor) : NULL;
     // (s65) no aim target within 300: the icon alone may still show one out to g_icon_range (yellow, not aimed at)
     if (!lk && g_tgt_iconr > KH_AUTO_RANGE) lk = target_auto(g_tg, g_ntg, g_tf.own ? g_tf.face : link_face, g_tgt_iconr);
     float lc[3] = {0, 0, 0};   // the enemy's origin (its centre minus half the hit height) + 1 m (sora.c, lockpt 0)
     if (lk) lc[0] = p[0] + lk->d[0] * 0.01f, lc[1] = p[1] - (lk->dy + lk->height) * 0.01f + 1.0f, lc[2] = p[2] + lk->d[1] * 0.01f;
+    if (lk && g_tgt_lockpt && g_tgt_rd) tgt_lockpt(lk->actor, lc);   // (s324 t013c: LoK's lockpt; 0 = the line above alone)
     int kind = !lk ? 0 : g_tl.locked && lk->actor == g_tl.actor ? 2 : 1;
     if (g_tgt_hudtgt) g_tgt_hudtgt(kind, lc);
     static int said_kind;
@@ -514,7 +579,9 @@ static void tgt_hud_feed(const float p[3], float link_face) {
         lmax = gm > 0 ? gm : seen[i].max;
         if (g_tgt_gauge_hook) lmax = g_tgt_gauge_hook(lk->actor, lk->id, lmax);   // (s322 magic2: LoK scangate)
     }
-    if (g_tgt_hudenemy) g_tgt_hudenemy(lmax > 0 ? (float)lk->life : 0, (float)lmax);
+    float hb[2];
+    if (g_tgt_hudenemy && g_tgt_boss_gauge && g_tgt_boss_gauge(hb)) g_tgt_hudenemy(hb[0], hb[1]);   // (s324 dttears, LoK boss1)
+    else if (g_tgt_hudenemy) g_tgt_hudenemy(lmax > 0 ? (float)lk->life : 0, (float)lmax);
 }
 
 // before combo_tick: the list, the lock block, Sora's facing (link_face = Link's yaw this update; returns the facing)
@@ -540,7 +607,8 @@ static float tgt_pre(const float p[3], float kh, float link_face, bool moving) {
     bool tchanged = lock_auto_tick(&g_tl, g_tg, g_ntg, kh, g_tgt_window, link_face);
     if (TGT_LOK && locked_before_auto && !g_tl.locked) sora_sfx_event("lock_off", 1);   // (target gone / out of range: sora.c lock_release)
     if (TGT_LOK) {   // (s320 lockon) the camera, the right stick x, the icon + gauge
-        if (g_tgt_lockfn) {   // (log only: TotK's own lock must stay off, ZL is Sora's)
+        if (g_tgt_lockfn && (g_tgt_totklog_use <= 1 || g_tgt_totklog_tick++ % (unsigned)g_tgt_totklog_use == 0)) {   // (log only: TotK's own lock must stay off, ZL is Sora's; s331 tfps fix 1: every Nth update with the key)
+            g_tgt_totklog_reads++;
             uint64_t ta = 0;
             uint32_t tid = 0;
             unsigned tfl = 0;

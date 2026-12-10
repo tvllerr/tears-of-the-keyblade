@@ -1324,3 +1324,23 @@ site sorattach main 245b54 3d800a80 3d800a80 94e268f3   # str q0, [x20, #0x20]; 
 # keep their numbers. ON by default since s324 (TOTK_SORA_WO_FULL=1 turns it on).
 set sorafull TOTK_SORA_WO_FULL   1
 site sorafull main 41bb88 394ff129 94db10e2   # ldrb w9, [x9, #0x3fc] -> bl page+0xf10 (w9 = the byte, bits 0..1 cleared for Sora's target)
+
+# Sora in TotK co-op enemy sync, brain off (s324 helper tcoop03c, runtime/sora_esync_win.c, page +0xe00 / +0xe10 / +0xe20;
+# D:/SoraBotW/recon/s324/S324_HELPER_TCOOP03C.md). The AI component calc main+0x443b08 (x0 -> x19 = the AI component
+# [[actor+0x228]+0x158], owner at +0x18) runs the root ainb graph only while +0x74 is 0 (the game sets it non-zero on the
+# frames it skips the root), then the brain-verb layers main+0x44ff30, then graphs 6 / 7 of [comp+0x1e0] while its count
+# is above 6 / 7. The sites keep each load / call for every actor and change it only for a co-op puppet the driver named
+# (sora_totk_ai_set): +0x74 read as 1 (root skipped), the count at most 6, the brain-verb call skipped. x30 is dead at
+# all three (saved in the prologue), no flags are live (cbz / cmp follow). OFF by default (co-op only: TOTK_SORA_AI=1).
+# At the end of the table, so the sets before it keep their numbers.
+set soraai   TOTK_SORA_AI        0
+site soraai main 443b18 b9407408 94da70ba   # ldr w8, [x0, #0x74] -> bl page+0xe00 (w8 = the word, 1 for a puppet)
+site soraai main 443b38 940030fe 94da70ba   # bl main+0x44ff30 -> bl page+0xe20 (the call, skipped for a mode-3 puppet)
+site soraai main 443b40 b9400109 94da70b4   # ldr w9, [x8] -> bl page+0xe10 (w9 = the count, at most 6 for a mode-2 puppet)
+site soraai main 450078 94007b57 94da3f6e   # (s324 tcoop03d) bl main+0x46edd4 -> bl page+0xe30 (the BSA sequence player, skipped for a mode-4 puppet)
+# (s325 tcoop03f) ExecuteActionVerb main+0x50ad74's "the layer already ran a verb this frame" test (ldrb w8, [x19, #0x7c];
+# tbnz w8, #1 -> return 3): the hook (page +0xe40, runtime/sora_esync_win.c ai_noreact_hook) does the same load and, only
+# while the driver turned sora_totk_ai_noreact on, answers "busy" for a living puppet's own hit reaction (0x97..0x9e), so
+# a puppet takes the shared hit's HP without a reaction of its own (Legend of Kairi's brain off). x30 is dead (saved at
+# main+0x50ad80), no flags are live (tbnz / tbz follow).
+site soraai main 50aedc 3941f268 94d753d9   # ldrb w8, [x19, #0x7c] -> bl page+0xe40 (w8 = the byte, bit 1 set for a puppet's own hit reaction)

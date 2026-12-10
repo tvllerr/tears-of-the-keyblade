@@ -6,7 +6,7 @@
 // Ids = KH2 item ids (03system.bin). alt = the sorabake alt id (group attr bits 24..31) = KB_TAB index + 1.
 // Sidecar pack: main u16 | valor u16 << 16 (the default packs to 0x01e00029).
 // Adding a Keyblade later = a KB_TAB row + camp_text keys + a sorabake SORABAKE_KB_ALT entry (no exe link).
-// (s89 kb) every KH2 FM Sora Keyblade (24) + (s214) our own two (rows 25, 26) + (s247) two more (rows 27, 28). VERIFIED bytes, read with tools_s89/kb/kb_items.py from
+// (s89 kb) every KH2 FM Sora Keyblade (24) + (s214) our own two (rows 25, 26) + (s247) two more (rows 27, 28) + (s324) the Buster Sword (row 29). VERIFIED bytes, read with tools_s89/kb/kb_items.py from
 // kh2_first/original/03system.bin: 'item' table @0x1087c (24-byte entries: id u16 +0, type u8 +2 (2 = Sora weapon),
 // went index u8 +4, stat row u16 +6, name / desc sys.bar ids +8 / +10) and the stat table right after it @0x13aac
 // (16-byte rows: id u16, ability u16, Attack u8, Magic u8). Model = 'went' @0x8f74 Sora set (+0x118) [went index] ->
@@ -48,8 +48,18 @@ static int kb_sub_slot(int form) { return g_mfkb && form == 3 ? KB_MASTER : g_mf
 static int kb_sub_id(const int kb[KB_SLOTS], int form) { int s = kb_sub_slot(form); return kb[s] ? kb[s] : kb[KB_VALOR]; }
 // the Keyblade a slot SHOWS (the Equipment page row): auto (0) Master / Final = Valor's
 static int kb_slot_id(const int kb[KB_SLOTS], int slot) { return slot >= 0 && slot < KB_SLOTS && kb[slot] ? kb[slot] : kb[KB_VALOR]; }
+#ifdef SORA_KB_RUNTIME   // (s320 menub, Tears) rows 0 / 1 of the table it reads (the bake keeps Kingdom Key, Star Seeker first)
+#define KB_KINGDOM_KEY ((int)KB_TAB[0].id)
+#define KB_STAR_SEEKER ((int)KB_TAB[1].id)
+#else
 #define KB_KINGDOM_KEY 0x29
 #define KB_STAR_SEEKER 0x1e0
+#endif
+
+// (s324 buster) Cloud's Buster Sword, KB_TAB's last row (BotW only) behind g_kbbuster: live "set kbbuster", env
+// SAVAGEWIND_SORA_KBBUSTER (sora.c). Compiled default 0 = OFF until the user plays it.
+#define KB_BUSTER 0x7e05
+static int g_kbbuster = 0;  /* (s324 buster: OFF until the user plays it) */
 
 typedef struct {
     uint16_t id;
@@ -67,6 +77,17 @@ typedef struct {
 #define KB_TEXT2 400
 #define KB_TEXT_N2 24
 #define KB_TEXT3 450
+#ifdef SORA_KB_RUNTIME
+// (s320 menub, Tears of the Keyblade only) no Keyblade table compiled in: Tears ships no KH2 numbers or names, so its driver
+// fills these rows at start from the file its installer bakes from the player's own KH2 (TotK repo tools/sora/kh2bake/kb_bake.py
+// -> kh2_keyblades.json, read by tools/sora/driver/sora_totk_kb.h), in the same row order as the table below (row = alt - 1 =
+// the owned-mask bit = the itempic cell = the camp_text key). KB_N = the rows read (0 until then); KB_CAP sizes the arrays.
+// BotW never defines SORA_KB_RUNTIME: the table below, unchanged.
+#define KB_CAP 32
+static KbRow KB_TAB[KB_CAP];
+static int g_kb_n;
+#define KB_N g_kb_n
+#else
 static const KbRow KB_TAB[] = {
     {KB_KINGDOM_KEY, "Kingdom Key", 3, 1, 542},  // Damage Control (no effect yet)       W_EX010     stat 0x50
     {KB_STAR_SEEKER, "Star Seeker", 3, 1, 163},  // Air Combo Plus                      W_EX010_30  stat 0x7b
@@ -102,14 +123,26 @@ static const KbRow KB_TAB[] = {
     // guess, no vanilla values), no ability (0 = no Ability line); model = tools/sorabuild/ours/kb/<name>.skkb (+ .png).
     {0x7e03, "Silent Princess", 3, 5, 0},        // (none yet) GUESS                    ours silent_princess.skkb
     {0x7e04, "Calamity's Gaze", 6, 2, 0},        // (none yet) GUESS                    ours calamitys_gaze.skkb
+    // (s324 buster) Cloud's Buster Sword as a Keyblade (user pick s324, recon/s324/S324_HELPER_BOSSRECON.md C0): NOT a KH2 item
+    // (KH2 never made it one: no 03system.bin row, stats / ability are ours, GUESS: a heavy physical blade, Str 6 Mag 0, no
+    // ability), id next to ours. Model = CUT from the player's own KH2 at bake time (sorabake kh2cut, alt_main / alt_valor_left
+    // entry 29: Cloud's N_HB550_BTL bone 239's subtree, scaled to Sora), never shipped. Behind live key kbbuster (default OFF).
+    {0x7e05, "Buster Sword", 6, 0, 0},           // (none) GUESS                        kh2cut N_HB550_BTL:239
 };
 #define KB_N ((int)(sizeof KB_TAB / sizeof KB_TAB[0]))
+#define KB_CAP KB_N  // (s320 menub) the arrays' size (Tears: the most rows it reads)
+#endif
 
-static int kb_index(int id) {
+static int kb_index_raw(int id) {
     for (int i = 0; i < KB_N; i++)
         if (KB_TAB[i].id == id) return i;
     return -1;
 }
+// (s324 buster) key OFF = the Buster Sword row is not there for anything that asks by id (kb_index -1: not owned, not offered,
+// "set keyblade" / the camp refuse it, a saved one goes back to the default) and every "all Keyblades" mask leaves its bit out
+// (kb_all_mask: kball, kbown 0, the Debug Menu) = the 28 Keyblades of before. Tears' runtime table never has the row: unchanged.
+static inline int kb_gated(int id) { return id == KB_BUSTER && !g_kbbuster; }
+static int kb_index(int id) { return kb_gated(id) ? -1 : kb_index_raw(id); }
 static int kb_alt(int id) { return kb_index(id) + 1; }
 static int kb_text_key(int i) {  // + 1 = desc
     return i < KB_TEXT_N1 ? KB_TEXT + 2 * i : i < KB_TEXT_N2 ? KB_TEXT2 + 2 * (i - KB_TEXT_N1) : KB_TEXT3 + 2 * (i - KB_TEXT_N2);
@@ -120,9 +153,16 @@ static int kb_text_key(int i) {  // + 1 = desc
 _Static_assert(sizeof KB_TAB / sizeof KB_TAB[0] <= 32, "the owned mask is a u32");
 #define KB_OWN_ALWAYS 0x3u
 static uint32_t kb_own_bit(int id) { int i = kb_index(id); return i < 0 ? 0 : 1u << i; }
+// (s324 buster) every row's bit, without the gated ones (key off: the same 28 bits as before the Buster Sword row)
+static inline uint32_t kb_all_mask(void) {
+    uint32_t all = KB_N >= 32 ? 0xffffffffu : (1u << KB_N) - 1;
+    int b = kb_index_raw(KB_BUSTER);
+    return b >= 0 && kb_gated(KB_BUSTER) ? all & ~(1u << b) : all;
+}
+static inline int kb_usable_n(void) { int n = 0; for (uint32_t m = kb_all_mask(); m; m &= m - 1) n++; return n; }
 // the owned mask as the page / picker sees it: the always ones + the equipped ones (never lose an equipped blade)
 static uint32_t kb_own_fix(uint32_t own, const int kb[KB_SLOTS]) {
-    uint32_t all = KB_N >= 32 ? 0xffffffffu : (1u << KB_N) - 1;
+    uint32_t all = kb_all_mask();  // (s324 buster: was every row's bit)
     for (int s = 0; s < KB_SLOTS; s++) own |= kb_own_bit(kb[s]);
     return (own | KB_OWN_ALWAYS) & all;
 }
@@ -203,7 +243,11 @@ static int kb_unpack2(uint32_t v, int kb[KB_SLOTS]) {
 // (s118) forms = the unlocked mask (bit 0 Master, bit 1 Final): a locked form's slot is never filled (its row is hidden, so
 // a Keyblade parked there could not be picked anywhere: user s118 "4 keyblades but it wont let me select any of them").
 static int kb_form_defaults_m(int kb[KB_SLOTS], uint32_t own, int forms) {
+#ifdef SORA_KB_RUNTIME   // (s320 menub, Tears: rows 2 / 3 of the table it reads)
+    const int pref[2] = {KB_N > 2 ? KB_TAB[2].id : 0, KB_N > 3 ? KB_TAB[3].id : 0};
+#else
     static const int pref[2] = {0x2a, 0x2b};
+#endif
     int n = 0;
     for (int s = KB_MASTER; s < KB_SLOTS; s++) {
         if (kb[s] || !(forms >> (s - KB_MASTER) & 1)) continue;

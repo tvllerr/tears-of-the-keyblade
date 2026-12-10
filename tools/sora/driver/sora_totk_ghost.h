@@ -28,7 +28,8 @@
 #include <stdint.h>
 
 #ifndef GHOST_DEFAULT
-#define GHOST_DEFAULT 35   // (LoK's 35; ON since the s321 ghost live PASS: runs pf35 / pf0 shots + fight.sh)
+#define GHOST_DEFAULT 35   // (LoK's 35) s324 ghostcrash: ON again - the nvgpucomp64 crash building ghost_pipe was the exe's body
+                           // shader (960c4e7 flame_front `continue`s), fixed in runtime/shaders/sora_body_fs.frag (2806c7f); ships with that exe
 #endif
 #define GH_WET_DEPTH 0.02f   // LoK: link_water_depth() > 0.02 = wading
 #define GH_PARTY_BELOW 3.0f  // LoK s87c review: more than 3 u under Link's surface = ground below a bank, not his water

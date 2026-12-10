@@ -7,7 +7,7 @@ WHAT YOU NEED INSTALLED FIRST
 - TotK Recomp 0.5.2-rc1 exactly (other TotK Recomp versions don't work), installed with its own installer, with game update 1.4.3 (it must start and play on its own).
 - KINGDOM HEARTS HD 1.5+2.5 ReMIX on Steam or Epic. Sora's model, moves, sounds and effects are made from YOUR copy
   of KINGDOM HEARTS on your PC; nothing from it is in this zip.
-- About 17 GB free on the drive where you unpack this folder.
+- About 18 GB free on the drive where you unpack this folder.
 Nothing else is needed (no Legend of Kairi, no Python: the installer uses the one inside TotK Recomp).
 
 
@@ -103,8 +103,12 @@ targeting + lock-on, levels and EXP, magic, Guard, the Dodge Roll, KINGDOM HEART
   before he gets up, so the first attack after it is not lost.
 - Gliding into a wall: Sora grabs it and climbs, as in Legend of Kairi.
 - Drive Forms blend in smoothly when Sora changes form.
+- Hit a frozen enemy and the ice breaks for extra damage, TotK's own Ice bonus (Blizzard first, then a Keyblade hit).
+- Hold ZL (LT) and Link's shield comes up; let go and ZL locks on as Sora again.
 - Chop logs: a felled tree's log splits into a Bundle of Wood with one Keyblade hit, as in Legend of Kairi.
+- With Link's weapon in hand, trees and logs take its Attack and each hit wears it a little, as in Legend of Kairi.
 - Title logo: the title screen reads Tears of the Keyblade, with the Kingdom Key from your own KINGDOM HEARTS in place of the Master Sword (made by the installer from your own files; set SORA_LOGO = 0 in totk.ini to bring back TotK's logo).
+- Loading-screen logo: the loading screen's logo reads Tears of the Keyblade with the Kingdom Key too (made by the installer with the title logo; set SORA_LOGO_LOAD = 0 in totk.ini to bring back TotK's loading-screen logo, SORA_LOGO = 0 turns off both).
 When Sora has no KINGDOM HEARTS II move for something (climbing, swimming, riding, cutscenes) he copies Link's pose.
 
 NOT DONE YET (known, no need to report)

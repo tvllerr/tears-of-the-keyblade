@@ -11,6 +11,8 @@
 //     global that handler wrote. SESSION ONLY: nothing goes to the save, the sidecar, the ini or the env: a hot reload or a
 //     restart = the keys' own compiled defaults again (several are ON since s294 / s310 / s311: magslamguard, netmagbrk,
 //     netmaglife, netmagbody; MAGREV N5: netmaglife / netmagbody have no row here, the live file / defaults only).
+//     (s327 hpscale2) Enemy HP scaling = the key hpscale (Off / 50% / 100%); its start value can come from the launcher's
+//     SAVAGEWIND_SORA_HPSCALE line (sora_net_hpscale.h reads it once), the row changes it for this session only.
 //   actions (A, then close the menu: they run on the next unpaused world frame): Warp to Friend, three lab spots, Blood Moon.
 // SORA_COOPDBG: 1 = the rows are built. 0 (= -DSORA_NO_COOPDBG, or a build with no multiplayer at all: -DSORA_NO_UDPNET
 // without Melty, the single-player package) = the Debug page is exactly the old 20 rows.
@@ -55,6 +57,7 @@ static const DbcRow DBC_ROWS[] = {
     {"Loot catch-up", "Keep drops missed away", "netlootcatch", DBC_K_TOGGLE, 2, 0},
     {"Lift stop fix", "Off / Lifts / All objs", "netbodyeps", DBC_K_LIST, 3, 0},
     {"Friend's Magnesis beam", "His beam to his object", "netmagfx", DBC_K_TOGGLE, 2, 0},  // (b292-magfx, merged s293)
+    {"Enemy HP scaling", "100%: +50% HP a friend", "hpscale", DBC_K_LIST, 3, 0},  // (s327 hpscale2, user s326: Off / 50% / 100%; steps dbc_list_steps)
     {"Warp to Friend", "L/R who; A, close menu", NULL, DBC_K_FRIEND, 0, 0},
     {"Warp: Iron crate", "Slam lab: A, close menu", NULL, DBC_K_ACTION, 0, DBC_A_SPOT0 + 0},
     {"Warp: Iron rock", "Slam lab: A, close menu", NULL, DBC_K_ACTION, 0, DBC_A_SPOT0 + 1},
@@ -67,6 +70,37 @@ static const DbcRow DBC_ROWS[] = {
 #define DBC_N 0
 #endif
 _Static_assert(sizeof DBC_ROWS / sizeof DBC_ROWS[0] < 40, "the co-op group stays a short list");
+
+// (s327 hpscale2) a list row's steps: the numbers its key takes, in step order. NULL = the step index itself (netbodyeps 0..2:
+// exactly the s293 list). Enemy HP scaling (hpscale 0..100, sora_net_hpscale.h): Off / 50 / 100 (user s326). The page keeps the
+// KEY's number (db_v); a number between steps (a live "set hpscale 30") shows as itself and steps to its neighbours.
+static inline const int *dbc_list_steps(const DbcRow *r) {
+    static const int HPS[3] = {0, 50, 100};
+    return r && r->key && !strcmp(r->key, "hpscale") ? HPS : NULL;
+}
+static inline int dbc_list_val(const DbcRow *r, int idx) { const int *t = dbc_list_steps(r); return t ? t[idx] : idx; }
+// the step at or below the key's number v (v < 0 = "not in this build": step 0, as the s293 list)
+static inline int dbc_list_idx(const DbcRow *r, int v) {
+    if (!r || r->nvals < 1 || v < 0) return 0;
+    const int *t = dbc_list_steps(r);
+    if (!t) return v < r->nvals ? v : r->nvals - 1;
+    int k = 0;
+    for (int i = 0; i < r->nvals; i++) if (t[i] <= v) k = i;
+    return k;
+}
+// one Left / Right (lr) or A (a) on a list row now at the key's number cur: the key's new number, or -1 = at an end / no press.
+// A step down from a number between steps lands on the step below it; A = the next step (wraps). netbodyeps: as s293.
+static inline int dbc_list_step(const DbcRow *r, int cur, int lr, bool a) {
+    if (!r || r->nvals < 1) return -1;
+    int i0 = dbc_list_idx(r, cur), nv = i0;
+    bool on = cur < 0 || dbc_list_val(r, i0) == cur;
+    if (lr > 0) nv++;
+    else if (lr < 0) nv -= on ? 1 : 0;
+    else if (a) nv = (nv + 1) % r->nvals;
+    else return -1;
+    if (nv < 0 || nv >= r->nvals) return -1;
+    return dbc_list_val(r, nv);
+}
 
 // the lab spots: MainField coordinates copied from the lab logs (a MEASURED y each: never a guessed-y goto), deg = the arrival's
 // WarpDLC_DestDegree when BotW's warp takes it (far)
@@ -129,6 +163,12 @@ static inline void dbc_value_txt(char *b, int n, int i, int v, const char (*name
     if (i < 0 || i >= (int)(sizeof DBC_ROWS / sizeof DBC_ROWS[0])) { snprintf(b, (size_t)n, "?"); return; }
     const DbcRow *r = &DBC_ROWS[i];
     if (r->kind == DBC_K_TOGGLE) { snprintf(b, (size_t)n, "%s", v < 0 ? "--" : v ? "On" : "Off"); return; }
+    if (r->kind == DBC_K_LIST && dbc_list_steps(r)) {  // (s327 hpscale2: the key's own number: Off / 50% / 100%)
+        if (v < 0) snprintf(b, (size_t)n, "--");
+        else if (!v) snprintf(b, (size_t)n, "Off");
+        else snprintf(b, (size_t)n, "%d%%", v > 999 ? 999 : v);
+        return;
+    }
     if (r->kind == DBC_K_LIST) {
         static const char *const T[3] = {"Off", "Lifts", "All"};  // (netbodyeps: NBE_OFF / NBE_MOVERS / NBE_ALL)
         snprintf(b, (size_t)n, "%s", v < 0 || v > 2 ? "--" : T[v]);

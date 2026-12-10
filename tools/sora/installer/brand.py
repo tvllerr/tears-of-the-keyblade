@@ -22,6 +22,11 @@ UNINSTALLER = "Uninstall Tears of the Keyblade.bat"
 BUGREPORT = "Make bug report.bat"            # (s324 polish, LoK gameside.BUGREPORT) bugreport.py: one zip of the logs + systeminfo
 BUGREPORT_PS1 = "make_bug_report.ps1"         # its PowerShell half, run with -File (LoK gameside.BUGREPORT_PS1)
 SHORTCUT = "Tears of the Keyblade.lnk"
+# (s328 tmpzip, LoK twopkg) the multiplayer download's own launcher + shortcut (only the multiplayer download writes them)
+MULTI_LAUNCHER = "Play Tears of the Keyblade Multiplayer.bat"
+MULTI_SHORTCUT = "Tears of the Keyblade Multiplayer.lnk"
+REMOVED_DIR = (".installer-ui", "removed")    # (LoK gameside.REMOVED_DIR) the Multiplayer launcher kept as text when the
+                                              # single-player download is installed over it (friends + room key inside)
 ICON_REL = ("tools", "installer", "ui", "keyblade.ico")
 SORA_DATA = "sora-data"                       # sora_model.bin, sora_pose.bin, sora_motion.bin, sora_hits.bin, sfx\sfx.bin,
                                               # fx\fx.bin, hud\hud.bin, hud\cmd.bin + the menu's hud\camp*, itempic, lock,
@@ -44,5 +49,10 @@ UA = APP_ID + "-Updater"
 SIG_PREFIX = "tears-of-the-keyblade-update-v1"   # signed text's first line: a Legend of Kairi signature never fits here
 
 
-def asset_name(version):
-    return "Tears-of-the-Keyblade-%s.zip" % version
+# (s328 tmpzip, LoK pkgkind.py) the two downloads of one release: the single-player zip keeps the old name; the multiplayer one
+# adds -multiplayer (pkgkind.py has the rest of the rules)
+MP_SUFFIX = "-multiplayer"
+
+
+def asset_name(version, multi=False):
+    return "Tears-of-the-Keyblade-%s%s.zip" % (version, MP_SUFFIX if multi else "")

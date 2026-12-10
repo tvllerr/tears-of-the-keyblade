@@ -6,7 +6,7 @@ fxrec_record (steps/fxrec.py) calls this; it can also be run by hand:
 list lines: "<kh2 file> <prefix> [heavy]" (other columns are ignored: the old oracle tail counts must not be used - loopend.py decides).
 Per file (a "job", --jobs of them at once; each = 5 recorder processes, up to 768 MB arena each):
   loopend.py <file>  -> --tails 120 if the file's script calls effect_loop_end
-  PRIZE.mdlx         -> --pool 0 ; P_EX200 / P_EX220 -> --isotails 1   (same rules as allfiles.sh)
+  PRIZE.mdlx         -> --pool 0 ; P_EX200 / P_EX220 / N_HB630 (s324) -> --isotails 1   (same rules as allfiles.sh)
   runfile.sh <file> <out>/rec/<prefix> <prefix> "<args>"   (log: <out>/rec/<prefix>.run.txt)
 A file is skipped when <out>/rec/<prefix>.ok holds the same signature (exe sha1, file line, args, code hash); the .fxd dumps are
 deleted after each file. s164: HEAVY files (HEAVY prefixes, a "heavy" list column, --heavy REGEX) run ALONE: one starts only when no
@@ -26,6 +26,21 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)   # -P: phf2write.py (pack_dir) sits next to this file
+import phf2write  # noqa: E402
+
+
+def pack_rec(d, pre):
+    """(s328) the recorder's .fxv files of one finished file -> .fxv.z (phf2write.pack_dir; ~6x smaller, phf2write.read_fxv reads them).
+    The raw files are only needed by phf2write, which unpacks on the fly; deleting them instead would turn every later writer fix / fx
+    keep-list change (fxrec_record re-runs, files skipped) into a full re-record, so they are packed, not deleted."""
+    try:
+        raw, packed = phf2write.pack_dir(d)
+    except OSError as e:
+        print("recordall: %s: packing the recordings failed (%s); left as they are" % (pre, e), flush=True)
+        return
+    if raw:
+        print("recordall: %s: packed %d MB -> %d MB" % (pre, raw >> 20, packed >> 20), flush=True)
 # the KH2 FM exes fxrec has an address table for (fxrec_ldr.h KH2_RVAS)
 EXE_SHA1 = {"2548F1191FE6587A34947952763CE6BB4F3B5C1A": "Steam", "F9758C7782C4DD03C5BF8A4BCCE9D897CB21CD62": "Epic"}
 PKGS = ["kh2_first", "kh2_second", "kh2_third", "kh2_fourth", "kh2_fifth", "kh2_sixth"]
@@ -250,13 +265,16 @@ def main():
                 x += ["--tailat", ",".join(ta)]
         if name == "obj/PRIZE.mdlx":
             x += ["--pool", "0"]
-        if name in ("obj/P_EX200.a.us", "obj/P_EX220.a.us"):
+        # (s324 seph2) N_HB630 (KH2 FM Sephiroth): 120 tails of each looping element in one process faulted in a draw at his
+        # power_up aura's tail 32~77 (KH2 rva 0x2BE084, write to 0: the never-freed sort arena, as King Mickey's files) -> isolated tails
+        if name in ("obj/P_EX200.a.us", "obj/P_EX220.a.us", "obj/N_HB630.a.us"):
             x += ["--isotails", "1"]
         args = " ".join(x)
         sig = "exe=%s file=%s %s args=%s code=%s" % (got, name, pre, args, chash)
         d = os.path.join(rec, pre)
         okf = os.path.join(rec, pre + ".ok")
         if os.path.isfile(okf) and open(okf).read().strip() == sig and os.path.isfile(os.path.join(d, pre + ".list")):
+            pack_rec(d, pre)      # (s328) an older run's raw .fxv files
             return name, pre, "skipped (done)", 0
         if os.path.isfile(okf):
             os.remove(okf)
@@ -274,6 +292,7 @@ def main():
         for fx in ([] if a.keep_fxd else os.listdir(d)):
             if fx.endswith(".fxd"):
                 os.remove(os.path.join(d, fx))
+        pack_rec(d, pre)          # (s328) before the .ok: a run cut off here records this file again
         open(okf, "w").write(sig + "\n")
         return name, pre, "ok", time.time() - t0
 

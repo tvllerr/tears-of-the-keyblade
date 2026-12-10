@@ -36,6 +36,7 @@ static void logs_clear(void) { g_nlog = 0; memset(g_logs, 0, sizeof g_logs); }
 static const char *g_seq_path = "D:/SoraBotW/data/hud/camp_seq.bin";
 static const char *g_cfg_camp = "1", *g_cfg_pages = NULL;
 static const char *g_cfg_kb = NULL, *g_cfg_kb_file = "Z:/no/such/kh2_keyblades.json";   // (s320 menub)
+static const char *g_cfg_buster = NULL;   // (s324 bustertears: TOTK_SORA_KBBUSTER)
 static const char *g_cfg_ab = NULL, *g_cfg_ab_file = "Z:/no/such/kh2_abilities.json";   // (s320 menuc)
 static const char *sora_totk_cfg(const char *n) {
     if (!strcmp(n, "TOTK_SORA_CAMP")) return g_cfg_camp;
@@ -43,6 +44,7 @@ static const char *sora_totk_cfg(const char *n) {
     if (!strcmp(n, "TOTK_SORA_CAMP_PAGES")) return g_cfg_pages;
     if (!strcmp(n, "TOTK_SORA_KB")) return g_cfg_kb;
     if (!strcmp(n, "TOTK_SORA_KB_FILE")) return g_cfg_kb_file;
+    if (!strcmp(n, "TOTK_SORA_KBBUSTER")) return g_cfg_buster;
     if (!strcmp(n, "TOTK_SORA_ABIL")) return g_cfg_ab;   // (s320 menuc)
     if (!strcmp(n, "TOTK_SORA_ABIL_FILE")) return g_cfg_ab_file;
     return NULL;
@@ -128,8 +130,9 @@ static bool tree_has(const char *txt) {
 static void until_open(int page) { for (int i = 0; i < 300 && !(TC.page.state == CP_OPEN && TC.page.page == page && TC.page.layout_l2 == 1); i++) pres(0); }
 
 static void test_hide_mask(void) {
-    CHECK(tc_db_nshown_() == 1, "one Debug row shown, got %d", tc_db_nshown_());
+    CHECK(tc_db_nshown_() == 2, "God Mode + Mod Cost shown, got %d", tc_db_nshown_());   // (s328 costmeter: + LoK's read-only Mod Cost)
     CHECK(tc_db_be_(0) == 5, "shown row 0 = God Mode (backend 5), got %d", tc_db_be_(0));
+    CHECK(tc_db_be_(1) == CP_DB_R_COST, "shown row 1 = Mod Cost (backend %d), got %d", CP_DB_R_COST, tc_db_be_(1));
 }
 
 // (s321 outdodge) a later header's Debug rows (sora_totk_outfit.h 8 Outfit, sora_totk_bdodge.h 17 Aerial Dodge): shown in
@@ -142,16 +145,16 @@ static int h_ad_set(int v, const char *why) { (void)why; h_sets++; return h_ad =
 static void test_row_hooks(void) {
     g_tc_row_state[8] = h_of_state, g_tc_row_set[8] = h_of_set;
     g_tc_row_state[17] = h_ad_state, g_tc_row_set[17] = h_ad_set;
-    CHECK(tc_db_nshown_() == 3, "Outfit + God Mode + Aerial Dodge shown, got %d", tc_db_nshown_());
+    CHECK(tc_db_nshown_() == 4, "Outfit + God Mode + Aerial Dodge + Mod Cost shown, got %d", tc_db_nshown_());
     CHECK(tc_db_be_(0) == 8 && tc_db_be_(1) == 5 && tc_db_be_(2) == 17, "LoK's order Outfit, God Mode, Aerial Dodge, got %d %d %d",
           tc_db_be_(0), tc_db_be_(1), tc_db_be_(2));
     CHECK(tc_dbm_set(8, 3, "test") == 3 && h_of == 3 && tc_dbm_state(8) == 3, "Outfit row set 3 -> hook, got %d", h_of);
     CHECK(tc_dbm_set(17, 5, "test") == 3 && tc_dbm_state(17) == 3, "Aerial Dodge row clamps to LV3, got %d", h_ad);
     CHECK(h_sets == 2, "two hook sets, got %d", h_sets);
     g_tc_row_set[17] = NULL;   // (half a hook = hidden)
-    CHECK(tc_db_nshown_() == 2, "a row without its set hook is hidden, got %d", tc_db_nshown_());
+    CHECK(tc_db_nshown_() == 3, "a row without its set hook is hidden, got %d", tc_db_nshown_());
     g_tc_row_state[8] = NULL, g_tc_row_set[8] = NULL, g_tc_row_state[17] = NULL;
-    CHECK(tc_db_nshown_() == 1 && tc_db_be_(0) == 5, "no hooks: God Mode only again, got %d", tc_db_nshown_());
+    CHECK(tc_db_nshown_() == 2 && tc_db_be_(0) == 5, "no hooks: God Mode (+ Mod Cost) only again, got %d", tc_db_nshown_());
     CHECK(tc_dbm_set(8, 2, "test") == 0, "Outfit row refused without its hook");
 }
 
@@ -309,8 +312,14 @@ static void test_debug_god(void) {
     until_open(5);
     CHECK(TC.page.page == 5, "Debug page");
     CHECK(tree_has("God Mode") && !tree_has("Sora Level") && !tree_has("No Clip") && !tree_has("Become Sora"), "only God Mode shown");
+    pres(CP_BTN_DOWN);   // (s328 costmeter: the read-only Mod Cost row under it; A there sets nothing)
+    CHECK(TC.page.db_row == 1 && tree_has("Mod Cost"), "Mod Cost under God Mode (%d)", TC.page.db_row);
+    pres(CP_BTN_A);
+    CHECK(g_tc_god == 0 && TC.page.db_v[5] == 0, "A on Mod Cost: nothing set");
     pres(CP_BTN_DOWN);
-    CHECK(TC.page.db_row == 0, "one row: the cursor stays (%d)", TC.page.db_row);
+    CHECK(TC.page.db_row == 1, "last row: the cursor stays (%d)", TC.page.db_row);
+    pres(CP_BTN_UP);
+    CHECK(TC.page.db_row == 0, "back on God Mode (%d)", TC.page.db_row);
     pres(CP_BTN_A);
     CHECK(g_tc_god == 1 && TC.page.db_v[5] == 1, "A: God Mode on");
     pres(0);   // (db_rebuild)
@@ -339,6 +348,85 @@ static void test_debug_god(void) {
     SetEnvironmentVariableA(TC_ENV, NULL);
     g_tc_god = 0;
 }
+
+#if SORA_COOPDBG
+// (s325 tcoop06) the co-op driver's Co-op Tests status rows: shown after the Debug page's own rows, R1 jumps there (title
+// "Co-op Tests"), L1 back; A = read again through the driver's set hook; the tick hook runs while the page is open
+static int c_sets, c_set_i = -9, c_set_v = -9, c_ticks, c_vals, c_hps;
+static void c_vals_fn(CpVals *v) {
+    c_vals++;
+    static const int V[6] = {DBC_ROOM_UDP, 1, 23, 5, 1, 1};   // Room UDP, 1 friend, 23 ms, 0.5%, same release, sealed
+    for (int i = 0; i < DBC_N; i++) v->db_v[CP_DB_BASE_ROWS + i] = DBC_ROWS[i].kind == DBC_K_STATUS ? V[DBC_ROWS[i].id] : -1;
+    for (int i = 0; i < DBC_N; i++)   // (s327 hpscale2) the Enemy HP scaling row: the key's number (the driver's g_hpscale)
+        if (DBC_ROWS[i].key && !strcmp(DBC_ROWS[i].key, "hpscale")) v->db_v[CP_DB_BASE_ROWS + i] = c_hps;
+    memset(v->db_fname, 0, sizeof v->db_fname);
+    snprintf(v->db_fname[0], sizeof v->db_fname[0], "B");
+}
+static int c_set_fn(int i, int val, const char *why) {
+    (void)why;
+    c_sets++, c_set_i = i, c_set_v = val;
+    if (DBC_ROWS[i].key && !strcmp(DBC_ROWS[i].key, "hpscale")) c_hps = val;   // (s327 hpscale2: as net_live_set: in force)
+    return val;
+}
+static void c_tick_fn(CampPage *pg, CpVals *v) { (void)pg, (void)v; c_ticks++; }
+static void test_coop_rows(void) {
+    reset(true);
+    CHECK(tc_db_nshown_() == 2, "no driver hooks: God Mode (+ Mod Cost) only (%d)", tc_db_nshown_());   // (s328 costmeter: + Mod Cost, a shown row before the co-op rows)
+    g_tc_dbc_vals = c_vals_fn, g_tc_dbc_set = c_set_fn, g_tc_dbc_tick = c_tick_fn;
+    int hp = -1;   // (s327 hpscale2) LoK's Enemy HP scaling row (a LoK tree with it): shown after the status rows
+    for (int i = 0; i < DBC_N; i++) if (DBC_ROWS[i].key && !strcmp(DBC_ROWS[i].key, "hpscale")) hp = i;
+    int ns = 8 + (hp >= 0);
+    CHECK(tc_db_nshown_() == ns && tc_db_nbase_() == 2, "God Mode + Mod Cost + 6 status rows%s (%d, base %d)", hp >= 0 ? " + Enemy HP scaling" : "",
+          tc_db_nshown_(), tc_db_nbase_());
+    CHECK(tc_db_be_(0) == 5 && tc_db_be_(1) == CP_DB_R_COST && tc_db_be_(2) == CP_DB_BASE_ROWS && tc_db_be_(7) == CP_DB_BASE_ROWS + 5,
+          "shown -> backend: %d %d %d %d", tc_db_be_(0), tc_db_be_(1), tc_db_be_(2), tc_db_be_(7));
+    CHECK(hp < 0 || tc_db_be_(8) == CP_DB_BASE_ROWS + hp, "shown 8 -> the hpscale row (%d)", tc_db_be_(8));
+    open_menu();
+    pres(CP_BTN_UP);
+    pres(CP_BTN_A);
+    until_open(5);
+    CHECK(TC.page.page == 5 && tree_has("Debug Menu") && tree_has("God Mode") && !tree_has("Co-op Tests"), "Debug page, own title");
+    CHECK(c_vals > 0 && TC.page.db_v[CP_DB_BASE_ROWS] == DBC_ROOM_UDP, "values at open from the driver (%d)", TC.page.db_v[CP_DB_BASE_ROWS]);
+    int t0 = c_ticks;
+    pres(CP_BTN_R);
+    CHECK(TC.page.db_row == 2 && TC.page.db_top <= 2 && TC.page.db_row < TC.page.db_top + CP_DB_VIS, "R1: the first co-op row (shown %d, top %d)",
+          TC.page.db_row, TC.page.db_top);   // (s327: 8 rows with hpscale: the 7-row window starts at the co-op rows)
+    CHECK(tree_has("Co-op Tests") && tree_has("Room") && tree_has("UDP") && tree_has("Ping") && tree_has("23 ms") && tree_has("Encrypted"),
+          "Co-op Tests title + status rows with their values");
+    CHECK(!tree_has("Slam outside duels") && !tree_has("Warp to Friend") && !tree_has("Blood Moon now"), "LoK's toggles / warps hidden");
+    CHECK(c_ticks > t0, "the tick hook runs while the page is open (%d)", c_ticks - t0);
+    for (int i = 0; i < 9; i++) pres(CP_BTN_DOWN);
+    CHECK(TC.page.db_row == ns - 1, "Down stops on the last co-op row (%d)", TC.page.db_row);
+    if (hp >= 0) {   // (s327 hpscale2) Enemy HP scaling: Off -> 50% through the driver's set hook (LoK's page input: the key's number)
+        CHECK(tree_has("Enemy HP scaling") && !tree_has("50%"), "the Enemy HP scaling row, Off");
+        pres(CP_BTN_RIGHT), pres(0);   // (pres(0): the release + the page's redraw after the hook)
+        CHECK(c_sets == 1 && c_set_i == hp && c_set_v == 50 && TC.page.db_v[CP_DB_BASE_ROWS + hp] == 50 && tree_has("50%"),
+              "Right: hpscale 50 through the hook (sets %d, row %d, val %d)", c_sets, c_set_i, c_set_v);
+        pres(CP_BTN_RIGHT), pres(0);
+        CHECK(c_sets == 2 && c_set_v == 100 && tree_has("100%"), "Right: hpscale 100 (val %d)", c_set_v);
+        pres(CP_BTN_RIGHT), pres(0);
+        CHECK(c_sets == 2, "Right at 100%%: nothing (%d)", c_sets);
+        pres(CP_BTN_A), pres(0);
+        CHECK(c_sets == 3 && c_set_v == 0, "A wraps to Off (val %d)", c_set_v);
+        c_sets = 0, c_set_i = c_set_v = -9;
+    }
+    for (int i = 0; i < 9 && TC.page.db_row > 3; i++) pres(CP_BTN_UP);
+    CHECK(TC.page.db_row == 3, "Friends row (%d)", TC.page.db_row);
+    pres(CP_BTN_A);
+    CHECK(c_sets == 1 && c_set_i == 1 && c_set_v == 1, "A: read again through the hook (row %d, val %d)", c_set_i, c_set_v);
+    CHECK(g_tc_god == 0, "God Mode untouched");
+    pres(0);
+    pres(CP_BTN_L);
+    CHECK(TC.page.db_row == 0 && tree_has("Debug Menu") && !tree_has("Co-op Tests"), "L1: back to the top (%d)", TC.page.db_row);
+    pres(CP_BTN_A);
+    CHECK(g_tc_god == 1 && c_sets == 1, "God Mode row still its own");
+    g_tc_god = 0;
+    SetEnvironmentVariableA(TC_ENV, NULL);
+    pres(CP_BTN_B);
+    until_open(0);
+    g_tc_dbc_vals = NULL, g_tc_dbc_set = NULL, g_tc_dbc_tick = NULL;
+}
+#endif
 
 static void test_late_edge(void) {
     reset(true);
@@ -464,9 +552,77 @@ static void test_kb_file(void) {
     }
     kb_off();
 }
+// (s324 bustertears, LoK s324 buster) the bake's last row = the Buster Sword (0x7e05): key off = left out (the rows of before),
+// key on = a 5th row the Equipment picker lists (Debug unlock) and equips (Str 6), LoK's kb_index gate open
+static void test_kb_buster(void) {
+    char d[MAX_PATH], fx[MAX_PATH];
+    GetTempPathA(sizeof d, d);
+    snprintf(fx, sizeof fx, "%stotk_camp_kb_buster.json", d);
+    FILE *f = fopen(fx, "wb");
+    fputs("{\"_meta\": {\"rows\": 5, \"v\": 1},\n \"keyblades\": [\n"
+          "  {\"alt\": 1, \"id\": 257, \"name\": \"Test Key A\", \"str\": 2, \"mag\": 1, \"ability\": 0, \"kh2\": true, \"model\": \"m\", \"reach\": [[1, 0, 40]], \"tip\": 78},\n"
+          "  {\"alt\": 2, \"id\": 258, \"name\": \"Test Key B\", \"str\": 5, \"mag\": 0, \"ability\": 0, \"kh2\": true, \"model\": \"m\", \"reach\": [[1, 0, 40]]},\n"
+          "  {\"alt\": 3, \"id\": 259, \"name\": \"Test Key C\", \"str\": 1, \"mag\": 4, \"ability\": 0, \"kh2\": true, \"model\": \"m\", \"reach\": [[1, 0, 40]]},\n"
+          "  {\"alt\": 4, \"id\": 32257, \"name\": \"Test Key D\", \"str\": 7, \"mag\": 2, \"ability\": 0, \"kh2\": false, \"model\": \"ours\", \"reach\": [[1, 0, 40]]},\n"
+          "  {\"alt\": 5, \"id\": 32261, \"name\": \"Test Cut\", \"str\": 6, \"mag\": 0, \"ability\": 0, \"kh2\": false, \"model\": \"kh2cut\", \"reach\": [[1, 0, 101]], \"tip\": 196}\n"
+          " ]}\n", f);
+    fclose(f);
+    // key off (TOTK_SORA_KBBUSTER=0; default ON since s328): 4 rows, the cut row never there
+    g_cfg_buster = "0";   // (s328: the default is ON now; key off = 0)
+    memset(&KBT, 0, sizeof KBT), KBT.sent_alt = -1;
+    SetEnvironmentVariableA(KBT_ENV, NULL);
+    g_cfg_kb = "1", g_cfg_kb_file = fx;
+    logs_clear();
+    kbt_init();
+    CHECK(kbt_on() && g_kb_n == 4 && kb_index(0x7e05) < 0 && kbt_tip_cm(0x7e05) == 0 && logged("kbbuster 0: the bake's Buster Sword row is left out"),
+          "kbbuster off: 4 rows (%d), no 0x7e05", g_kb_n);
+    CHECK(kbt_set_all(1, "test") == 1 && kbt_own_mask() == 0xF && kbt_set_v(KB_MAIN, 0x7e05, "test") < 0, "kbbuster off: Debug unlock = 4 rows, 0x7e05 refused");
+    kbt_set_all(0, "test");
+    // key on: 5 rows, listed + equipped through the menu
+    g_cfg_buster = "1";
+    memset(&KBT, 0, sizeof KBT), KBT.sent_alt = -1;
+    SetEnvironmentVariableA(KBT_ENV, NULL);
+    logs_clear();
+    kbt_init();
+    CHECK(kbt_on() && g_kb_n == 5 && kb_index(0x7e05) == 4 && kbt_tip_cm(0x7e05) == 196 && logged("kbbuster 1 (TOTK_SORA_KBBUSTER): the Buster Sword is a Keyblade (row 4"),
+          "kbbuster on: 5 rows (%d), row 4 = 0x7e05", g_kb_n);
+    CHECK(kbt_set_v(KB_MAIN, 0x7e05, "test") < 0, "kbbuster on: not owned yet: refused");
+    reset(true);
+    open_menu();
+    pres(CP_BTN_UP);
+    pres(CP_BTN_A);
+    until_open(5);
+    pres(CP_BTN_A);   // Debug: Unlock Keyblades on
+    pres(0);
+    CHECK(KBT.all == 1 && TC.v.kb_own == 0x1F, "kbbuster on: Debug unlock = 5 rows (own %#x)", TC.v.kb_own);
+    pres(CP_BTN_B);
+    until_open(0);
+    for (int i = 0; i < 5 && TC.page.row != CP_ROW_EQUIP; i++) pres(CP_BTN_DOWN);
+    pres(CP_BTN_A);
+    until_open(4);
+    pres(CP_BTN_A), pres_n(20);
+    pres(CP_BTN_A), pres_n(20);
+    for (int i = 0; i < 6; i++) pres(CP_BTN_DOWN);
+    CHECK(TC.page.eq_pick == 4, "kbbuster on: the picker lists the 5th row (pick %d)", TC.page.eq_pick);
+    pres(CP_BTN_A), pres_n(20);
+    CHECK(KBT.kb[KB_MAIN] == 0x7e05 && kbt_key_str() == 6 && kbt_key_mag() == 0 && kb_alt(0x7e05) == 5 && logged("equipped Test Cut"),
+          "kbbuster on: equipped from the menu (Str %d, alt %d)", kbt_key_str(), kb_alt(0x7e05));
+    for (int i = 0; i < 300 && TC.page.state != CP_CLOSED; i++) camp_update(NULL);
+    // a save holding it, read with the key off: back to the default (LoK kb_load + the gate)
+    char js[200];
+    snprintf(js, sizeof js, "{\"v\":1,\"keyblade\":%u,\"kb_owned\":%u}", kb_pack(KBT.kb), 1u << 4);
+    g_cfg_buster = "0";
+    memset(&KBT, 0, sizeof KBT), KBT.sent_alt = -1;
+    SetEnvironmentVariableA(KBT_ENV, NULL);
+    kbt_init();
+    kbt_sc_in(js, 1, "test load");
+    CHECK(KBT.kb[KB_MAIN] == 257 && KBT.own == 0 && g_kb_n == 4, "kbbuster off: a saved Buster goes back (main 0x%x own %#x)", KBT.kb[KB_MAIN], KBT.own);
+    g_cfg_buster = NULL;
+    kb_off();
+}
 static void test_kb_equip(void) {
     kb_on();
-    CHECK(tc_db_nshown_() == 2 && tc_db_be_(0) == 1 && tc_db_be_(1) == 5, "Debug: Unlock Keyblades + God Mode shown");
+    CHECK(tc_db_nshown_() == 3 && tc_db_be_(0) == 1 && tc_db_be_(1) == 5 && tc_db_be_(2) == CP_DB_R_COST, "Debug: Unlock Keyblades + God Mode (+ Mod Cost) shown");
     reset(true);
     open_menu();
     CHECK(TC.v.kb[KB_MAIN] == 257 && TC.v.kb_own == 3 && TC.v.st[0].str == 4 + 2 && TC.v.st[0].mag == 6 + 1, "values: row 0, Str %d Mag %d",
@@ -621,7 +777,7 @@ static void test_abil(void) {
     CHECK(abt_ap_max() == 4 && ABT.n == 5 && ab_on(ABT.m_on, 1026) && !ab_on(ABT.m_on, 1047) && ab_used(ABT.m_on) == 3,
           "LV 3: AP 4, row 26 learned + auto-equipped, the seen ones stay off");
     // the menu: Abilities opens, Status AP, the list, Triangle (Switch X) toggles at once
-    CHECK(tc_db_nshown_() == 2 && tc_db_be_(0) == 4 && tc_db_be_(1) == 5, "Debug: All Abilities + God Mode shown");
+    CHECK(tc_db_nshown_() == 3 && tc_db_be_(0) == 4 && tc_db_be_(1) == 5 && tc_db_be_(2) == CP_DB_R_COST, "Debug: All Abilities + God Mode (+ Mod Cost) shown");
     reset(true);
     open_menu();
     CHECK(TC.v.ab_n == 5 && TC.v.ab_ap_max == 4 && TC.v.st[0].ap_used == 3 && TC.v.st[0].ap_max == 4, "values: 5 learned, AP 3/4");
@@ -694,6 +850,9 @@ int main(int argc, char **argv) {
     test_repulse();
     test_handover();
     test_debug_god();
+#if SORA_COOPDBG
+    test_coop_rows();   // (s325 tcoop06: the co-op driver's build only)
+#endif
     test_late_edge();
     test_no_world();
     test_mp();
@@ -701,6 +860,7 @@ int main(int argc, char **argv) {
 #ifndef SORA_TOTK_NO_KB
     test_kb_file();
     test_kb_equip();
+    test_kb_buster();
 #endif
 #ifndef SORA_TOTK_NO_ABIL
     test_abil();

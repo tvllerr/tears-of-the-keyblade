@@ -12,16 +12,16 @@ Donald and Goofy, summons, Limits, KH2's HUD and menus, on [TotK Recomp](https:/
 > *KINGDOM HEARTS HD 1.5+2.5 ReMIX* (Steam or Epic). Sora's model, moves, sounds and effects are made on your PC from
 > your copy of KINGDOM HEARTS by the installer.
 
-Single player. Windows. Early alpha: bugs are expected, reports are welcome.
+Single player, or with friends (see [Multiplayer](#multiplayer-early)). Windows. Early alpha: bugs are expected, reports are welcome.
 
 ## What you need
 - **TotK Recomp 0.5.2-rc1 exactly** (other versions won't work yet), installed with its own installer, game update 1.4.3,
   and it must start and play on its own.
 - **KINGDOM HEARTS HD 1.5+2.5 ReMIX** on Steam or Epic.
-- About 17 GB free on the drive you unpack to.
+- About 18 GB free on the drive you unpack to.
 
 ## Install
-1. Download the zip from [Releases](../../releases) and unpack it into a folder with a plain name
+1. Download one of the two zips from [Releases](../../releases) (single player, or `-multiplayer` to play with friends too) and unpack it into a folder with a plain name
    (e.g. `C:\Games\Tears of the Keyblade`), not inside your TotK Recomp folder.
 2. Run **Install Tears of the Keyblade.cmd**. It finds TotK Recomp and KINGDOM HEARTS by itself.
 3. Press **Install** (about 35 minutes). For the first ~15 minutes it runs KINGDOM HEARTS hidden to record Sora's
@@ -63,7 +63,42 @@ and keeps its own from then on.
 
 <img src="docs/sora_ascend_savepoint.gif" width="100%" alt="Link's Ascend through a ceiling, then a KH2 save point outside a shrine">
 
-**Not yet:** Stitch, Tulin's gust lifting the Glide, co-op, TotK versions other than 1.4.3.
+**Not yet:** Stitch, Tulin's gust lifting the Glide, TotK versions other than 1.4.3.
+
+## Multiplayer (early)
+Play with up to 3 friends over [Tailscale](https://tailscale.com) or [ZeroTier](https://zerotier.com) (both free). Each
+player is their own Sora with their own save.
+
+> [!NOTE]
+> Honest status: multiplayer was tested with **2 game copies on one PC**. A real test between two PCs, and 3 or 4
+> players, have not been done yet. Expect bugs, and please report them.
+
+**Which download?** Every release has two zips:
+
+| | File |
+|---|---|
+| Single player | `Tears-of-the-Keyblade-<version>.zip` |
+| Multiplayer (also plays on your own) | `Tears-of-the-Keyblade-<version>-multiplayer.zip` |
+
+The single-player zip has no multiplayer code at all: no network connection, no firewall question. *Update Tears of the
+Keyblade.bat* keeps you on your kind of download. To switch, unpack the other zip and run its installer with "Update an
+existing install" on your folder; your saves stay.
+
+**Playing together**
+1. Everybody installs the **multiplayer** zip of the **same release**, installs Tailscale or ZeroTier, signs in and joins
+   one network.
+2. Run **Install Tears of the Keyblade.cmd** again and press **Invite friends**: your name, your friends' addresses
+   (`100.x.y.z` or a Tailscale name), and a room key (**Make one**; send it in a private message).
+3. Start **Play Tears of the Keyblade Multiplayer.bat**. Allow the Windows firewall question. The game uses UDP port 7792.
+
+Never port-forward that port on your router, and only play with people you trust: anyone with your room key can join.
+The README inside the multiplayer zip has the full steps and the safety notes.
+
+**Shared:** your friends' Soras (Drive Forms, outfits, party, effects, sounds), enemy health, deaths and attacks, EXP for
+enemies killed near you, fire, the time of day, friends on the minimap, reviving a downed friend, duels, Warp to Friend.
+
+**Not shared yet:** loot and drops, world objects (crates, trees, boulders), arrows and bombs, a friend's TotK weapon,
+horses. Chests, shrines and Koroks stay each player's own.
 
 ## Controls (controller, KH2 layout)
 Cross (A) jump · Circle (B) attack · Square (X) guard / Dodge Roll / hold in the air to glide · Triangle (Y) interact ·

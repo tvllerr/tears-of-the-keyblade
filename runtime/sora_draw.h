@@ -118,10 +118,46 @@ typedef struct {
     int lin_ok;              // the scene camera was read (lin is valid)
     uint64_t frame;          // gfx_counters.frames at the copy
     uint64_t copies;
+    uint64_t ns;             // (s333 tselfie3) plat_now_ns() at the copy: camera pictures take the last pose's copy
 } SoraScene;
 struct VkExec;
 void sora_scene_pass(struct VkExec *ex);   // vk_exec.c vk_exec_pass_begin (sequential replay, replay thread)
 int sora_scene_get(SoraScene *out);        // the present: the latest copy; 0 none
+// (s328 savepic, runtime/sora_savepic_win.c) TotK's save picture: vk_exec.c vk_exec_pass_begin + vk_exec_xfer.c
+// vk_exec_op_xfer (sequential replay, replay thread)
+void sora_savepic_pass(struct VkExec *ex);
+void sora_savepic_xfer(struct VkExec *ex, uint32_t op, const void *payload);
+// (s334 tphoto2) vk_exec_draw.c tex_info calls sora_savepic_sampled (teximg = the bound slot's const VkTexImage *, under
+// the texture lock) only while sora_savepic_probe_flag is nonzero: bit 1 = TOTK_SORA_SAVEPIC_PROBE=1 (tests only: what the
+// camera's pictures are made from), bit 2 = a camera shutter frame is armed and its "Save to album?" capture not decided
+// yet (TOTK_SORA_PHOTO_PREVIEW=1, review334g change 4). 0 = the replay's calls exactly as before.
+extern int sora_savepic_probe_flag;
+void sora_savepic_sampled(struct VkExec *ex, const void *teximg);
+// the present (gfx_present.c present_image, after Sora's pass, outside any rendering): Sora into the picture the replay
+// noted, when it is this present's frame's (TOTK_SORA_SAVEPIC=1)
+void sora_savepic_present_vk(VkCommandBuffer cb, unsigned slot, uint64_t frame);
+// (sora_draw_win.c) Sora's body pass into img (GENERAL, colour, w x h = the whole game picture; left GENERAL) with the
+// newest poses when published within hold_ns; slot = the present's (FRAMES 2: the pass takes slot + 2). 1 = drawn.
+int sora_draw_thumb_vk(VkCommandBuffer cb, unsigned slot, VkImage img, VkFormat fmt, uint32_t w, uint32_t h, uint64_t hold_ns);
+// (s333 tselfie3) the same, for a camera picture (TOTK_SORA_PHOTO): the scene depth may be the last pose's copy
+// (sora_savepic.h sora_scene_depth_ok); *depth = 1 when the body was tested against the scene depth, -1 (s334 tphoto)
+// when it was not because the picture is not the scene's shape (sora_campic_shape_ok), else 0
+int sora_draw_campic_vk(VkCommandBuffer cb, unsigned slot, VkImage img, VkFormat fmt, uint32_t w, uint32_t h, uint64_t hold_ns,
+                        int *depth);
+// (s334 tphoto2) the same, for the camera's "Save to album?" capture (TOTK_SORA_PHOTO_PREVIEW): its own pipeline latch;
+// color (TOTK_SORA_PHOTO_PREVIEW_COLOR, tests only) 0 = sRGB codes out + the light probe read as linear (the photo path's
+// rule for a UNORM picture), 1 = codes out + probe read as codes, 2 = linear out + probe linear (the default: measured)
+int sora_draw_preview_vk(VkCommandBuffer cb, unsigned slot, VkImage img, VkFormat fmt, uint32_t w, uint32_t h, uint64_t hold_ns,
+                         int color, int *depth);
 #endif
 // (step 7) 1 while a body was posed lately (the replay copies the scene depth only then). Any thread, no lock.
 int sora_draw_scene_wanted(void);
+// (s328 costmeter, sora_draw_win.c) the mod cost meter's exe half: running ns totals the driver reads (sora_totk_cost_read,
+// tools/sora/driver/sora_totk_cost.h). game = the game thread's skin publish (sora_draw_actor_pose / _world) + the KH2 effects
+// tick (sora_fx_swing*); present = the present's mod passes (gfx_present.c: HDR effects copy, probe, body, HUD, save picture,
+// KH2 menu); gpu = those passes' GPU time (timestamps only with TOTK_SORA_COSTGPU=1, default 0: the command stream unchanged).
+// Counting only: no behaviour. out[0] game ns, [1] present ns, [2] presents counted, [3] gpu ns, [4] gpu samples.
+void sora_cost_game_add(uint64_t ns);
+void sora_cost_present_add(uint64_t ns);
+void sora_cost_gpu_add(uint64_t ns);
+__declspec(dllexport) void sora_totk_cost_read(uint64_t out[5]);

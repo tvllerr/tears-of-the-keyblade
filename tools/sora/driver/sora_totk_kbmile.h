@@ -116,6 +116,9 @@ static const KmMile KM_MILES[] = {
     {"every shrine", KM_ALL_SHRINES, NULL, {NULL}, NULL, 0, {21, -1}},                                                               // Ultima Weapon
     {"every Lightroot", KM_ALL_LIGHTROOTS, NULL, {NULL}, NULL, 0, {20, -1}},                                                         // Fenrir
     {"Master Kohga (Yiga in the Depths)", KM_STEP, "Step_MinusYiga", {"Complete"}, NULL, 0, {23, -1}},                              // Winner's Proof
+    // (s324 bustertears, Legend of Kairi s324 buster sora_unlock.h: 40 shrines, user s324) Buster Sword: row 28 exists only with
+    // TOTK_SORA_KBBUSTER=1 (sora_totk_kb.h; off = no row 28 = this line unlocks nothing)
+    {"40 shrines", KM_SHRINES, NULL, {NULL}, NULL, 40, {28, -1}},                                                                   // Buster Sword
 };
 #define KM_N ((int)(sizeof KM_MILES / sizeof KM_MILES[0]))
 #define KM_SHRINE_N 152
@@ -255,6 +258,9 @@ static int kbm_check(const char *why) {
             for (int j = 0; j < i; j++) dup |= KM.step_h[j] == KM.step_h[i];
             if (!dup && ln < (int)sizeof line - 1)
                 ln += snprintf(line + ln, sizeof line - ln, "; %s %s", m->flag + 5, got ? km_step_name(i, sv, b, sizeof b) : "?");
+        } else if (m->kind == KM_SHRINES) {   // (s324: at least n shrines Clear, the same count as the 1-per-step rest)
+            reached = clear >= m->n, test = reached && clear_real < m->n;
+            snprintf(what, sizeof what, "shrines Clear %d (>= %d)", clear, m->n);
         } else if (m->kind == KM_LIGHTROOTS) {
             reached = open >= m->n, test = reached && open_real < m->n;
             snprintf(what, sizeof what, "Lightroots Open %d (>= %d)", open, m->n);

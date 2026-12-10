@@ -390,8 +390,10 @@ static void kbfx_main(char **rn, int nr, const char *sfx_path) {
             // the real packs: every KH2 Keyblade has its own sparks + hit sounds + whooshes, ours their own sparks + sound
             fresh((const char *const *)rn, nr);
             g_sfx = (const char *const *)sn, g_sfx_val = sv, g_nsfx = ns;
-            int own_hit = 0, own_se = 0, own_sw = 0, own_shed = 0;
+            int own_hit = 0, own_se = 0, own_sw = 0, own_shed = 0, nkk = 0;   // (s324: nkk = rows on the Kingdom Key's set "")
+            for (int r = 0; r < KR_N; r++) nkk += !KR_TAB[r].set[0];
             for (int r = 2; r < KR_N; r++) {
+                if (!KR_TAB[r].set[0]) continue;   // (s324 bustertears: the Buster Sword = the Kingdom Key's set, as rows 0 / 1)
                 int kb[KB_SLOTS];
                 kb_default(kb);
                 kb[KB_MAIN] = KR_TAB[r].id;
@@ -406,9 +408,10 @@ static void kbfx_main(char **rn, int nr, const char *sfx_path) {
                 own_shed += d && d->nshed > 0;
             }
             printf("  real packs: %d of %d Keyblade rows their own hit spark, %d own hit sound (Calamity's Gaze: KH2's hit, kbsecg 0), %d own whooshes, %d shed\n",
-                   own_hit, KR_N - 2, own_se, own_sw, own_shed);
-            CHECK(own_hit == KR_N - 2, "real packs: own sparks %d", own_hit);
-            CHECK(own_se == KR_N - 3, "real packs: own hit sounds %d", own_se);
+                   own_hit, KR_N - nkk, own_se, own_sw, own_shed);
+            CHECK(nkk == 3, "rows on the Kingdom Key's set: %d (0x029, 0x051, the Buster Sword 0x7e05)", nkk);
+            CHECK(own_hit == KR_N - nkk, "real packs: own sparks %d", own_hit);
+            CHECK(own_se == KR_N - nkk - 1, "real packs: own hit sounds %d", own_se);
             CHECK(own_sw == 28, "real packs: own whooshes %d (the 28 KH2 sets)", own_sw);
             CHECK(own_shed == 2, "real packs: shed sets %d (p1, c1)", own_shed);
         }
@@ -432,7 +435,7 @@ int main(int argc, char **argv) {
               "row %d: 0x%x \"%s\" \"%s\" vs LoK 0x%x \"%s\" \"%s\"", i, KR_TAB[i].id, KR_TAB[i].set, KR_TAB[i].alt, KBFX_TAB[i].id,
               KBFX_TAB[i].set, KBFX_TAB[i].alt);
     for (int i = 0; i < KR_N; i++) g_ids[g_nids++] = KR_TAB[i].id;
-    int extra[] = {0, 0x50, 0x52, 0x7e00, 0x7e05, 0xffff};   // (no row: the Kingdom Key's)
+    int extra[] = {0, 0x50, 0x52, 0x7e00, 0x7e06, 0xffff};   // (no row: the Kingdom Key's; s324: 0x7e05 = the Buster Sword row now)
     for (int i = 0; i < 6; i++) g_ids[g_nids++] = extra[i];
 
     // ---- packs (LoK kbfx_test.c's + variants)
@@ -466,8 +469,9 @@ int main(int argc, char **argv) {
             seen[i] = kr_trail(KR_TAB[i].id, tears_find, true, &set, NULL);
             CHECK(seen[i] >= 0 && !strcmp(set, KR_TAB[i].set), "real pack: %s (0x%x) has its own ribbon (%d, set \"%s\")", kb_name(KR_TAB[i].id),
                   KR_TAB[i].id, seen[i], set);
-            if (i >= 2)   // (rows 0 / 1 are both the Kingdom Key)
+            if (i >= 2 && KR_TAB[i].set[0])   // (rows 0 / 1 are both the Kingdom Key; s324: the Buster Sword row too, set "")
                 for (int j = 1; j < i; j++) CHECK(seen[i] != seen[j], "real pack: rows %d and %d share ribbon %d", i, j, seen[i]);
+            if (!KR_TAB[i].set[0]) CHECK(seen[i] == seen[0], "real pack: row %d (0x%x, set \"\") = the Kingdom Key's ribbon", i, KR_TAB[i].id);
         }
         printf("  real pack %s: %d elements, all %d Keyblade rows their own kb<set>_trail\n", path, nr, KR_N);
     } else printf("  (no real pack at %s: skipped)\n", path);

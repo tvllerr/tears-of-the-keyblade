@@ -7,5 +7,6 @@ N=$1; F=$2; E=$3; OUT="${4:-$R/sb/s159}"; PRE=""
 [ "$E" -gt 0 ] && PRE="--pre $(seq -s, 0 $((E-1)))"
 sh "$D/runcams.sh" "$F" "$E" "$OUT" "$N" 600 "$PRE" >/dev/null || { echo "$N RUN FAILED"; exit 1; }
 python -E -P "$D/fxsolve.py" "$OUT" "$N" --out "$OUT/$N.json" > "$OUT/$N.solve.txt" || { echo "$N SOLVE FAILED"; exit 1; }
-python -E -P "$R/recon/s156_work/fxv_cmp.py" "$OUT/$N.json" "$R/recon/s156_work/oraclev_${N%x}.json" > "$OUT/$N.cmp.txt" 2>&1
+A="$OUT/$N.json"; [ -e "$A" ] || A="$OUT/$N.fxv"  # (s328: a packed .fxv.z is unpacked by fxv_cmp's load_any)
+python -E -P "$R/recon/s156_work/fxv_cmp.py" "$A" "$R/recon/s156_work/oraclev_${N%x}.json" > "$OUT/$N.cmp.txt" 2>&1
 echo "== $N"; sed 1d "$OUT/$N.solve.txt"; grep -E "frames ok|RESULT|not 1:1|INCONS" "$OUT/$N.cmp.txt"

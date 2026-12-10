@@ -33,8 +33,8 @@
 // itself after 1.5 s), _MKAUTO=1 (Triangle at a full gauge = Healing Light by itself).
 // Not ported (Tears has no twin): Roxas (no rescue as Roxas), the duel / revive / co-op exclusions, BotW's ragdoll mode 2
 // (g_mkrag: Tears' guard drop has one mode), the hop stop gap g_mk_stop / mk_keep (TotK keeps the body on the ground: a
-// ground swing never leaves it), his own
-// hit sparks (mk_hit: hits.h sora_fx_hit has no hook), the party (P1: g_mk_party_off is wired when it merges).
+// ground swing never leaves it). Ported since s321 (were listed here): his own hit sparks = sora_totk_kbfx.h's LoK
+// mk_kbfx_name (TOTK_SORA_MKFX); the party hide = sora_totk_party.h party_mk_off through g_mk_party_off.
 // (s324 mickey2, gap audit I1) Mickey's puppet = LoK sora.c s118 mkrig: in Link's own states (the mimic's classes: climb /
 // swim / down / ride / power / other / event / dive) Mickey takes Link's pose on HIS rig (LoK runtime/sora_ragmap_mickey.h,
 // unchanged; the KH2 numbers from data/ragmap/mickey.bin, baked from the player's KH2 files) through sora_totk_mimic.h's
@@ -262,6 +262,14 @@ static uint64_t (*g_mk_prev_block)(void);
 static void (*g_mk_prev_filter)(void);
 static void (*g_mk_prev_hud_drive)(void);
 static int (*g_mk_prev_surv)(void);
+// (s324 tcoop04, co-op stage 4 revive: LoK sora_mickey.h's three revive hooks; the co-op driver defines them in sora_totk_netfx.h,
+// the single-player driver gets these: the same code as before)
+#ifndef MK_KO_VETO
+#define MK_KO_VETO() false           // (LoK: && !rv_ko_mine(): revive's clamp KO is not Mickey's)
+#endif
+#ifndef MK_TAKE_KO
+#define MK_TAKE_KO(why) false        // (LoK: rv_take_ko(why) before mc_kill_link: a live friend in the room = DOWNED instead)
+#endif
 #define MK_LOG(...) do { if (g_mk_log) LOG(__VA_ARGS__); } while (0)
 
 // ---- the data files (Q-C: read, never compiled)
@@ -1085,7 +1093,7 @@ static void mk_tick(double t, unsigned wf, bool fp, int verb, const float feet[3
     bool ko = false, chose = false;
     if (MK.surv_count) {
         int what = 0, n = MK.surv_count(&what);
-        if (n != MK.seen_surv) MK.seen_surv = n, ko = what == 3 && !MK.active;
+        if (n != MK.seen_surv) MK.seen_surv = n, ko = what == 3 && !MK.active && !MK_KO_VETO();   // (s324 tcoop04: LoK && !rv_ko_mine())
     }
     if (MK.force && !MK.active) ko = true;
     MK.force = false;
@@ -1103,7 +1111,7 @@ static void mk_tick(double t, unsigned wf, bool fp, int verb, const float feet[3
         if (r == 2) {
             LOG("[mickey] choice: \"It's all over...\" -> KH2 Game Over");
             MK.rescues++, MK.doomed = true;
-            mkc_kill_link();
+            if (!MK_TAKE_KO("Mickey: \"It's all over...\"")) mkc_kill_link();   // (s324 tcoop04: LoK, a live friend in the room = DOWNED instead)
             return;
         }
         LOG("[mickey] choice: \"I won't give up!\"");
@@ -1136,7 +1144,7 @@ static void mk_tick(double t, unsigned wf, bool fp, int verb, const float feet[3
             LOG("[mickey] KH2 rule: hit enemies / HOLD Triangle (D-Charge) to fill the Drive gauge (3 bars), then Triangle = Healing Light; Square = Pearl (%d MP)", MK.pearl_mp);
         } else {
             MK.doomed = true;
-            if (chose) mkc_kill_link();
+            if (!MK_TAKE_KO(chose ? "Mickey's roll lost" : "Mickey's roll lost, no choice screen") && chose) mkc_kill_link();   // (s324 tcoop04: LoK)
         }
     }
     if (!MK.active) return;

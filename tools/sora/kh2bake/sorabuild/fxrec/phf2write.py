@@ -5,7 +5,8 @@ Own code; only format / behaviour facts from recon/S161_HELPER_WRITER.md are use
 
 An out dir is what runfile.sh makes: <tag>.list, <tag>.fxname, <tag>.texsrc ("<rec> <run txt>": the run whose log holds that
 recording's ELEMENT/TAIL line and TEXID table; missing file = <tag>_A.txt for all), <tag>.texhd/.fxhd (pkg lines),
-<tag>.<rec>.fxv (s164 binary fxv2, preferred) or <tag>.<rec>.json (fxv1). Writes <dir>/kh2_fx.bin and <dir>/kh2_fx.json (via temp files + rename; refuses the PHH oracle).
+<tag>.<rec>.fxv (s164 binary fxv2, preferred), <tag>.<rec>.fxv.z (s328: the same bytes zlib-packed by recordall.py after a file is
+recorded, so an install keeps ~0.7 GB of recordings instead of ~4 GB) or <tag>.<rec>.json (fxv1). Writes <dir>/kh2_fx.bin and <dir>/kh2_fx.json (via temp files + rename; refuses the PHH oracle).
 """
 import hashlib
 import itertools
@@ -200,11 +201,64 @@ def _const(s):
     return X86_NAN if s == "NaN" else float(s)
 
 
+def pack_fxv(path):
+    """(s328) <name>.fxv -> <name>.fxv.z (zlib level 3, 6.4x on the biggest real file), then the raw file is removed; temp + rename, so a
+    killed pack leaves the raw file whole. -> (raw bytes, packed bytes). An old install's leftover .fxv is packed the same way."""
+    tmp = path + ".z.tmp"
+    co = zlib.compressobj(3)
+    n = 0
+    with open(path, "rb") as f, open(tmp, "wb") as o:
+        for b in iter(lambda: f.read(1 << 23), b""):
+            o.write(co.compress(b))
+        o.write(co.flush())
+        n = o.tell()
+    raw = os.path.getsize(path)
+    os.replace(tmp, path + ".z")
+    os.remove(path)
+    return raw, n
+
+
+def pack_dir(d):
+    """(s328) pack every <name>.fxv of one recording dir; -> (raw bytes, packed bytes). Leftover .z.tmp (a killed pack) are dropped first."""
+    raw = packed = 0
+    for n in sorted(os.listdir(d)):
+        p = os.path.join(d, n)
+        if n.endswith(".fxv.z.tmp"):
+            os.remove(p)
+        elif n.endswith(".fxv") and os.path.isfile(p):
+            r, k = pack_fxv(p)
+            raw += r
+            packed += k
+    return raw, packed
+
+
+def read_fxv(path):
+    """(s328) fxvbin.read(path) for <name>.fxv, or for <name>.fxv.z when the raw file is gone: unpacked to <name>.fxv.dec (streamed),
+    read whole, the temp removed before the first frame is asked for. A raw .fxv wins when both exist (a pack that was cut short)."""
+    if os.path.exists(path):
+        return fxvbin.read(path)
+    tmp = path + ".dec"
+    do = zlib.decompressobj()
+    try:
+        with open(path + ".z", "rb") as f, open(tmp, "wb") as o:
+            for b in iter(lambda: f.read(1 << 23), b""):
+                o.write(do.decompress(b))
+            o.write(do.flush())
+        if not do.eof:
+            die("%s.z: torn zlib stream" % path)
+        return fxvbin.read(tmp)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def frames_of(path):
     """yield the frame objects of one recording one by one: <name>.fxv (s164 binary fxv2: batches carry "vb" = ready
     vertex bytes, exact bits) or else <name>.json (fxv1; the file text is held, the parsed objects are not)"""
-    if os.path.exists(path[:-5] + ".fxv"):
-        yield from fxvbin.read(path[:-5] + ".fxv")[1]
+    if os.path.exists(path[:-5] + ".fxv") or os.path.exists(path[:-5] + ".fxv.z"):
+        yield from read_fxv(path[:-5] + ".fxv")[1]
         return
     text = open(path, encoding="utf-8").read()
     head = text.find('"perFrame": [')

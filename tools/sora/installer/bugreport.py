@@ -9,9 +9,12 @@ Every text file is scrubbed first (Windows user name, this PC's name, IP address
 out and scrub_notes.txt says so. LoK's behaviour kept: the long-path fix for an 8.3 %~dp0, copies of files the game still
 holds open (last 40 MB), the two vulkaninfo tries with a time limit (s293: a hung driver never stops the zip), the zip
 written entry by entry from the scrubbed bytes only, the stage folder in %TEMP% removed after.
-Tears differences: no Savage Wind folder (Tears' settings totk.ini sit in the install folder), no multiplayer scrub rules
-(single player: no room keys, peers or join codes exist), the zip's name and last line name Tears and its GitHub issues page
+Tears differences: no Savage Wind folder (Tears' settings totk.ini sit in the install folder), the zip's name and last line name Tears and its GitHub issues page
 (no personal name, as the on-screen notice of sora_totk_diag.h), test switches TOK_BUGREPORT_* instead of KAIRI_BUGREPORT_*.
+(s328 tinvite) Multiplayer scrub = LoK's: the copy of the Multiplayer launcher loses the values after PEERS= / ROOMKEY= / NET_KEY= /
+PLAYERNAME= / NET_NAME= (not a %variable%, not empty), and every file loses ROOMKEY / PLAYERNAME / SORA_NET_KEY / SORA_NET_PEERS /
+SORA_NET_NAME values (so a hand edit or a totk.ini line cannot leak the room key, the friends' names or the player name); IPs were
+already scrubbed. No join codes exist in Tears.
 The .bat sets only SORA_ROOT (= its own folder) and runs the .ps1 with -File: no path is ever put on a command line.
 """
 import brand
@@ -75,6 +78,7 @@ Put-Files $root 'keyblade-install.json' 'install_folder'
 Put-Files $root 'totk.ini' 'install_folder'
 Put-Files $root '*.bat' 'launchers'
 Put-Files $root '*.ps1' 'launchers'
+# (s328 tinvite) the Multiplayer launcher copy's PEERS / ROOMKEY / PLAYERNAME rule runs in the scrub loop below (review328g L4).
 
 # what is installed, by name and size only (no file content): shows a missing or empty data file at a glance
 try {
@@ -261,7 +265,23 @@ foreach ($pair in @(@($env:USERNAME, '<user>'), @($env:COMPUTERNAME, '<pc>'))) {
         }
     }
 }
+# (s328 tinvite, LoK $rxNetName) a room key / friends list / player name that shows up as NAME=value in ANY file (a log line, totk.ini, a
+# hand-made copy of a launcher line) goes to the end of its line, unless the value is a %variable% or empty. "peers=3" in a log stays.
+# Only a WHOLE %NAME% (the launcher's own TOTK_SORA_NET_KEY=%ROOMKEY%) or an empty value is kept (review328g L5).
+$rxMulti = [Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::Multiline
+$rxNetName = New-Object Text.RegularExpressions.Regex('((?:ROOMKEY|PLAYERNAME|SORA_NET_KEY|SORA_NET_PEERS|SORA_NET_NAME)[ \t]*=)(?![ \t]*(?:%[A-Za-z_][A-Za-z0-9_]*%"?|"?)[ \t]*\r?$)[^\r\n]*', $rxMulti)
+# (review328g L4) the copy of the Multiplayer launcher: the same rule + PEERS / NET_KEY / NET_NAME, applied in the loop below
+$rxLauncher = New-Object Text.RegularExpressions.Regex('((?:PEERS|ROOMKEY|NET_KEY|PLAYERNAME|NET_NAME)[ \t]*=)(?![ \t]*(?:%[A-Za-z_][A-Za-z0-9_]*%"?|"?)[ \t]*\r?$)[^\r\n]*', $rxMulti)
+# (review328g M1) the game prints player names in its own shapes: name "X", hello from "X", peer N "X" left, slot N "X",
+# [net] peer N joined: X ip:port, clash with X: now N
+$rxNameQ = New-Object Text.RegularExpressions.Regex('((?:\bname|hello from|peer \d+|slot \d+:?|clash with) )"[^"\r\n]*"', $rxOpt)
+$rxJoined = New-Object Text.RegularExpressions.Regex('(\[net\] peer \d+ joined: ).*?( \S+:\d+)', $rxOpt)
+$rxClash = New-Object Text.RegularExpressions.Regex('(clash with ).*?(: now \d+)', $rxOpt)
 function Scrub-Text([string]$t) {
+    $t = $rxNetName.Replace($t, '${1}<removed>')
+    $t = $rxNameQ.Replace($t, '${1}"<name>"')
+    $t = $rxJoined.Replace($t, '${1}<name>${2}')
+    $t = $rxClash.Replace($t, '${1}<name>${2}')
     $t = $rxUsers.Replace($t, '${1}<user>')
     $t = $rxIp4.Replace($t, $ip4Eval)
     $t = $rxIp6a.Replace($t, '<ip>')
@@ -272,6 +292,35 @@ function Scrub-Text([string]$t) {
 }
 $scrubNotes = New-Object System.Collections.ArrayList
 $nScrubbed = 0
+# (review328g M1) scrub by VALUE too: the player name, room key and friends' host names the player set (any *.bat of the install folder,
+# sora_net_name / _key / _peers of totk.ini) and the Windows user name cut to 15 characters (the game cuts the default name there) go
+# out of EVERY file wherever they are printed (3 or more characters, matched literally, upper / lower case alike)
+function Add-Secret([string]$v, [string]$repl) {
+    $v = $v.Trim().Trim('"').Trim()
+    if ($v.Length -lt 3 -or $v -match '^%.*%$') { return }
+    foreach ($variant in @($v, (Latin1-Of $v))) {
+        [void]$wholeWords.Add(@((New-Object Text.RegularExpressions.Regex([regex]::Escape($variant), $rxOpt)), $repl))
+    }
+}
+function Add-SetLine([string]$name, [string]$val) {
+    switch -Regex ($name) {
+        '^(?i:PEERS|SORA_NET_PEERS)$' { foreach ($pp in $val.Split(',')) { Add-Secret ($pp.Trim() -replace ':\d+$', '') '<peer>' } }
+        '^(?i:ROOMKEY|SORA_NET_KEY)$' { Add-Secret $val '<key>' }
+        default { Add-Secret $val '<player>' }
+    }
+}
+try {
+    $un = [string]$env:USERNAME
+    if ($un.Length -gt 15) { Add-Secret $un.Substring(0, 15) '<user>' }
+    foreach ($b in @(Get-ChildItem -LiteralPath $root -Filter '*.bat' -File -ErrorAction SilentlyContinue)) {
+        $bt = [IO.File]::ReadAllText($b.FullName)
+        foreach ($m in [regex]::Matches($bt, '(?im)^[ \t]*set[ \t]+"?[ \t]*(PLAYERNAME|ROOMKEY|PEERS)[ \t]*=([^"\r\n]*)')) { Add-SetLine $m.Groups[1].Value $m.Groups[2].Value }
+    }
+    $ini = Join-Path $root 'totk.ini'
+    if (Test-Path -LiteralPath $ini) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($ini), '(?im)^[ \t]*(sora_net_(?:name|key|peers))[ \t]*=?[ \t]*([^\r\n]*)')) { Add-SetLine $m.Groups[1].Value $m.Groups[2].Value }
+    }
+} catch { [void]$scrubNotes.Add('could not read the player name / room key to scrub them by value: ' + $_.Exception.Message) }
 # the zip is written here, entry by entry, from the SCRUBBED bytes only: a file that cannot be read or scrubbed is not in it
 # (scrub_notes.txt says so) and does not stop the zip, even when it cannot be removed from the report folder either
 $code = 0
@@ -311,6 +360,7 @@ foreach ($f in @(Get-ChildItem -LiteralPath $stage -Recurse -File -ErrorAction S
                 # are dropped and the rest is scrubbed like any text, instead of leaving the whole log out
                 if ($hasNul) { $t = $t.Replace([string][char]0, ''); [void]$scrubNotes.Add('NUL bytes removed: ' + $rel) }
                 $t2 = Scrub-Text $t
+                if ($rel -like 'launchers\*' -and $f.Extension -ieq '.bat') { $t2 = $rxLauncher.Replace($t2, '${1}<removed>') }
                 $sb = $L1.GetBytes($t2)
                 # the scrubbed text also goes back into the report folder (it is shown when the zip cannot be made); best effort
                 if ($hasNul -or ($t2 -cne $t)) { try { [IO.File]::WriteAllBytes($f.FullName, $sb) } catch { } }

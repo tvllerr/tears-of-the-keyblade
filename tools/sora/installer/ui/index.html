@@ -56,6 +56,8 @@
         <div class="sect">Set up</div>
         <button class="row go" id="r-go" data-help="h-go" disabled><span class="lbl" id="go-lbl">Install Tears of the Keyblade</span><span class="val" id="v-go"></span></button>
         <button class="row" id="r-credits" data-help="h-credits"><span class="lbl">Credits</span><span class="val">View</span></button>
+        <div class="sect" id="sect-mp" hidden>Play together</div>   <!-- (s328 tinvite) the multiplayer download only -->
+        <button class="row" id="r-mp" data-help="h-mp" hidden><span class="lbl">Invite friends</span><span class="val" id="v-mp">Set up...</span></button>
         <button class="row" id="r-remove" data-help="h-remove" hidden><span class="lbl">Uninstall</span><span class="val">Remove...</span></button>
         <p class="note">Everything the installer writes goes into this one folder:<br><span id="root-path" class="path"></span></p>
       </div>
@@ -79,6 +81,12 @@
         <div class="hp" id="h-credits">
           <p>Who made this, and the free tools it is built with.</p>
         </div>
+        <div class="hp" id="h-mp">
+          <p>Play with up to <b>3 friends</b> over the internet. Everybody installs <b>Tailscale</b> or <b>ZeroTier</b> (both free) and
+            joins the same network, runs the very same Tears of the Keyblade release and uses the same <b>room key</b>. Put in your
+            friends' addresses here: <b>Play Tears of the Keyblade Multiplayer.bat</b> uses them.</p>
+          <p class="st" id="st-mp"></p>
+        </div>
         <div class="hp" id="h-remove">
           <p>Removes the game this installer built here, Sora's baked files and the shortcuts. Your Tears of the Keyblade
             saves (<b>profile</b>) stay unless you tick the box. Your TotK Recomp and KINGDOM HEARTS folders are never touched.</p>
@@ -97,6 +105,7 @@
       <div class="wt">Tears of the Keyblade</div>
       <div class="wsub">is ready</div>
       <button class="btn playbtn" id="b-play" type="button">Play</button>
+      <button class="btn playbtn" id="b-playmp" type="button" hidden>Play together</button>
     </div>
     <p class="lead" id="run-lead">You can keep using your PC. If you close this window the install stops, and the next time it
       carries on where it stopped.</p>
@@ -114,11 +123,51 @@
       <button class="btn" id="b-logs" type="button">Open logs</button>
       <button class="btn" id="b-folder" type="button" hidden>Open the game folder</button>
       <button class="btn" id="b-shortcut" type="button" hidden>Add a desktop shortcut</button>
+      <button class="btn" id="b-shortcutmp" type="button" hidden>Add a Multiplayer desktop shortcut</button>
+      <button class="btn" id="b-invite" type="button" hidden>Invite friends</button>
       <span class="grow"></span>
       <button class="btn" id="b-back" type="button" hidden>Back</button>
       <button class="btn warn" id="b-cancel" type="button">Stop</button>
     </div>
     <pre class="log" id="log" hidden></pre>
+  </section>
+
+  <!-- ============================================================ (s328 tinvite) invite friends (port of LoK s292; no join codes) -->
+  <section class="screen" id="s-friends" hidden>
+    <h1>Invite friends</h1>
+    <p class="lead">Up to 3 friends can play with you. Everybody installs <b>Tailscale</b> or <b>ZeroTier</b> (free), joins the same
+      network, runs the very same Tears of the Keyblade release and puts in the same room key. Each of you keeps your own save.</p>
+    <div class="fr">
+      <div class="fcol">
+        <label class="flbl" for="f-name">Your name <span class="fopt">(shown over Sora)</span></label>
+        <input id="f-name" type="text" spellcheck="false" autocomplete="off" maxlength="15" placeholder="(your PC user name)">
+        <p class="fhint">1 to 15 letters, numbers, spaces, dots, dashes or _. Leave blank for the game's own name.</p>
+        <label class="flbl" for="f-peers">Friends' names or addresses</label>
+        <textarea id="f-peers" rows="3" spellcheck="false" autocomplete="off" placeholder="friend-pc&#10;100.101.102.103"></textarea>
+        <p class="fhint">One a line (up to 3): a Tailscale name (like <b>friend-pc</b> or <b>x.ts.net</b>) or the <b>100.x.y.z</b> / ZeroTier address. :7792 is added for you.</p>
+        <label class="flbl" for="f-key">Room key</label>
+        <div class="fkey"><input id="f-key" type="text" spellcheck="false" autocomplete="off" maxlength="64" placeholder="the same words for everybody"><button class="btn" id="b-mkkey" type="button">Make one</button><button class="btn" id="b-copykey" type="button">Copy room key</button></div>
+        <p class="fhint">12 to 64 letters, numbers, spaces, dots, dashes or _. Keep it private: send it separately from your address.</p>
+        <p class="fwarn" id="f-warn" hidden></p>
+        <p class="ferr" id="f-err" hidden></p>
+      </div>
+      <div class="fcol fmine">
+        <div class="flbl">Send your friends</div>
+        <div class="mine" id="f-mine"></div>
+        <button class="btn" id="b-fcopy" type="button">Copy invite for friends</button>
+        <p class="fhint">Copies your address, port and release only (never your room key). The first time, Windows may ask to let totk.exe through the firewall: allow it.</p>
+        <details class="fadv" id="f-adv">
+          <summary id="f-adv-sum">Advanced (Port: 7792)</summary>
+          <div class="fadv-body">
+            <label class="flbl" for="f-port">Local UDP port</label>
+            <input id="f-port" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" maxlength="5" placeholder="7792">
+            <p class="fhint">Default <b>7792</b> (1024 to 65535). Only change if another program uses 7792.</p>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="actions"><button class="btn" id="b-fsave" type="button">Save</button><span class="fok" id="f-ok"></span>
+      <span class="grow"></span><button class="btn" id="b-fback" type="button">Back</button></div>
   </section>
 
   <!-- ============================================================ credits -->

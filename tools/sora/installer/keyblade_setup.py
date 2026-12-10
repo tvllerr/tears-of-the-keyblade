@@ -35,6 +35,7 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brand  # noqa: E402
+import friends  # noqa: E402
 import kbuild  # noqa: E402
 import kgame  # noqa: E402
 import kh2find  # noqa: E402
@@ -166,6 +167,7 @@ class State:
         self.desktop_dir = ""              # tests only: where /api/shortcut puts the .lnk instead of the real Desktop
         self.choices_file = os.path.join(self.release, brand.UI_STATE, "choices.json")
         prev = totkfind._read_json(self.choices_file) or {}
+        friends.init_state(self, prev)      # (s328 tinvite) the Invite friends box (the multiplayer download only)
         rec = kbuild.read_record(self.target)
         self.installed = bool(rec.get("done"))     # (the page polls: the record is read here and after a run, never per poll)
         self.need_gb = self.need_now()
@@ -209,7 +211,10 @@ class State:
         try:
             os.makedirs(os.path.dirname(self.choices_file), exist_ok=True)
             with open(self.choices_file, "w", encoding="utf-8", newline="\n") as f:
-                json.dump({"totk": self.totk["path"], "kh2": self.kh2["path"]}, f)
+                ch = {"totk": self.totk["path"], "kh2": self.kh2["path"]}
+                if friends.friends_for_choices(self) is not None:
+                    ch["friends"] = friends.friends_for_choices(self)
+                json.dump(ch, f)
         except OSError:
             pass
 
@@ -225,7 +230,8 @@ class State:
                     "game": brand.GAME_VERSION, "phases": [{"key": k, "label": l, "state": self.pstate[k], "frac": round(self.prog[k], 3)}
                                                           for k, l in kbuild.PHASES],
                     "frac": round(frac, 4), "now": self.now, "elapsed": round(el), "error": self.error, "seq": self.seq,
-                    "lines": lines, "installed": self.installed,
+                    "lines": lines, "installed": self.installed, "multiplayer": self.multiplayer,
+                    "friends": friends.friends_summary(self),
                     "free_gb": round(totkfind.free_gb(self.target), 1), "need_gb": self.need_gb}
 
     # -------------------------------------------------------------------------------------------- the run
@@ -272,19 +278,23 @@ class State:
                 apply_release(self.release, self.target, self.add_log)
             ctx = kbuild.Ctx(self.target, self.totk["path"], self.kh2["path"], log=self.add_log, progress=self.progress,
                              cancel=self.cancel_ev, runner=self._runner, sora=self.sora_dev)
+            ctx.friends = dict(self.friends, now=self.friends_now)     # (s328 tinvite) kbuild's launcher step: kgame.write_launchers(friends=)
             kbuild.run_all(ctx)
             with self.lock:
                 self.status, self.installed = "done", True
                 self.now = "%s is ready" % brand.NAME
+            friends.flush_friends(self)         # (review328g L7) a Save sent during the run: the launcher gets it too
             self.add_log("[installer] done")
         except kbuild.Cancelled:
             with self.lock:
                 self.status, self.now = "cancelled", "Stopped. Press Install to carry on where it stopped."
             self.add_log("[installer] stopped")
+            friends.flush_friends(self)
         except (kbuild.InstallError, OSError, RuntimeError) as e:
             with self.lock:
                 self.status, self.error = "failed", str(e)
             self.add_log("[installer] FAILED: %s" % e)
+            friends.flush_friends(self)
         except Exception as e:  # noqa: BLE001 - shown to the player, never a silent end
             import traceback
             self.add_log(traceback.format_exc())
@@ -387,6 +397,8 @@ def make_handler(st, token):
                     except ValueError:
                         since = 0
                     return self._send(200, st.snapshot(since))
+                if u.path == "/api/friends":    # (s328 tinvite) the Invite friends box
+                    return self._send(200, friends.friends_view(st))
                 return self._send(404, {"error": "no such api"})
             rel = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
             p = os.path.normpath(os.path.join(UI, rel))
@@ -448,18 +460,26 @@ def make_handler(st, token):
                     os.startfile(os.path.normpath(p))  # noqa: S606 - one of our own folders in Explorer
                 return self._send(200, {})
             if u == "/api/play":            # fixed path, only after a finished install; no request field is used
+                if body.get("multi") is True and not st.multiplayer:
+                    return self._send(200, {"error": friends.NO_MULTI})
                 if st.status != "done":
                     return self._send(200, {"error": "The install is not finished yet."})
-                return self._send(200, kgame.play(st.target))
+                return self._send(200, kgame.play(st.target, multi=body.get("multi") is True))
             if u == "/api/shortcut":
+                if body.get("multi") is True and not st.multiplayer:
+                    return self._send(200, {"error": friends.NO_MULTI})
                 if st.status != "done":
                     return self._send(200, {"error": "The install is not finished yet."})
                 try:
-                    p = kgame.desktop_shortcut(st.target, st.desktop_dir)
+                    p = kgame.desktop_shortcut(st.target, st.desktop_dir, multi=body.get("multi") is True)
                 except RuntimeError as e:
                     return self._send(200, {"error": str(e)})
                 st.add_log("[installer] desktop shortcut: %s" % p)
                 return self._send(200, {"ok": True})
+            if u == "/api/friends":     # (s328 tinvite) the Invite friends box: checked here, written only into the fixed launcher path
+                return self._send(200, friends.friends_save(st, body))
+            if u == "/api/friends/key":
+                return self._send(200, {"error": friends.NO_MULTI} if not st.multiplayer else {"key": friends.make_room_key()})
             if u == "/api/uninstall":
                 return self._send(200, st.uninstall(body.get("saves") is True))
             return self._send(404, {"error": "no such api"})

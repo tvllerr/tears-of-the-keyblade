@@ -69,6 +69,8 @@ import gear
 import kgame
 import kh2find
 import logo
+import pkgkind
+import heartless
 import shrines
 import totkfind
 import updrafts
@@ -99,7 +101,8 @@ WEIGHT = {"check": 1, "sora": 53, "lift": 8, "compile": 33, "game": 2, "prompts"
 # 4865 actor packs read, 270 rows; s323 worldobj: ~2 s, 13610 actor packs read, 264 rows)
 NEED_GB = 6.5          # gen (~1 GB) + objects (~0.6 GB) + totk.exe (0.25 GB) + the copies (~2.2 GB) + sora-data (~0.41 GB:
                        # model 7 MB + pose 86 MB + sfx.bin 317 MB, measured s319 on D:/SoraBotW/data) + room (GUESS)
-NEED_GB_BAKE = 10.5    # (s320 kh2bake) + the bake when not baked yet: measured on the dev PC (Steam KH2) sora-data 2.33 GB
+NEED_GB_BAKE = 11.0    # (s324 hlfx: + the Heartless fx / sfx rows: sora-data 3.4 GB + work 5.3 GB = 8.7 GB measured (du),
+                       # + the same ~20 % margin; was 10.5) (s320 kh2bake) + the bake when not baked yet: measured on the dev PC (Steam KH2) sora-data 2.33 GB
                        # (fx.bin 1.97 GB) + build-cache/kh2bake/work 5.13 GB (the KH2 extract + fx recordings) = 7.5 GB, + margin
                        # (s320 bake2: + the Drive Forms / party / summons / outfits / HUD sheets / params, 84 steps) sora-data
                        # 3.20 GB + work 5.20 GB = 8.4 GB measured (du), + the same ~20 % margin
@@ -107,7 +110,10 @@ KH2BAKE = ("tools", "kh2bake", "kh2bake.py")   # in the release folder (repo: to
 KH2KIT = ("kit", "kh2")                         # the bake kit in the release folder (Legend of Kairi's kit/mkkit.py output)
 EXPECT = ("tools", "kh2bake", "expect.json")    # sha256 + size of every baked file (the release's pins, made by pin_expect.py)
 # the bake's config = Legend of Kairi's installer's (installer.py config()); kit, kh2img, kh2exe, out, work are added per run
-BAKE_CFG = {"fx": "fxrec", "sounds": "recipe", "fx_keep": "used", "pose": "kh2"}
+BAKE_CFG = {"fx": "fxrec", "sounds": "recipe", "fx_keep": "used", "pose": "kh2",
+            # (s324 hlfx) Legend of Kairi's opt-in sorabuild key: the KH2 Heartless' hl_* rows appended to fx.bin / sfx.bin (its
+            # steps/heartless.py fx / sfx steps; tools/kh2bake/kh2bake.py). The driver plays them only with TOTK_SORA_HEARTLESS on.
+            "heartless": True}
 PROGRESS_LINE = re.compile(r"^\[progress\] (\d+)/(\d+) (\S+)")
 RUN_SCRIPT = ("import os, runpy, sys; p = sys.argv[1]; sys.path.insert(0, os.path.dirname(p)); sys.argv = sys.argv[1:]; "
               "runpy.run_path(p, run_name='__main__')")      # = TotK Recomp's tools/extract.py RUN_SCRIPT
@@ -1007,17 +1013,24 @@ def current_worldobj(ctx, r):
 
 
 def step_finish(ctx):
-    made = kgame.write_launchers(ctx.root, ctx.totk, ctx.guard, ctx.log)
+    multi = pkgkind.is_multi(ctx.manifest)       # (s328 tmpzip, LoK twopkg) the multiplayer download also gets its launcher + shortcut
+    made = kgame.write_launchers(ctx.root, ctx.totk, ctx.guard, ctx.log, ctx.manifest, getattr(ctx, "friends", None))
     lnk = kgame.folder_shortcut(ctx.root, ctx.log)
-    return {"launchers": made, "shortcut": lnk or ""}
+    out = {"launchers": made, "shortcut": lnk or ""}
+    if multi:
+        out["multi_shortcut"] = kgame.folder_shortcut(ctx.root, ctx.log, multi=True) or ""
+    return out
 
 
 def key_finish(ctx):
-    return fingerprint("finish-1", ctx.totk["path"], ctx.totk["python"], kgame.LAUNCHER_REV)
+    # (s328 tmpzip) the version + kind: the Multiplayer launcher carries the release id, and another download over this folder rewrites it
+    return fingerprint("finish-2", ctx.totk["path"], ctx.totk["python"], kgame.LAUNCHER_REV, ctx.manifest.get("version"),
+                       pkgkind.is_multi(ctx.manifest))
 
 
 def current_finish(ctx, r):
-    return os.path.isfile(os.path.join(ctx.root, brand.LAUNCHER))
+    return os.path.isfile(os.path.join(ctx.root, brand.LAUNCHER)) and \
+        (os.path.isfile(os.path.join(ctx.root, brand.MULTI_LAUNCHER)) == pkgkind.is_multi(ctx.manifest))
 
 
 STEPS = {"check": (step_check, None, None), "sora": (step_sora, key_sora, current_sora),
@@ -1031,10 +1044,11 @@ STEPS = {"check": (step_check, None, None), "sora": (step_sora, key_sora, curren
          "worldobj": (step_worldobj, key_worldobj, current_worldobj),
          "finish": (step_finish, key_finish, current_finish)}
 logo.register(PHASES, WEIGHT, STEPS)   # (s324 logo) the title logo step, before finish (logo.py)
+heartless.register(PHASES, WEIGHT, STEPS)   # (s324 hltears) the KH2 Heartless bake, before finish (heartless.py)
 
 # what the install made in root (uninstall removes these; profile/ = saves only on request)
 MADE = ["totk.exe", "romfs-index.bin", "sora_mod.dll", brand.SORA_DATA, brand.BUILD_CACHE, brand.LAUNCHER, brand.UPDATER,
-        brand.UNINSTALLER, brand.BUGREPORT, brand.BUGREPORT_PS1, brand.SHORTCUT, brand.RECORD, "logs"] + list(totkfind.GAME_FILES) + list(totkfind.GAME_DIRS)
+        brand.UNINSTALLER, brand.BUGREPORT, brand.BUGREPORT_PS1, brand.SHORTCUT, brand.MULTI_LAUNCHER, brand.MULTI_SHORTCUT, brand.RECORD, "logs"] + list(totkfind.GAME_FILES) + list(totkfind.GAME_DIRS)
 
 
 def run_all(ctx, only=None):

@@ -41,10 +41,14 @@ typedef struct {
     uint32_t id;
     float v[3];
     unsigned at;               // sora_totk_updates() at the last renewal
+    int keep;                  // (s324 tcoop03d) on = 2: the row is kept (facing) but the velocity is the game's own
     unsigned steps, lifted, other;
     int mode;
     float game_v[3], our_v[3];
     float ymax, y0;
+    float yaw;                 // (s324 tcoop03d) the facing asked (sora_totk_enemy_face), NaN = none
+    unsigned yaw_at, faced;    //   renewed at; apply steps turned
+    float face_w;              //   the last turn rate written (rad/s, log)
 } Lift;
 static Lift g_l[EB_MAX];
 static SRWLOCK g_lock = SRWLOCK_INIT;
@@ -79,6 +83,7 @@ static void lift_off(int i, const char *why) {   // (lock held)
     Lift *l = &g_l[i];
     rt_logf("[sora-ebody] lift off %llx (%s): %u Cct steps, %u lifted, %u left to the game (mode 2+), last mode %d, rose %+.2f m\n",
             (unsigned long long)l->actor, why, l->steps, l->lifted, l->other, l->mode, l->ymax);
+    if (l->faced) rt_logf("[sora-ebody]   (s324 tcoop03d) facing: %u apply steps turned, last %.2f rad/s\n", l->faced, l->face_w);
     memset(l, 0, sizeof *l);
     atomic_fetch_sub(&g_n, 1);
 }
@@ -107,14 +112,14 @@ SORA_API int sora_totk_enemy_vel(uint64_t actor, uint32_t id, int on, float vx, 
             if (k < 0) {
                 k = free_i;
                 memset(&g_l[k], 0, sizeof g_l[k]);
-                g_l[k].actor = actor, g_l[k].id = id, g_l[k].mode = -1;
+                g_l[k].actor = actor, g_l[k].id = id, g_l[k].mode = -1, g_l[k].yaw = NAN;
                 g_l[k].y0 = readable(actor + 0x2b4, 12) ? ((const float *)(uintptr_t)(actor + 0x2b4))[1] : 0;
                 atomic_fetch_add(&g_n, 1);
                 rt_logf("[sora-ebody] lift on %llx id %u: cct %llx (vt main+%#llx), body %llx\n", (unsigned long long)actor, id,
                         (unsigned long long)cct, (unsigned long long)(q64(cct) - MOD_MAIN_BASE), (unsigned long long)body_of(actor));
             }
             Lift *l = &g_l[k];
-            l->cct = cct, l->v[0] = vx, l->v[1] = vy, l->v[2] = vz, l->at = now;
+            l->cct = cct, l->v[0] = vx, l->v[1] = vy, l->v[2] = vz, l->at = now, l->keep = on == 2;
             if (readable(actor + 0x2b4, 12)) {
                 float y = ((const float *)(uintptr_t)(actor + 0x2b4))[1] - l->y0;
                 if (y > l->ymax) l->ymax = y;
@@ -130,13 +135,13 @@ SORA_API int sora_totk_enemy_vel(uint64_t actor, uint32_t id, int on, float vx, 
 int sora_ebody_step(Cpu *c, uint64_t cct, void (*orig)(Cpu *)) {
     if (!atomic_load_explicit(&g_n, memory_order_acquire)) return 0;
     float v[3];
-    int k = -1;
+    int k = -1, keep = 0;
     unsigned now = sora_totk_updates();
     AcquireSRWLockShared(&g_lock);
     for (int i = 0; i < EB_MAX; i++)
-        if (g_l[i].actor && g_l[i].cct == cct && now - g_l[i].at <= EB_HOLD_UPDATES) { k = i, memcpy(v, g_l[i].v, 12); break; }
+        if (g_l[i].actor && g_l[i].cct == cct && now - g_l[i].at <= EB_HOLD_UPDATES) { k = i, keep = g_l[i].keep, memcpy(v, g_l[i].v, 12); break; }
     ReleaseSRWLockShared(&g_lock);
-    if (k < 0) return 0;
+    if (k < 0 || keep) return 0;   // (s324 tcoop03d: on = 2 keeps the game's own step)
     atomic_fetch_add_explicit(&g_steps_all, 1, memory_order_relaxed);
     uint32_t mode = readable(c->x[0] + 0x50, 4) ? *(const uint32_t *)(uintptr_t)(c->x[0] + 0x50) : 9;
     uint64_t out = c->x[2];
@@ -149,6 +154,47 @@ int sora_ebody_step(Cpu *c, uint64_t cct, void (*orig)(Cpu *)) {
     float *o = (float *)(uintptr_t)out;
     for (int j = 0; j < 3; j++) l->game_v[j] = o[j] - o0[j], o[j] = o0[j] + v[j], l->our_v[j] = v[j];
     l->lifted++;
+    return 1;
+}
+
+// (s324 tcoop03d) the facing: see sora_ebody.h. As sora_host_win.c cct_face_hook for Link: the apply module's x2 block
+// +0xc = the angular velocity it queues on the body (world rad/s), dt = the step context [x3 + 0x44], the body pose
+// [cct + 0x18] + 0x98 (3x4, row 0 = (cos, 0, sin) at a yaw).
+SORA_API int sora_totk_enemy_face(uint64_t actor, uint32_t id, float yaw) {
+    if (yaw == yaw && !sora_host_face_hook()) return -1;
+    int ret = 0;
+    AcquireSRWLockExclusive(&g_lock);
+    unsigned now = sora_totk_updates();
+    for (int i = 0; i < EB_MAX; i++)
+        if (actor && g_l[i].actor == actor && g_l[i].id == id && now - g_l[i].at <= EB_HOLD_UPDATES) {
+            g_l[i].yaw = yaw, g_l[i].yaw_at = now, ret = 1;
+            break;
+        }
+    ReleaseSRWLockExclusive(&g_lock);
+    return ret;
+}
+int sora_ebody_face(Cpu *c, uint64_t cct) {
+    if (!atomic_load_explicit(&g_n, memory_order_acquire)) return 0;
+    float yaw = NAN;
+    int k = -1;
+    unsigned now = sora_totk_updates();
+    AcquireSRWLockShared(&g_lock);
+    for (int i = 0; i < EB_MAX; i++)
+        if (g_l[i].actor && g_l[i].cct == cct && now - g_l[i].at <= EB_HOLD_UPDATES && now - g_l[i].yaw_at <= EB_HOLD_UPDATES) {
+            k = i, yaw = g_l[i].yaw;
+            break;
+        }
+    ReleaseSRWLockShared(&g_lock);
+    if (k < 0 || !(yaw == yaw)) return 0;
+    uint64_t bd = q64(cct + 0x18), out = c->x[2];
+    float dt = readable(c->x[3] + 0x44, 4) ? *(const float *)(uintptr_t)(c->x[3] + 0x44) : 0;
+    if (!bd || !readable(bd + 0x98, 0x30) || !readable(out, 0x18) || !(dt > 1e-4f && dt < 0.25f)) return 0;
+    const float *b = (const float *)(uintptr_t)(bd + 0x98);
+    if (!(b[2] * b[2] + b[10] * b[10] > 0.25f)) return 0;
+    float d = remainderf(yaw - atan2f(b[2], b[10]), 6.2831853f);
+    float *o = (float *)(uintptr_t)out;
+    o[3] = 0, o[4] = d / dt, o[5] = 0;
+    g_l[k].faced++, g_l[k].face_w = o[4];   // (counters: only this actor's own steps write them, as sora_ebody_step's)
     return 1;
 }
 

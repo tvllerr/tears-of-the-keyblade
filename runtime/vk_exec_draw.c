@@ -32,6 +32,7 @@
 #include "platform/platform.h"
 #include "vk_dlaa.h"
 #include "memx.h"
+#include "sora_draw.h"   // Sora in TotK: runtime/sora_savepic_win.c sora_savepic_sampled
 
 #define MAX_BINDINGS 128
 #define MAX_DESC 1024
@@ -1985,6 +1986,11 @@ static void tex_info(VkExec *ex, const GfxShaderRes *r, uint64_t h, int storage,
                      int *locked) {
     VkExecDraw *D = ex->draw;
     tex_info_lookup(ex, r, h, storage, separate, out, locked);
+    // Sora in TotK: sora_savepic_win.c sora_savepic_sampled (the probe, or a camera shutter's preview not decided yet)
+    if (__atomic_load_n(&sora_savepic_probe_flag, __ATOMIC_RELAXED) && h && !storage && !ex->chunked) {   // (review334k F2)
+        tex_lock(locked);
+        sora_savepic_sampled(ex, vk_texture_by_id_locked((int)(h & 0xfffff), NULL, NULL));
+    }
     if (h && !storage && vk_dlaa_swap_img && ex->in_pass && ex->pass_w > vk_dlaa_swap_img->width + 1) {
         tex_lock(locked);
         if (vk_texture_by_id_locked((int)(h & 0xfffff), NULL, NULL) == vk_dlaa_swap_img)

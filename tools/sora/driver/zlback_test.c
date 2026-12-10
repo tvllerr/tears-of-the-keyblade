@@ -117,6 +117,28 @@ int main(int argc, char **argv) {
     CHECK(zlb_step(&z, true, false, V_WAIT, true, 2.0f, 0.0f) == 0 && !z.given, "hold rule off (0): a long hold stays Sora's");
     CHECK(zlb_step(&z, false, false, V_WAIT, true, 2.0f, 0.5f) == 0 && !z.given, "key off: a long hold stays Sora's");
 
+    // ---- (s324 tfix) the pass: a held ZL the exe still keeps from TotK is handed over only while given
+    CHECK(ZLPASS_DEFAULT, "pass: compiled default ON (s324 main lab z2m PASS)");
+    CHECK(!zlb_pass(false, true, true, true), "pass key off: never (= the driver before s324)");
+    CHECK(zlb_pass(true, true, true, true), "pass: given + held + kept by the exe -> inject");
+    CHECK(!zlb_pass(true, false, true, true), "pass: not given (Sora's lock-on hold) -> no inject");
+    CHECK(!zlb_pass(true, true, false, true), "pass: ZL up -> no inject (the pass ends with the let-go)");
+    CHECK(!zlb_pass(true, true, true, false), "pass: ZL not kept (pressed after the give-back: TotK has it) -> no inject");
+    {   // the hold sequence of run z1 (tap stays Sora's, 0.5 s -> TotK + pass, let go -> back, no pass)
+        ZlBack h;
+        memset(&h, 0, sizeof h);
+        zlb_step(&h, true, false, V_WAIT, true, 0.1f, 0.5f);
+        CHECK(!zlb_pass(true, h.given, true, true), "pass: 0.1 s hold (Sora's) -> none");
+        zlb_step(&h, true, false, V_WAIT, true, 0.5f, 0.5f);
+        CHECK(zlb_pass(true, h.given, true, true), "pass: 0.5 s hold given -> inject");
+        zlb_step(&h, true, false, V_LOCKWAIT, true, 1.5f, 0.5f);
+        CHECK(zlb_pass(true, h.given, true, true), "pass: shield up, still held -> inject renewed");
+        zlb_step(&h, true, false, V_LOCKWAIT, false, 0.0f, 0.5f);
+        CHECK(h.given && !zlb_pass(true, h.given, false, false), "pass: let go in verb 65 -> still TotK's (shield verb), no inject");
+        zlb_step(&h, true, false, V_WAIT, false, 0.0f, 0.5f);
+        CHECK(!h.given && !zlb_pass(true, h.given, false, false), "pass: shield down -> back to Sora, no inject");
+    }
+
     int vt = verb_table_check(argc > 1 ? argv[1] : "D:/SoraBotW/sb/s318/totk/ghidra/verbs143.txt");
     printf("zlback_test: %d checks, %d failed (verb table: %d shield verbs)\n", g_n, g_fail, vt);
     return g_fail != 0;

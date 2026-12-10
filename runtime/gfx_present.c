@@ -887,6 +887,53 @@ void gfx_present_hold(int on) { plat_xchg32(&g_hold, on != 0); }
 // pair: 0 a present of its own; 1 frame generation's generated picture, the first of a pair; 2 the game's frame after
 // it, which leaves the first blit's present waiting in front of its own and draws the menu as that blit laid it out.
 // Returns 1 when the blit was submitted.
+#ifdef _WIN32
+// (s328 costmeter, sora_draw.h) GPU timestamps around the mod's passes in present_image (Sora's body + effects, the KH2 HUD,
+// the save picture, KH2's menu), only with TOTK_SORA_COSTGPU=1 (read once; default 0 = no query, the command buffer as
+// before). Results are read COST_GQ presents later, never waited for (not ready = that sample is skipped).
+#define COST_GQ 8
+static struct {
+    int on;   // -1 = not read yet
+    VkQueryPool qp;
+    uint32_t n, cur;
+    int pend[COST_GQ];
+} CG = {.on = -1, .cur = ~0u};
+static int cost_gpu_begin(VkCommandBuffer cb) {
+    CG.cur = ~0u;
+    if (CG.on < 0) {
+        const char *e = cfg_get("TOTK_SORA_COSTGPU");
+        CG.on = e && *e && atoi(e) != 0;
+        if (CG.on) rt_logf("[cost] TOTK_SORA_COSTGPU=1: GPU timestamps around the mod's passes at present\n");
+    }
+    VkCtx *v = CG.on ? vk_ctx() : NULL;
+    if (!v) return 0;
+    if (!CG.qp) {
+        VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP,
+                                    .queryCount = 2 * COST_GQ};
+        if (vkCreateQueryPool(v->device, &qi, NULL, &CG.qp) != VK_SUCCESS) {
+            CG.qp = VK_NULL_HANDLE, CG.on = 0;
+            rt_logf("[cost] TOTK_SORA_COSTGPU: no timestamp query pool: GPU timing off\n");
+            return 0;
+        }
+    }
+    uint32_t k = CG.n++ % COST_GQ;
+    if (CG.pend[k]) {   // (COST_GQ presents ago: done unless the GPU is far behind, then that sample is skipped)
+        uint64_t t[2];
+        if (vkGetQueryPoolResults(v->device, CG.qp, 2 * k, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] >= t[0])
+            sora_cost_gpu_add((uint64_t)((double)(t[1] - t[0]) * v->props.limits.timestampPeriod));
+        CG.pend[k] = 0;
+    }
+    vkCmdResetQueryPool(cb, CG.qp, 2 * k, 2);
+    vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, CG.qp, 2 * k);
+    CG.cur = k;
+    return 1;
+}
+static void cost_gpu_end(VkCommandBuffer cb) {
+    if (CG.cur == ~0u || !CG.qp) return;
+    vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, CG.qp, 2 * CG.cur + 1);
+    CG.pend[CG.cur] = 1, CG.cur = ~0u;
+}
+#endif
 static int present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4], int defer,
                          int pair) {
     int general = layout == VK_IMAGE_LAYOUT_GENERAL, done = 0;
@@ -982,7 +1029,12 @@ static int present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w,
     // for SDR): a copy of the crop takes the game image's place below
     VkImage fxpic = VK_NULL_HANDLE;   // Sora in TotK (s319 fxhdr): HDR10, the crop + his additive effects (sora_draw_win.c)
 #ifdef _WIN32
-    if (sora && general && g_sc_hdr) fxpic = sora_draw_hdr_fx_vk(cb, slot, src, fmt, w, h, rect);
+    uint64_t cost_ns = 0;   // (s328 costmeter: the mod's passes in this present, CPU; sora_draw.h sora_cost_present_add)
+    if (sora && general && g_sc_hdr) {
+        uint64_t ct = plat_now_ns();
+        fxpic = sora_draw_hdr_fx_vk(cb, slot, src, fmt, w, h, rect);
+        cost_ns += plat_now_ns() - ct;
+    }
 #endif
     const int fxrect[4] = {0, 0, cw, ch};
     VkImage graded = !general ? VK_NULL_HANDLE : g_sc_hdr ? vk_hdr_encode(cb, slot, fxpic ? fxpic : src,
@@ -1017,6 +1069,8 @@ static int present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w,
     // then loads it), which is blended onto the swapchain image at the HUD's white like the menu
     VkImageView sora_layer = VK_NULL_HANDLE;
 #ifdef _WIN32
+    uint64_t cost_t0 = plat_now_ns();   // (s328 costmeter)
+    int cost_gpu = (sora || camp) && cost_gpu_begin(cb);   // (TOTK_SORA_COSTGPU=1 only)
     if (sora) {
         // (step 7) the world's brightness around him from the game's picture (HDR10: the float picture's white is
         // vk_hdr_support's game / HUD white; the 8-bit window texture, menus and movies, sits at the HUD's white)
@@ -1041,8 +1095,13 @@ static int present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w,
             sora_layer = VK_NULL_HANDLE;   // (not drawn: the layer was not cleared, the menu takes it as before)
         if (!g_sc_hdr || sora_layer) sora_hud_present_vk(cb, slot, sora_layer ? sora_layer : g_sc_view[idx], sora_layer ? VK_FORMAT_R8G8B8A8_UNORM : g_sc_fmt, g_sc_ext, to, sora_layer != 0);   // KH2 HUD (sora_hud_win.c)
     }
+    // (s328 savepic) TotK's save picture rendered in this frame: Sora into it (TOTK_SORA_SAVEPIC=1; runtime/sora_savepic_win.c)
+    sora_savepic_present_vk(cb, slot, crumb);   // (crumb: gfx_counters.frames, this present counted)
     // KH2's pause menu (sora_camp_win.c), with or without Sora's pass (TotK's pause stops it): HDR10 = his layer or a new one
     if (camp) sora_layer = sora_camp_present_vk(cb, slot, dst, g_sc_view[idx], g_sc_fmt, g_sc_ext, to, g_sc_hdr, sora_layer, &last, &last_stage, &last_write);
+    if (cost_gpu) cost_gpu_end(cb);
+    cost_ns += plat_now_ns() - cost_t0;
+    if (sora || camp) sora_cost_present_add(cost_ns);   // (s328 costmeter: presents with a mod pass)
 #endif
     // HDR10: the menu goes into vk_hdr.c's RGBA8 image, which is then blended onto the swapchain image at the HUD's white
     VkImageView menu_view = overlay && g_sc_hdr ? (sora_layer ? sora_layer : vk_hdr_ui_target(cb, g_sc_ext.width, g_sc_ext.height))

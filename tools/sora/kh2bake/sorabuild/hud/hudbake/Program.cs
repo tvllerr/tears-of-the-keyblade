@@ -999,7 +999,7 @@ void LvupBake(string outPath, string labelsTxt) {
     var labs = new List<(uint key, List<GQuad> q, float x0, float y0, int w, int h, float adv)>();
     foreach (var l in lines) {
         string k = l[1]; uint key = k == "name" ? 0u : k.StartsWith("lv") ? uint.Parse(k[2..]) : k == "str" ? 0x101u : k == "mag" ? 0x102u :
-            k == "def" ? 0x103u : k == "ap" ? 0x104u : k.StartsWith("fn") ? 0x200u + uint.Parse(k[2..]) : k.StartsWith("ab") ? 0x10000u + uint.Parse(k[2..]) : throw new Exception("label key " + k);
+            k == "def" ? 0x103u : k == "ap" ? 0x104u : k == "drv" ? 0x105u /* (s324 seph2) */ : k.StartsWith("fn") ? 0x200u + uint.Parse(k[2..]) : k.StartsWith("ab") ? 0x10000u + uint.Parse(k[2..]) : throw new Exception("label key " + k);
         var q = Layout(Convert.FromHexString(l[3]), l[2] == "1", out float adv);
         float x0 = MathF.Floor(q.Min(z => Math.Min(z.x0, z.x1))) - 1, y0 = MathF.Floor(q.Min(z => Math.Min(z.y0, z.y1))) - 1;
         float x1 = MathF.Ceiling(q.Max(z => Math.Max(z.x0, z.x1))) + 1, y1 = MathF.Ceiling(q.Max(z => Math.Max(z.y0, z.y1))) + 1;

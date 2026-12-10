@@ -14,12 +14,14 @@
 // update never applied it. Fields marked GUESS are named from code only.
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <windows.h>
 
 #include "host.h"
 #include "sora_nofall_core.h"   // (s322 nofall: nf_decide, shared with its host test)
 #include "sora_hurt_core.h"     // (s322 hurtdef: hs_apply, shared with its host test)
+#include "sora_icex3_core.h"    // (s324 t013c icex3: ix_breaks, shared with its host test)
 
 #if __has_include("patches.h")
 #include "patches.h"
@@ -465,6 +467,71 @@ static void hurt_scale(uint64_t lc) {
             (int32_t)q32(lc + 0x1a8), (int32_t)q32(lc + 0x1230), pct, (int32_t)q32(q64(lc + 0x1830) + 8));
 }
 
+// (s324 t013c icex3, D:/SoraBotW/recon/s324/S324_HELPER_T013C.md; rules in runtime/sora_icex3_core.h) Legend of Kairi's
+// ice break with its frozen-hit bonus, TotK's way: after Sora's hits are added to an actor right before its Life update,
+// a frozen condition unit of [lc+0x1908] that TotK's own frozen-update rule (ix_breaks) says these hit kinds break gets
+// the FrozenBreak event (+0x28 |= 2), which the Life update right after reads to add (int)(FrozenBreakDamageRate x
+// lc+0x1a8) - lc+0x1a8 itself (main+0x441144..0x441190), and the thaw request +0x24 |= 0x20 (the frozen update's own
+// thaw next update; VERIFIED live s323 magicelem2). The condition update main+0x2ff5d0 clears every unit's +0x28 at its
+// start each update (VERIFIED static), so the event lives for this Life update only. The driver arms it every player
+// update (tools/sora/driver/sora_totk_magicelem.h, key TOTK_SORA_ME_ICEX3); it lapses IX_STALE_UPDATES player updates
+// after the last arm (no driver / a hot reload / the key off = 0 = exactly as before: one load, nothing else).
+#define IX_STALE_UPDATES 3
+#define IX_MAX_UNITS 32
+static atomic_int g_ix_on;
+static atomic_uint g_ix_stamp, g_ix_n;
+static atomic_int g_ix_last_sum, g_ix_last_extra;
+// the driver, every player update: 1 = Sora's hits break TotK's ice with TotK's frozen-hit bonus (0 = off)
+SORA_API void sora_totk_icex3_set(int on) {
+    atomic_store(&g_ix_stamp, sora_totk_updates());
+    atomic_store(&g_ix_on, on ? 1 : 0);
+}
+// ice breaks marked since the start; *sum / *extra = the newest one's pending damage and TotK's bonus for it (the
+// Life update's own formula with the rate read from the ConditionParam when it has its own value, else -1)
+SORA_API unsigned sora_totk_icex3_count(int32_t *sum, int32_t *extra) {
+    if (sum) *sum = atomic_load(&g_ix_last_sum);
+    if (extra) *extra = atomic_load(&g_ix_last_extra);
+    return atomic_load(&g_ix_n);
+}
+static float qf(uint64_t a) {
+    uint32_t v = q32(a);
+    float f;
+    memcpy(&f, &v, 4);
+    return f;
+}
+static void icex3_mark(uint64_t lc, uint32_t kinds) {
+    if (!atomic_load_explicit(&g_ix_on, memory_order_acquire) || sora_totk_updates() - atomic_load(&g_ix_stamp) > IX_STALE_UPDATES)
+        return;
+    if (!(kinds & IX_BREAK_KINDS)) return;
+    uint64_t cond = q64(lc + 0x1908), units = cond ? q64(cond + 0x148) : 0;
+    uint32_t n = cond ? q32(cond + 0x140) : 0;
+    if (!units || !n || n > IX_MAX_UNITS || !readable(units, (uint64_t)n * 0x100)) return;
+    for (uint32_t i = 0; i < n; i++)   // TotK broke ice itself this update: its Life update already adds the bonus
+        if (q32(units + (uint64_t)i * 0x100 + 0x28) & 2u) return;
+    uint32_t lc248 = q32(lc + 0x248);
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t u = units + (uint64_t)i * 0x100;
+        IxUnit x = {q32(u + 0x24), q32(u + 0x28), q32(u + 0x2c), qf(u + 0x74), qf(u + 0x78), q32(u + 0x3c), q32(u + 0x44)};
+        if (!ix_breaks(&x, kinds, lc248)) continue;
+        InterlockedOr((volatile LONG *)(uintptr_t)(u + 0x28), 2);      // FrozenBreak: the Life update adds TotK's bonus
+        InterlockedOr((volatile LONG *)(uintptr_t)(u + 0x24), 0x20);   // TotK's own thaw at its next frozen update
+        int32_t sum = (int32_t)q32(lc + 0x1a8), extra = -1;
+        uint64_t prm = q64(q64(cond + 0x20) + 0x150);
+        float rate = -1.0f;
+        if (prm && readable(prm + 0x5e0, 4) && readable(prm + 0x6aa, 1) && (*(const uint8_t *)(uintptr_t)(prm + 0x6aa) & 1))
+            rate = qf(prm + 0x5e0), extra = ix_extra(rate, sum);   // (its own value; else inherited: TotK's getter walks it)
+        atomic_store(&g_ix_last_sum, sum), atomic_store(&g_ix_last_extra, extra);
+        unsigned k = atomic_fetch_add(&g_ix_n, 1) + 1;
+        char rs[64];
+        if (rate < 0) snprintf(rs, sizeof rs, "inherited (TotK's getter reads the parent param)");
+        else snprintf(rs, sizeof rs, "%.2f -> +%d", (double)rate, extra);
+        rt_logf("[sora-icex3] ice break #%u: actor 0x%llx unit %u (state %#x, forbid %.0f / %.0f): Sora's hit kinds %#x -> "
+                "FrozenBreak event + thaw; pending %d, TotK's FrozenBreakDamageRate %s (TotK's Life update adds it)\n",
+                k, (unsigned long long)q64(lc + 0x18), i, x.st2c, (double)x.forbid, (double)x.forbid_left, kinds, sum, rs);
+        return;   // one ice per call (the exe marks the first breaking unit; TotK's own Life update reads any unit's event)
+    }
+}
+
 // (s324 wake, D:/SoraBotW/recon/s324/S324_HELPER_WAKE.md) Waking a sleeping world actor (a tree, a sign: out of every
 // calc job list, its +0x5b4 frozen, so a queued hit goes stale). The actor is a BaseProc: +0x24 state (4 calc, 5 asleep
 // with reasons, 6 paused, 7..11 going away), +0x28 request word (bit 17 delete, 21 sleep, 22 wake, bits 11..16 sleep
@@ -597,6 +664,11 @@ static void sora_hit_hook(Cpu *c) {
     if (got && g_hitlog)   // follow this actor's next Life updates (watch_after)
         g_w_life = (int32_t)q32(q64(lc + 0x1830) + 8), g_w_verb = actor_verb(actor), g_w_left = WATCH_UPDATES, g_w_lc = lc;
     for (int i = 0; i < got; i++) deliver(c, lc, &mine[i]);
+    if (got && atomic_load_explicit(&g_ix_on, memory_order_acquire)) {   // (s324 t013c icex3: off = skipped, as before)
+        uint32_t kinds = 0;
+        for (int i = 0; i < got; i++) kinds |= 1u << mine[i].type;
+        icex3_mark(lc, kinds);
+    }
     if (got && atomic_load_explicit(&g_fon, memory_order_acquire)) {   // (s324 sorafull: keep it in full calc a while)
         for (int i = 0; i < FULL_SLOTS; i++)
             if (atomic_load(&g_fa[i]) == actor) { full_mark(actor, now + FULL_KEEP); break; }

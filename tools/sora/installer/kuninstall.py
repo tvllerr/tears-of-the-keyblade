@@ -43,7 +43,7 @@ def targets(root, delete_saves=False):
     return out
 
 
-def desktop_lnk_of(root):
+def desktop_lnk_of(root, name=None):
     """the desktop shortcut path when it points at this folder's launcher (read through WScript.Shell), else "" """
     if sys.platform != "win32":
         return ""
@@ -52,7 +52,7 @@ def desktop_lnk_of(root):
           "[Console]::Out.Write($p + [char]10 + $s.TargetPath) }")
     try:
         r = subprocess.run([kgame.POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", ps],
-                           env=dict(os.environ, TOK_LNK_NAME=brand.SHORTCUT), capture_output=True, timeout=60,
+                           env=dict(os.environ, TOK_LNK_NAME=name or brand.SHORTCUT), capture_output=True, timeout=60,
                            stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -86,6 +86,7 @@ def uninstall(root, delete_saves=False, log=print, desktop=None):
         if os.path.isdir(p) and not os.path.islink(p):
             shutil.rmtree(p)
         else:
+            kgame.clear_readonly(p)         # (review328g L1) a launcher the player made read-only
             os.remove(p)
         removed.append(p)
     # a small record stays (s319 rev2 N3): it marks the folder as ours for a later run (--delete-saves afterwards), keeps
@@ -93,10 +94,10 @@ def uninstall(root, delete_saves=False, log=print, desktop=None):
     left = {k: v for k, v in rec.items() if k in ("format", "release", "totk", "kh2", "sora")}
     left["uninstalled"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     kbuild.write_record(guard, left)
-    d = desktop_lnk_of(root) if desktop is None else desktop
-    if d and os.path.isfile(d) and d.lower().endswith(".lnk"):
-        os.remove(d)
-        removed.append(d)
+    for d in ([desktop_lnk_of(root), desktop_lnk_of(root, brand.MULTI_SHORTCUT)] if desktop is None else [desktop]):
+        if d and os.path.isfile(d) and d.lower().endswith(".lnk"):
+            os.remove(d)
+            removed.append(d)
     log("Removed %d items from %s%s." % (len(removed), root, "" if delete_saves else " (your mod saves in profile\\ and totk.ini stay)"))
     return removed
 

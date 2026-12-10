@@ -164,6 +164,15 @@ int main(void) {
     CHECK(a4 == 0, "follow dead zone 3 deg");
     float a5 = lockcam_step(&f2, &cp, 0, 0, 0, 10 * D, 0.5f, false, 1 / 60.0f, &ev);
     CHECK(a5 == 0, "his own stick past 0.2 (not eaten): no follow");
+    {   // (s324 t013c lockpt) LoK's lockpt_icon test: a real point within 30 m of the feet, else the old placement
+        volatile float zero = 0.0f;
+        float feet[3] = {10, 100, -5}, up[3] = {10, 101.4f, -5}, far[3] = {10, 131, -5}, edge[3] = {40, 100, -5}, nan_[3] = {10, 0, -5};
+        nan_[1] = zero / zero;   // (a NaN without math.h's NAN)
+        CHECK(tgt_lockpt_ok(up, feet), "a point 1.4 m over the feet = the icon there");
+        CHECK(tgt_lockpt_ok(edge, feet), "30 m away = still taken (LoK's <=)");
+        CHECK(!tgt_lockpt_ok(far, feet), "31 m away = not a real attention point: the old placement");
+        CHECK(!tgt_lockpt_ok(nan_, feet), "NaN (TotK's own getter refuses it) = the old placement");
+    }
     printf("target_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail != 0;
 }

@@ -49,6 +49,11 @@
 //
 // Host test: tools/sora/hosttest/sora_abilcmd_test.c (SORA_AB_HOST: the pure part, no game calls).
 #pragma once
+// (s325 tcoop05c) the co-op duel's "Duel" text over page 2's slot 2 while a one-row text page leaves it in view (LoK s289 duelmenu,
+// sora_meals.h sub_text_rows -> dum_top_text; sora_totk_netfx.h -> sora_totk_netduelmenu.h). Single player: nothing added
+#ifndef DUM_TOP_TEXT
+#define DUM_TOP_TEXT(q, n, cap, ns) (n)
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -347,12 +352,16 @@ static void abilcmd_pre(double t) {
     g_verb_busy_extra = ac_busy(&ACR, &g_ac_st, g_ac_st_ok);
     g_mimic_power = ac_in_use(&g_ac_st, g_ac_st_ok);   // (s322 abilpick: Sora in Link's pose for the whole use, sora_totk_mimic.h)
     ACP.blocked = g_verb_busy_extra || ACR.phase != AC_IDLE || g_ac_st.force_off == 1;
+    // (s328 holdfix, sora_totk_mimic.h mimic_slot_verb) Link's slot-1 verb for the mimic; TotK's hold there = Link busy (LoK
+    // holdinv: LINK_OTHER, no swing / menu, his pad), only with TOTK_SORA_MIMIC_HOLD (off = as before: the line above alone)
+    g_mimic_verb1 = g_ac_st_ok ? g_ac_st.verb[1] : -1;
+    if (g_mimic_hold > 0 && mimic_hold_verb(g_mimic_verb1)) g_verb_busy_extra = true;
 }
 // a rest (event, load, Sora not drawn): no busy flag, no page text; an ability start being watched is dropped
 static void abilcmd_rest(void) {
     if (!g_ac_on) return;
     if (ACR.phase != AC_IDLE) LOG("abilcmd: %s dropped (a rest: event / load / Sora not drawn)", AC_PHASE[ACR.phase]);
-    ACR.phase = AC_IDLE, ACP.pick = 0, g_verb_busy_extra = false, g_mimic_power = false;
+    ACR.phase = AC_IDLE, ACP.pick = 0, g_verb_busy_extra = false, g_mimic_power = false, g_mimic_verb1 = -1;
     if (M.sub == AC_SUB) M.sub = -1, M.cursor = 0, ACP.via_left = false;
 }
 
@@ -383,6 +392,7 @@ static void ac_page(SoraHudPage *pg) {
             for (int q = q0; q < o.n; q++)
                 for (int c = 0; c < 4; c++) g_ac_lok[q].col[c] = col;
         }
+        o.n = DUM_TOP_TEXT(g_ac_lok, o.n, 256, ns);   // (s325 tcoop05c, LoK sub_text_rows' dum_top_text: page 2's "Duel" while one row leaves slot 2 in view)
         n = o.n;
         for (int i = 0; i < n; i++) tc_quad_from_lok(&g_ac_q[i], &g_ac_lok[i]);
     }

@@ -6,6 +6,9 @@
 // KH2's weapon_trail windows per mset slot), memory-mapped, read only. The blade's grip / tip per KH2 frame of each
 // swing: D:/SoraBotW/data/sora_hits.bin (sorabake hitbake, the same file the driver's combo reads).
 //   TOTK_SORA_FX=<path>|0        fx.bin (default above; 0 = no effects at all: nothing is loaded or drawn)
+//   TOTK_SORA_FX_PACKS=1         (s328 fxpack) also load fx_hl_<kind>.bin next to fx.bin (one effect pack per Heartless /
+//                                boss kind, runtime/sora_fx_packs.h; their names are found first, ids from 0x4000). Read
+//                                once at start; default 0 = fx.bin alone, as before
 //   TOTK_SORA_FX_TRAIL=0         no swing ribbon (sparks stay)             (live)
 //   TOTK_SORA_FX_SPARKS=0        sora_fx_hit draws nothing                 (live)
 //   TOTK_SORA_FX_TRAIL_LIFE=<f>  KH frames a ribbon sample lives (BotW's 9; GUESS, KH2's own is not known) (live)
@@ -50,8 +53,8 @@ SORA_FX_API int sora_fx_trail_open(int slot, float clock);
 // it. The driver finds this by GetProcAddress: an exe before s321 kbribbon has none (every ribbon the Kingdom Key's).
 SORA_FX_API int sora_fx_trail_style(int r, int style);
 // (s321 partyfx, Legend of Kairi sora_fx.c, as sora_party.h pfx_ribbon calls them) the party stand-ins' own swing ribbons:
-// sora_fx_trail_slots = how many ribbons the exe has (4: 0 / 1 Sora's, 2 / 3 the party's); sora_fx_trail_put = LoK's
-// sora_fx_trail_ex on ribbon r (2 or 3 only, else -1): one grip / tip sample (TotK metres) when on != 0, style = an fx.bin
+// sora_fx_trail_slots = how many ribbons the exe has (4: 0 / 1 Sora's, 2 / 3 the party's; s324 tcoop02: 8, the party on 7 / 6, a co-op friend k on 2 + 2k / 3 + 2k); sora_fx_trail_put = LoK's
+// sora_fx_trail_ex on ribbon r (2 .. sora_fx_trail_slots() - 1, else -1): one grip / tip sample (TotK metres) when on != 0, style = an fx.bin
 // element id for its look (the stand-in's "pfx_<key>_trail"), -1 = the white gradient; flags 1 = texture v 0 at the grip.
 // on 0 = no sample (the ribbon fades over its life). Aged and drawn by the next sora_fx_swing / _swing_blades tick.
 SORA_FX_API int sora_fx_trail_slots(void);
@@ -64,12 +67,17 @@ SORA_FX_API int sora_fx_find(const char *name);
 SORA_FX_API int sora_fx_hit(const float pos[3], int kind);
 // Any fx.bin element by name at pos facing yaw (rad), KH cm -> metres * scale (0.01 = KH2's size). -1 = unknown / off.
 SORA_FX_API int sora_fx_event(const char *name, const float pos[3], float yaw, float scale);
+// (s324 tcoop02) sora_fx_event by the fx.bin element id (sora_fx_find's): a co-op friend's effect events carry ids, as in
+// Legend of Kairi (sora_net.h net_note_fx). -1 = unknown / off. An exe before s324 tcoop02 has none (the driver: no friend fx).
+SORA_FX_API int sora_fx_spawn_id(int id, const float pos[3], float yaw, float scale);
 SORA_FX_API void sora_fx_clear(void);   // every element and the ribbon off at once
 // (s320 magic) a live element by the handle sora_fx_event returned (Sora in BotW's sora_fx.c names): 1 while it plays;
 // its new place + yaw (this frame); off at once; faded out over `frames` KH frames (KH2's fade rate), then off.
 // A handle is a slot: once the element ended, the slot may hold a newer one (as in BotW): check alive first.
 SORA_FX_API int sora_fx_alive(int h);
 SORA_FX_API void sora_fx_move(int h, const float pos[3], float yaw);
+// (s324 t013c, LoK sora_fx_orient) m = 3 rows turning the element in model space before its yaw; NULL = no turn
+SORA_FX_API void sora_fx_orient(int h, const float m[9]);
 SORA_FX_API void sora_fx_kill(int h);
 SORA_FX_API void sora_fx_fadeout(int h, float frames);
 // (s320 orbs) how many elements are live now, and the spawn serial of the element in slot h (0 = the slot is empty): a caller

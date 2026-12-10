@@ -40,10 +40,48 @@ void sora_totk_sfx_log(const char *fmt, ...) {
 // sora_sfx.c pans by Link's body and the camera (BotW's linkpos.c). The driver passes no position (Sora IS the listener's
 // body in TotK's third-person camera), so these are never asked for a pan; false = centred.
 #include <stdbool.h>
+#ifndef SORA_TOTK_NET
 bool linkpos_link_pos(float p[3]) { (void)p; return false; }
 bool linkpos_camera_fwd(float f[2]) { (void)f; return false; }
+#else
+// (s324 tcoop02, co-op driver only) a co-op friend's sounds (sora_totk_netav.h: his motion sounds + sound events) set
+// g_tnet_sfx_listener around their calls: then LoK's own listener answers (Link's feet = sora_totk_link_pos, the camera's
+// forward in x / z = sora_totk_camera's eye -> target), so sora_sfx.c's spatial() pans them and gives them LoK's distance
+// falloff (gain 1 within 2 m, then 2 / d). Every other sound stays centred, exactly as the single-player driver's.
+#include <stdint.h>
+__declspec(dllimport) int sora_totk_link_pos(float xyz[3]);
+__declspec(dllimport) int sora_totk_camera(double eye[3], double target[3], float *fovy);
+int g_tnet_sfx_listener;
+bool linkpos_link_pos(float p[3]) { return g_tnet_sfx_listener && sora_totk_link_pos(p); }
+bool linkpos_camera_fwd(float f[2]) {
+    double e[3], t[3];
+    if (!g_tnet_sfx_listener || !sora_totk_camera(e, t, NULL)) return false;
+    f[0] = (float)(t[0] - e[0]), f[1] = (float)(t[2] - e[2]);
+    return true;
+}
+// LoK sora.c sfx_event_g / sfx_play_at_g: sora_sfx.c's own two calls are renamed in it (its internal calls stay local, as
+// LoK's sora_sfx.c is its own unit there); the driver's calls reach the wrappers below, which tell the co-op driver
+#define sora_sfx_event sora_sfx_event_local
+#define sora_sfx_play_at sora_sfx_play_at_local
+#endif
 
 #include "sora_sfx.c"  // (copied by build_driver.sh from $SORA_BOTW_SRC/runtime)
+
+#ifdef SORA_TOTK_NET
+#undef sora_sfx_event
+#undef sora_sfx_play_at
+void (*g_tnet_sfx_note)(int id, float gain, const float *pos, const char *name);   // (sora_totk_net.h tnet_frame sets it)
+int sora_sfx_event(const char *name, float gain) {
+    int h = sora_sfx_event_local(name, gain);
+    if (g_tnet_sfx_note && name) g_tnet_sfx_note(-1, gain, NULL, name);
+    return h;
+}
+int sora_sfx_play_at(int id, float gain, const float pos[3]) {
+    int h = sora_sfx_play_at_local(id, gain, pos);
+    if (g_tnet_sfx_note) g_tnet_sfx_note(id, gain, pos, NULL);
+    return h;
+}
+#endif
 
 // The TotK env onto sora_sfx.c's names; call once before any sora_sfx_* call.
 void sora_totk_sfx_setup(void) {

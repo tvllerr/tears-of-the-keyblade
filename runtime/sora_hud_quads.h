@@ -90,6 +90,15 @@ SORA_HUD_API void sora_hud_notice(const struct SoraTkQuad *q, int n);
 SORA_HUD_API int sora_hud_itempic_ready(void);
 // 1 = the quads were drawn at the last present.
 SORA_HUD_API int sora_hud_quads_shown(void);
+// (s324 tcoop01, Legend of Kairi's sora_hud_label_slot: Sora in BotW runtime/sora_hud.c, mp Task 7 / mp4) a co-op friend's
+// name plate: slot 0..3 (one per friend), n quads in KH2 px built around 0, 0 = the plate's anchor (LoK sora_net_plate.h
+// plate_quads: centred on x 0, bottom on y 0), anchored at world (TotK metres), projected at each present with the camera
+// of the body draw (sora_draw_project). Drawn over KH2's HUD (they do not hide it), not while the menu's quads own the
+// screen, not behind the camera. Copied (<= 64 per slot); gone 3 presents after the slot's last call (TOTK_SORA_QUADS_STALE),
+// so a caller resends every frame; n <= 0, q NULL or world NULL hides that slot now. sora_hud_label = slot 0. Looked up by
+// name (the co-op driver; an exe without them = no plate, logged once there). No caller = nothing drawn, nothing loaded.
+SORA_HUD_API void sora_hud_label_slot(int slot, const float world[3], const struct SoraTkQuad *q, int n);
+SORA_HUD_API void sora_hud_label(const float world[3], const struct SoraTkQuad *q, int n);
 
 // ---- render thread (gfx_present.c present_image, under its lock)
 // Once per present, before the draw: advances the present count; 1 = quads are fresh (draw them this present).

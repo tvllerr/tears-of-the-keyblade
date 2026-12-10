@@ -330,6 +330,14 @@ static void (*g_mg_on_hit)(const SoraTotkEnemy *e, int after);
 // (s323 worldobj, sora_totk_world.h; NULL = nothing) LoK brk_spell + bb_spell: a spell's area vs TotK's world objects (how 0
 // Fire wave, 1 Blizzard shard, 2 Thunder burst; centre + radius / below / above in metres); returns the objects hit
 static int (*g_mg_world)(int how, const float c[3], float r, float below, float above);
+// (s324 hltears, sora_totk_heartless.h with TOTK_SORA_HEARTLESS=1; NULL = as before) LoK hl_spell next to du_spell: kind 0 Fire /
+// 1 Blizzard / 2 Thunder with its Power on a cylinder r around c, feet between lo and hi (m; true = one was hit), and
+// hl_thunder_aim: a locked Heartless = where the bolt falls (true = aimed)
+static bool (*g_mg_extra)(int kind, int power, const float c[3], float r, float lo, float hi);
+static bool (*g_mg_aim)(uint64_t target, float at[3]);
+// (s332 tfirefar, the co-op driver's sora_totk_netfire.h with TOTK_SORA_NET_FIRE=1; NULL = as before) LoK fire_world's
+// net_fire_note: each Fire wave's centre (Sora's feet), last wave, radius / height in metres, to the friends' games
+static void (*g_mg_fire_net)(const float c[3], bool last, float r, float h);
 static void (*g_mg_on_dg)(int atkp);   // (s320 drive: a spell hit's atkp key for the Drive gauge, sora_totk_drive.h dg_hit)
 static int mg_lv(void) { int l = g_mg_level ? g_mg_level() : 1; return l < 1 ? 1 : l > 99 ? 99 : l; }
 static int mg_mag(void) { return g_mg_mag ? g_mg_mag() : MG_SORA_MAG; }
@@ -539,6 +547,10 @@ static void spell_tick(float kh, const float feet[3]) {
                 }
                 if (g_mg_world)   // (s323 worldobj: LoK brk_spell(BRKHIT_FIRE, pos, r, h, 2 h) + bb_spell, each wave)
                     g_mg_world(0, o->pos, SP_FIRE_R[o->tier] * KH_SCALE, SP_FIRE_H[o->tier] * KH_SCALE, 2 * SP_FIRE_H[o->tier] * KH_SCALE);
+                if (g_mg_extra)   // (s324 hltears: LoK hl_spell(kind, power, pos, r, -h, 2 h))
+                    g_mg_extra(0, last ? SP_FIRE_LAST[o->tier] : 50, o->pos, SP_FIRE_R[o->tier] * KH_SCALE, -SP_FIRE_H[o->tier] * KH_SCALE, 2 * SP_FIRE_H[o->tier] * KH_SCALE);
+                if (g_mg_fire_net)   // (s332 tfirefar: LoK fire_world's net_fire_note, after brk_spell / bb_spell)
+                    g_mg_fire_net(o->pos, last, SP_FIRE_R[o->tier] * KH_SCALE, SP_FIRE_H[o->tier] * KH_SCALE);
                 if (g_mg_log) LOG("magic: fire wave %d at t %.0f: %d enemies near, %d hit (r %d cm)", w, t0, n, hit, SP_FIRE_R[o->tier]);
             }
             if (o->t >= 44) o->on = false, fx_kill(o->fx);   // (KH2 magi FireTime 44 kills the kept ring)
@@ -586,6 +598,7 @@ static void spell_tick(float kh, const float feet[3]) {
                 }
                 float wr = SP_BLIZ_RAD[o->tier] * KH_SCALE;   // (s323 worldobj: LoK brk_spell(BRKHIT_ICE, pos, r, 2 r, 2 r): first hit ends it)
                 if (o->on && g_mg_world && g_mg_world(1, o->pos, wr, 2 * wr, 2 * wr)) o->on = false;
+                if (o->on && g_mg_extra && g_mg_extra(1, SP_POW[o->tier], o->pos, wr, -2 * wr, 2 * wr)) o->on = false;   // (s324 hltears)
             }
             float sp[3] = {o->pos[0], o->pos[1] + 100 * KH_SCALE, o->pos[2]};
             fx_move(o->fx, sp, atan2f(o->dir[0], o->dir[1]));
@@ -600,6 +613,7 @@ static void spell_tick(float kh, const float feet[3]) {
             bool on_target = false;
             for (int i = 0; i < n; i++)
                 if (es[i].actor == o->target && es[i].id == o->target_id) memcpy(at, es[i].pos, sizeof at), on_target = true;
+            if (!on_target && g_mg_aim && g_mg_aim(o->target, at)) on_target = true;   // (s324 hltears: LoK hl_thunder_aim)
             for (int i = 0; i < n; i++) {
                 SoraTotkEnemy *e = &es[i];
                 if (e->life == 0 || spell_hit_before(o, e->actor)) continue;
@@ -608,6 +622,7 @@ static void spell_tick(float kh, const float feet[3]) {
             }
             float wr = SP_THU_R[o->tier] * KH_SCALE;   // (s323 worldobj: LoK brk_spell(BRKHIT_THUNDER, at, r, 2 r, 2 r) + bb_spell)
             if (g_mg_world) g_mg_world(2, at, wr, 2 * wr, 2 * wr);
+            if (g_mg_extra) g_mg_extra(2, SP_POW[o->tier], at, wr, -2 * wr, 2 * wr);   // (s324 hltears: LoK hl_spell)
             sora_fx_event("thunder_bolt", at, S.face, KH_SCALE);
             LOG("magic: thunder at %.2f %.2f %.2f (%s): %d hit", at[0], at[1], at[2], on_target ? "the target" : "300 cm ahead", o->nhit);
             o->on = false;

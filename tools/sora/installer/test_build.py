@@ -33,7 +33,7 @@ def test_full(base):
     c = ctx_for(root, totk, kairi, run, logs)
     c.progress = lambda p, f, t: prog.append((p, f))
     rec = kbuild.run_all(c)
-    assert rec["done"] and set(rec["steps"]) == {"sora", "lift", "compile", "game", "prompts", "shrines", "chests", "gear", "updrafts", "enemies", "worldobj", "logo", "finish"}, rec
+    assert rec["done"] and set(rec["steps"]) == {"sora", "lift", "compile", "game", "prompts", "shrines", "chests", "gear", "updrafts", "enemies", "worldobj", "logo", "heartless", "finish"}, rec
     assert fakes.digest(totk) == before_t, "the TotK Recomp install must never change"
     assert fakes.digest(kairi) == before_k, "the KINGDOM HEARTS folder must never change"
     # what the install made
@@ -79,6 +79,7 @@ def test_full(base):
     cfg = json.load(open(a0[1], encoding="utf-8"))
     assert cfg["kh2img"] == os.path.join(kairi, "Image", "dt").replace("\\", "/") and cfg["kh2exe"].endswith("KINGDOM HEARTS II FINAL MIX.exe")
     assert {k: cfg[k] for k in ("fx", "sounds", "fx_keep", "pose")} == {"fx": "fxrec", "sounds": "recipe", "fx_keep": "used", "pose": "kh2"}
+    assert cfg.get("heartless") is True, "(s324 hlfx) the KH2 Heartless' fx / sfx rows (sorabuild's opt-in key)"
     assert os.path.normcase(cfg["out"]) == os.path.normcase(os.path.join(root, "sora-data").replace("\\", "/"))
     assert os.path.normcase(cfg["work"]) == os.path.normcase(os.path.join(root, "build-cache", "kh2bake", "work").replace("\\", "/"))
     assert os.path.normcase(cfg["kit"]) == os.path.normcase(os.path.join(root, "kit", "kh2").replace("\\", "/"))

@@ -2656,7 +2656,7 @@ static int party_dmg_cb(int i, uint64_t actor, int32_t life, int power, int magi
     if (life < 0) life = sl_life_now(actor);
     SlCredit *c = life > 0 ? sl_credit(actor, life) : NULL;
     if (!c) return party_mp_scale(d);
-    if (life > c->max_life) c->max_life = life;
+    if (hps_life_base(&HPS, actor, life) > c->max_life) c->max_life = hps_life_base(&HPS, actor, life);  // (s326 hpscale: unscaled)
     int lv = party_level(i);
     const PLv *r = &party_lv_tab(i)[lv - 1];  // (s217 riku: the slot's character's row)
     int st = magic ? r->mag + PARTY[i].wmag : r->str + PARTY[i].wstr, hp_pct = c->hp_pct;

@@ -22,6 +22,10 @@ and (s320 items) items_bake.py writes <out>/items/kh2_items.json (the KH2 item n
 and (s320 menuc) abil_bake.py <out>/abilities/kh2_abilities.json (Sora's abilities: 03system + sys.bar + that levels table).
 Config keys = sorabuild's (sb.CFG_KEYS): kit, kh2img (the KH2 Image/dt or Image/en folder), kh2exe, out, work, + "fx": "fxrec",
 "sounds": "recipe", "fx_keep": "used", "pose": "kh2" (= Legend of Kairi's installer's own config, installer.py config()).
+(s324 hlfx) + "heartless": true (kbuild.BAKE_CFG): Legend of Kairi's opt-in sorabuild key. In Tears' closure it only adds the
+Heartless fx / sfx rows (steps/heartless.py fxrec_heartless + fx_heartless + sfx_heartless: hl_* rows APPENDED to fx.bin /
+sfx.bin before fx_final / sfx_final; every older row byte-identical, each tool checks it); the bodies come from Tears' own
+installer step (tools/sora/installer/heartless.py, hl_bake.py), not from sorabuild's `heartless` step (not in TEARS_STEPS).
 (s320 bake2) TEARS_LOK adds the Drive Form / Mickey / party / summon / outfit bodies + their HUD sheets (Legend of Kairi's own
 sorabuild steps), and params_bake.py writes <out>/params/*.json last (TEARS_PARAMS: the KH2 numbers Legend of Kairi compiles).
 """
@@ -139,6 +143,13 @@ TEARS_PARAMS = ("params/atkp.json", "params/body_anti.json", "params/body_final.
     "params/plrp.json", "params/prty.json",
     "params/sstm.json", "params/summon_cues.json", "params/sumn.json",)
 TEARS_STEPS = sorted(set(TEARS_FILES.values()) | set(TEARS_LOK.values()))
+# (s328 fxpack) config "hlpacks": true (with "heartless"; default off, NOT in kbuild.BAKE_CFG yet = the main session's call): the
+# Heartless' effects go to one file per kind, fx/fx_hl_<kind>.bin next to fx.bin (sorabuild steps/heartless.py fxpack_hl_<kind>;
+# runtime/sora_fx_win.c loads them with TOTK_SORA_FX_PACKS=1), and fx.bin has no hl_* rows. Those steps exist only with the key on
+# (sorabuild opt "hlpacks"), so the closure below just names them; off = no such step = nothing changes. Not pinned in
+# expect.json yet (pin_expect.py reads TEARS_FILES / TEARS_OWN / TEARS_LOK / TEARS_PARAMS only): a real bake with the key on
+# makes the pins, and fx/fx.bin's pin changes with it (no hl_* rows).
+TEARS_HLPACKS = {"fx/fx_hl_%s.bin" % k: "fxpack_hl_%s" % k for k in ("shadow", "soldier", "lbody", "dthorn", "seph")}
 LEVELS = ("levels/kh2_sora_levels.json", "levels/kh2_sora_levels.json")   # (work, out)
 NO_BOTW = ("sfx_botwsteps",)          # steps that read the BotW romfs: nothing to do without one (see above)
 # (s320 menub) Tears' OWN bake steps, after sorabuild (not sorabuild steps: the copy stays Legend of Kairi's byte for byte):
@@ -192,7 +203,7 @@ def patch(cfg, tears_only):
                 if n in steps:
                     steps[n].run = _skip(n)
         if tears_only:
-            keep = closure(steps, TEARS_STEPS)
+            keep = closure(steps, TEARS_STEPS + sorted(set(TEARS_HLPACKS.values())))  # (s328 fxpack: absent unless "hlpacks")
             steps = {n: s for n, s in steps.items() if n in keep}
         return steps
     sorabuild.load_steps = load_steps
@@ -233,6 +244,25 @@ def pick_tears(cfg, kh2):
         f.write(tag + "\n")
 
 
+# (s324 bustertears) a kh2cut Keyblade's tip (Legend of Kairi s324 buster: alt_main.txt "29=kh2cut:N_HB550_BTL:239:...", the
+# Buster Sword): `sorabake kbcutinfo <entry>` with the sorabake sorabuild's cs_build put into work/cs/sorabake (the kit's, or a dev
+# build), as Legend of Kairi's tools/kbspan_gen.py / kbreach_gen.py --sorabake. Installer test only (SELFTEST_ENV, no KH2 tool
+# runs, as it stands in for kh2pick with its done marker): the lines the test wrote to work/kbcut/selftest_kbcutinfo.txt
+# (one line per entry: "<entry> <kbcutinfo line>", the entry has no space).
+KBCUT_SELFTEST = ("kbcut", "selftest_kbcutinfo.txt")
+
+
+def kbcutinfo(cfg, kh2):
+    import kb_bake
+    if os.environ.get(SELFTEST_ENV) == "1":
+        p = os.path.join(cfg["work"], *KBCUT_SELFTEST)
+        lines = dict(ln.strip().split(" ", 1) for ln in open(p, encoding="utf-8") if " " in ln.strip()) if os.path.isfile(p) else {}
+        return lambda spec: lines.get(spec, "")
+    exe = os.path.join(cfg["work"], "cs", "sorabake", "sorabake" + sb.EXE)
+    dotnet = cfg.get("dotnet") or (os.path.join(cfg["kit"], "dotnet", "dotnet" + sb.EXE) if cfg.get("kit") else "")
+    return kb_bake.sorabake_cutinfo(exe, kh2, os.path.dirname(dotnet) if dotnet else None)
+
+
 def bake_own(cfg):
     """Tears' own steps (TEARS_OWN), after sorabuild; each one well under a second"""
     import kb_bake
@@ -241,7 +271,7 @@ def bake_own(cfg):
         raise SystemExit("[kh2bake] no KH2 files for the Keyblades (config kh2 / kh2img)")
     pick_tears(cfg, kh2)
     out = os.path.join(cfg["out"], *"keyblades/kh2_keyblades.json".split("/"))
-    doc = kb_bake.bake(kh2, os.path.join(SBDIR, "ours", "kb", "alt_main.txt"))
+    doc = kb_bake.bake(kh2, os.path.join(SBDIR, "ours", "kb", "alt_main.txt"), kbcutinfo(cfg, kh2))
     kb_bake.write(doc, out)
     print("[kh2bake] kb_bake: %d Keyblades -> %s" % (len(doc["keyblades"]), out), flush=True)
     import abil_bake   # (s320 menuc) after the levels copy above: it reads <out>/levels/kh2_sora_levels.json
@@ -282,6 +312,11 @@ def main(argv=None):
     if "--list" not in argv and not named:
         argv += ["--list"] if selftest else ["all"]   # all = every step Tears needs (patch) that is not done yet
     print("[kh2bake] sorabuild %s (copy of Legend of Kairi's), steps: %s" % (SBDIR, " ".join(named or TEARS_STEPS)), flush=True)
+    if cfg.get("heartless") and "--list" not in argv:
+        # (s324 hlfx) sorabuild's opt-in Heartless fx / sfx steps (fxrec_heartless, sfx_heartless: config "heartless", kbuild.BAKE_CFG)
+        # read KH2 files that only tears_kh2_files.json picks (B_BB110.a.us, se200 / se201 / se241): pick them BEFORE sorabuild
+        # runs, not only in bake_own (which then finds them done). Without "heartless" nothing changes here.
+        pick_tears(cfg, kh2_root(cfg))
     sys.argv = [os.path.join(SBDIR, "sorabuild.py")] + argv
     sorabuild.main()
     if selftest:

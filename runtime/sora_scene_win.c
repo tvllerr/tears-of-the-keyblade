@@ -185,6 +185,7 @@ static void copy_depth(VkExec *ex) {
     S.pub.lin_ok = S.lin_ok;
     S.pub.frame = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
     S.pub.copies = S.copies;
+    S.pub.ns = plat_now_ns();   // (s333 tselfie3) camera pictures: the copy of the last pose (sora_scene_depth_ok)
     plat_mutex_unlock(&S.lock);
     if (S.copies == 1 || S.copies % 3000 == 0)
         LOG("[sora-scene] copy %llu: scene depth %ux%u (format %d, level %u, layer %u) at the bloom pass %ux%u; camera block "

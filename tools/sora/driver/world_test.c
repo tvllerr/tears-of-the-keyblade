@@ -59,12 +59,33 @@ int main(int argc, char **argv) {
     // 3. trees: LoK world_blade (Str 5 x power 100 = 5 of 40 = 8 hits; finisher x 200 %)
     CHECK(wo_tree_dmg(5, 100, 100, 200, false) == 5 && wo_tree_dmg(5, 100, 100, 200, true) == 10);
     CHECK(wo_tree_dmg(5, 33, 100, 200, false) == 2 && wo_tree_dmg(1, 10, 100, 200, false) == 1);
+    // (s324 t013, LoK s128) Link's weapon in hand: its Attack is the tree's Str; without it Sora's KH2 Str
+    {   // (s324 t013, LoK logchop_at) a wall contact vs a trunk lying along +x at y 1 (r 1 m, 8 m each way)
+        float pos[3] = {10, 1, 0}, ax[3] = {1, 0, 0}, al, of;
+        float c1[3] = {13, 1.5f, 1.2f}, c2[3] = {13, 1, 1.5f}, c3[3] = {18.5f, 1, 0}, c4[3] = {2, 1, 0};
+        CHECK(wo_axis_near(c1, pos, ax, 8, 1, &al, &of) && fabsf(al - 3) < 1e-4f && fabsf(of - 1.3f) < 1e-4f);   // (1.3 <= 1 + 0.4)
+        CHECK(!wo_axis_near(c2, pos, ax, 8, 1, &al, &of) && fabsf(of - 1.5f) < 1e-4f);   // (1.5 > 1.4: a wall, not the log)
+        CHECK(!wo_axis_near(c3, pos, ax, 8, 1, &al, &of) && wo_axis_near(c4, pos, ax, 8, 1, &al, &of) && fabsf(al + 8) < 1e-4f);
+    }
+    CHECK(wo_tree_str(5, false, 21) == 5 && wo_tree_str(5, true, 21) == 21 && wo_tree_dmg(wo_tree_str(5, true, 21), 100, 100, 200, true) == 42);
     float c[3] = {0, 0, 0}, in[3] = {0.5f, 0.9f, 0}, out_r[3] = {1.1f, 0, 0}, out_y[3] = {0, 2.1f, 0};
     CHECK(wo_in_cyl(in, c, 1.0f, 1.0f, 1.0f) && !wo_in_cyl(out_r, c, 1.0f, 1.0f, 1.0f) && !wo_in_cyl(out_y, c, 1.0f, 1.0f, 2.0f));
     CHECK(WO_ATTR_CUT == 0x580000ull);
     // (s324 worldobj2) a barrel's whole life through TotK's rate: 20 life at SmallWeapon 0.25 = 80; rate 1.0 / none / 0 = life
     CHECK(wo_whole_dmg(20, 250) == 80 && wo_whole_dmg(20, 1000) == 20 && wo_whole_dmg(20, -1) == 20 && wo_whole_dmg(20, 0) == 20);
     CHECK(wo_whole_dmg(7, 300) == 24 && wo_whole_dmg(20, 100000) == 20);
+    {   // (s324 t013b) LoK's n through TotK's damage path: a crate (small 0.5, large 100): a swing's 20 = 40 SmallWeapon damage,
+        // a finisher's 40 = LargeWeapon (the larger rate) 40; a pot (1.0 / 100): 1; iron (0 / 100): LargeWeapon; no rate: 0
+        int ty = -1;
+        CHECK(wo_brk_hit_dmg(500, 100000, false, 20, &ty) == 40 && ty == WO_TYPE_SMALL);
+        CHECK(wo_brk_hit_dmg(500, 100000, true, 40, &ty) == 40 && ty == WO_TYPE_LARGE);
+        CHECK(wo_brk_hit_dmg(1000, 100000, false, 1, &ty) == 1 && ty == WO_TYPE_SMALL);
+        CHECK(wo_brk_hit_dmg(1000, 1000, true, 20, &ty) == 20 && ty == WO_TYPE_SMALL);   // (equal rates: SmallWeapon)
+        CHECK(wo_brk_hit_dmg(0, 100000, false, 60, &ty) == 60 && ty == WO_TYPE_LARGE);   // (Obj_BreakBoxIron: thunder 60)
+        ty = -1;
+        CHECK(wo_brk_hit_dmg(0, 0, true, 5, &ty) == 0 && ty == -1 && wo_brk_hit_dmg(-1, -1, false, 5, &ty) == 0);
+        CHECK(wo_brk_hit_dmg(500, 1000, false, 0, &ty) == 0 && wo_brk_hit_dmg(250, 1000, false, 20, &ty) == 80);
+    }
     // 4. a real table
     if (argc > 1) {
         FILE *f = fopen(argv[1], "rb");

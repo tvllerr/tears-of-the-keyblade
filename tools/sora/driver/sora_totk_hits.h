@@ -97,16 +97,21 @@ static int g_sl_next, g_worldlv = 1;
 static int g_worldlv_all;   // (s323 worldlv: LoK worldlv 2, boss rows at the world level too)
 static void (*g_sl_tab)(SlCredit *c);   // (s323 worldlv: the table's credit, LoK sl_credit; NULL = the life rule below)
 static int (*g_sl_enemy_lv)(const SoraTotkEnemy *e);   // (s323 worldlv: sora_totk_def.h's attacker level; NULL = as before)
+#if defined(SORA_TOTK_NET) && defined(HPS_PCT_MAX)   // (s326 hpscale: the game's max less the co-op extra this copy added)
+#define SL_MAX_BASE(e) hps_life_base(&HPS, (e)->actor, (e)->max_life)
+#else
+#define SL_MAX_BASE(e) ((e)->max_life)
+#endif
 static SlCredit *sl_credit(const SoraTotkEnemy *e) {
     for (int i = 0; i < SL_NC; i++)
         if (g_sl[i].used && g_sl[i].actor == e->actor && g_sl[i].id == e->id) {
-            if (e->max_life > g_sl[i].max_life) g_sl[i].max_life = e->max_life;
+            if (SL_MAX_BASE(e) > g_sl[i].max_life) g_sl[i].max_life = SL_MAX_BASE(e);
             return &g_sl[i];
         }
     SlCredit *c = &g_sl[g_sl_next];
     g_sl_next = (g_sl_next + 1) % SL_NC;
     memset(c, 0, sizeof *c);
-    c->used = true, c->actor = e->actor, c->id = e->id, c->max_life = e->max_life > 0 ? e->max_life : e->life;
+    c->used = true, c->actor = e->actor, c->id = e->id, c->max_life = e->max_life > 0 ? SL_MAX_BASE(e) : e->life;
     snprintf(c->name, sizeof c->name, "%s", e->name);
     // (no TotK table: the life rule and KH2's normal-enemy enmp row for HP% 100, GUESS as BotW's unknown names)
     c->kh_level = (uint8_t)sl_life_level(c->max_life), c->hp_pct = 100;
@@ -153,6 +158,9 @@ static int (*g_hit_str_hook)(void);
 // (s323 worldobj, sora_totk_world.h; NULL = as before) LoK brk_blade / swh_blade / bb_blade / world_blade: the blade vs
 // TotK's world objects before the enemies and the wall repel; its hits count as connected
 static int (*g_hit_world)(const SoraTotkHit *c, const float prev[6], const float now[6]);
+// (s324 hltears, sora_totk_heartless.h with TOTK_SORA_HEARTLESS=1; NULL = as before) LoK hl_blade after the enemy loop: the KH2
+// Heartless the blade swept this update (wpn = the TotK weapon's reach is in use); returns how many it hit
+static int (*g_hit_extra)(const SoraTotkHit *c, const float prev[6], const float now[6], bool wpn);
 // (s320 kbthrow, sora_totk_kbbeam.h) each update of a live window with the blade's segment now and one update before
 // (grip xyz, tip xyz, world metres); NULL = nothing (the Sealing Blade beam off)
 static void (*g_hit_win_hook)(const SoraTotkHit *c, const float *prev, const float *now);
@@ -436,5 +444,6 @@ static int sora_totk_hit(const SoraTotkHit *c) {
         else sora_fx_hit(now + 3, win->kind != 0);
         totk_on_hit(e->actor, e->id, dmg, dir, win->kind, win->atkp);   // (helper flinch: the reaction)
     }
+    if (g_hit_extra) hits += g_hit_extra(c, prev, now, wpn);   // (s324 hltears: LoK hl_blade, the KH2 Heartless' bodies)
     return hits;
 }

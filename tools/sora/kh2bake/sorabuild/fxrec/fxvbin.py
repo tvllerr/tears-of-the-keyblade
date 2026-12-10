@@ -161,7 +161,24 @@ def to_fxv1(path):
 
 
 def load_any(path):
-    """fxv1 json or fxv2 binary -> fxv1 dict"""
+    """fxv1 json or fxv2 binary -> fxv1 dict. (s328) <name>.fxv gone but <name>.fxv.z there (fxrecdel pack): unpacked to <name>.fxv.dec
+    (streamed, like phf2write.read_fxv), read, the temp removed. A raw file wins when both exist."""
+    if not os.path.exists(path) and os.path.exists(path + ".z"):
+        import zlib
+        tmp, do = path + ".dec", zlib.decompressobj()
+        try:
+            with open(path + ".z", "rb") as f, open(tmp, "wb") as o:
+                for b in iter(lambda: f.read(1 << 23), b""):
+                    o.write(do.decompress(b))
+                o.write(do.flush())
+            if not do.eof:
+                raise SystemExit("%s.z: torn zlib stream" % path)
+            return load_any(tmp)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
     with open(path, "rb") as f:
         if f.read(4) == MAGIC:
             return to_fxv1(path)

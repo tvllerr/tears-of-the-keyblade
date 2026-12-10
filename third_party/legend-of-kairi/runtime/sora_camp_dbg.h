@@ -14,12 +14,14 @@
 // entry in each array (+ a value list below if it is not a toggle) + its place in CP_DB_ORD. Help lines show their first 23 chars (CsDesc.text).
 static const char *const CP_DB_NAME[CP_DB_BASE_ROWS] = { "Sora Level", "Unlock Keyblades", "Unlock Drive Forms", "Unlock Summons", "All Abilities", "God Mode", "No Clip",
     "Become Sora", "Outfit", "Auto Outfits", "Party 1", "Party 2", "Infinite Drive", "Drive Form", "Mickey Rescue", "Infinite MP",
-    "High Jump", "Aerial Dodge", "Gyro Aim", "Quick Run" };  // (dbgjump; dbggyro)
+    "High Jump", "Aerial Dodge", "Gyro Aim", "Quick Run", "Spawn Shadow", "Clear Heartless", "Spawn Soldier", "Spawn Large Body", "Spawn Dark Thorn", "Spawn Sephiroth", "Spawn Lingering Will", "Mod Cost" };  // (s328 costmeter) (s324 lw1)  // (dbgjump; dbggyro; s324 heartless2; heartless3; boss1; seph1)
 static const char *const CP_DB_HELP[CP_DB_BASE_ROWS] = { "Left/Right: set level", "A or Left/Right: toggle", "A or Left/Right: toggle", "A or Left/Right: toggle", "A or Left/Right: toggle",
     "A or Left/Right: toggle", "Stick, B up, Y down", "Roxas turns into Sora now (Off: story)", "Halloween/Christmas Town, Space Paranoids, Timeless River",
     "Night: Halloween, cold: Christmas", "Left/Right: who stands in Donald's place (this session)", "Left/Right: who stands in Goofy's place (this session)",
     "Drive gauges stay full", "Form now; stays till Off", "Any Enemy, or Now", "MP never runs out",
-    "Base Sora: at least LV", "Base Sora: at least LV", "Gyro aims the Keyblade", "Base Sora: at least LV" };  // (dbgjump; dbggyro; s288 port: <= 23 chars)
+    "Base Sora: at least LV", "Base Sora: at least LV", "Gyro aims the Keyblade", "Base Sora: at least LV",
+    "KH2 Shadows: A, close", "Remove them: A, close", "KH2 Soldiers: A, close", "Large Bodies: A, close", "KH2 boss: A, close", "KH2 FM boss: A, close", "KH2 FM boss: A, close",
+    "Mod CPU ms per frame" };  // (s328 costmeter: shown only without a meter; with one the help line is the numbers, cp_build_dbg)  // (s324 lw1)  // (s324 heartless2: actions, run when the menu closes)  // (dbgjump; dbggyro; s288 port: <= 23 chars)
 // (s293 dbgcoop) a backend row's name / built-in help: the Debug page's own from the arrays above, the Co-op Tests rows from
 // sora_dbgcoop_core.h DBC_ROWS
 static const char *cp_db_name_(int be) { return be < CP_DB_BASE_ROWS ? CP_DB_NAME[be] : be < CP_DB_ROWS ? DBC_ROWS[be - CP_DB_BASE_ROWS].name : "?"; }
@@ -51,9 +53,11 @@ static void cp_db_title_(CsDesc title[1], bool coop) {  // (s293 dbgcoop: "Co-op
 static void cp_db_value_(char *b, int n, const CampPage *p, int row) {
     int be = CP_DB_BE(row), v = p->db_v[be];
     if (be >= CP_DB_BASE_ROWS) { dbc_value_txt(b, n, be - CP_DB_BASE_ROWS, v, (const char (*)[DBC_FNAME])p->db_fname); return; }  // (s293 dbgcoop)
+    if (be == CP_DB_R_COST) { char h[64]; cost_row(g_cost_shown, b, n, h, (int)sizeof h); return; }  // (s328 costmeter: the last 1 s of play)
     if (be == 0) { if (v > 0) snprintf(b, (size_t)n, "LV %d", v); else snprintf(b, (size_t)n, "Off"); }
     else if (cp_db_nvals_(be)) snprintf(b, (size_t)n, "%s", cp_db_tag_(be, v));  // (s146 Outfit; s233 Drive Form / Mickey Rescue)
     else if (be == 10 || be == 11) snprintf(b, (size_t)n, "%s", v == PCH_NONE ? "None" : pchar_valid(v) ? PCH_TAB[v].name : "?");  // (s217 riku / s220; s233 None)
+    else if (be >= 20 && be <= 26) snprintf(b, (size_t)n, "%s", v < 0 ? "Off" : v > 0 ? "On close" : "Go");  // (s324 boss1: + 24)  // (s324 heartless3: + 22 / 23)  // (s324 heartless2: Off = heartless 0)
     else snprintf(b, (size_t)n, "%s", v ? "On" : "Off");
 }
 
@@ -83,7 +87,7 @@ static int cp_build_dbg(CsTree *t, const CampPage *p, const CpVals *v, int r[4])
     CsDesc k_munny[1], k_time[1], bg_state[3], title[1], sel_kids[2], kids[CP_DB_VIS * 2], rk[CP_DB_VIS][3], win[1], help[1];
     cs_tree_clear(t);
     cp_bg_state_(k_munny, k_time, bg_state, v);
-    cp_db_title_(title, p->db_row >= CP_DB_BASE_ROWS);
+    cp_db_title_(title, p->db_row >= CP_DB_COOP_ROW);  // (s325 tcoop06: the shown row of the first co-op row; BotW = CP_DB_BASE_ROWS)
     sel_kids[0] = (CsDesc){ CP_SEQ_(-1, 25, -1), .anchor = CS_BOTTOM_LEFT, .flags = CS_A_NO_CHILD_TX };
     sel_kids[1] = (CsDesc){ CP_SEQ_(27, 28, 29) };
     int nk = 0;
@@ -103,6 +107,11 @@ static int cp_build_dbg(CsTree *t, const CampPage *p, const CpVals *v, int r[4])
     help[0] = (CsDesc){ .x = 150, .y = 352, CP_SEQ_(-1, 124, -1), .flags = CS_A_TEXT_IGNORE_COLOR, .anchor = CS_BOTTOM_LEFT,
                         .text_long = (uint8_t)(g_dbgtext != 0) };  // (s288 port: up to 63 chars + '\n' only with dbgtext on)
     snprintf(help[0].text, sizeof help[0].text, "%s", cp_db_help_(CP_DB_BE(p->db_row)));  // (dbgtext: the user's file wins)
+    if (CP_DB_BE(p->db_row) == CP_DB_R_COST && g_cost_shown) {  // (s328 costmeter: the split on the help line, up to 63 chars)
+        char tag[16];
+        cost_row(g_cost_shown, tag, (int)sizeof tag, help[0].text, (int)sizeof help[0].text);
+        help[0].text_long = 1;
+    }
     r[0] = cs_tree_add(t, bg_state, 3); r[1] = cs_tree_add(t, title, 1); r[2] = cs_tree_add(t, win, 1); r[3] = cs_tree_add(t, help, 1);
     return 4;
 }
@@ -131,7 +140,8 @@ static int cp_db_lr_(CampPage *p, uint64_t press, int *step) {
 #if SORA_COOPDBG
 // (s293 dbgcoop) the Co-op Tests rows (backend be >= CP_DB_BASE_ROWS; DBC_ROWS[be - CP_DB_BASE_ROWS]). The glue (sora_camp.h ->
 // sora_dbgcoop.h dbc_menu_set) applies out->db_set and writes back what is in force. Status rows: A = read them again. Toggles:
-// as the Debug page's own (Left Off, Right On, A flips). The list (netbodyeps): Left / Right step (clamped), A = the next (wraps).
+// as the Debug page's own (Left Off, Right On, A flips). The lists (netbodyeps; s327: hpscale Off / 50% / 100%, the key's own
+// number kept): Left / Right step (clamped), A = the next (wraps).
 // Warp to Friend: Left / Right pick a live friend (the page only, no db_set), A = go to the one shown. Actions: A = go ("On close":
 // it runs once the menu is closed and the game runs), A again = call it off.
 static int cp_dbc_fmask_(const CampPage *p) { int r = dbc_row_of_status(DBC_S_FRIENDS); return r < 0 ? 0 : p->db_v[CP_DB_BASE_ROWS + r]; }
@@ -153,13 +163,10 @@ static void cp_dbc_input_(CampPage *p, const CampSeq *s, const CpVals *v, int be
         if (nv == *cur) return;
         *cur = nv, out->db_set = (uint8_t)(be + 1), out->db_val = nv, out->se = CP_SE_DECIDE, out->log = "debug co-op key";
         return;
-    case DBC_K_LIST:
-        nv = *cur < 0 ? 0 : *cur;
-        if (lr > 0) nv++;
-        else if (lr < 0) nv--;
-        else if (a) nv = (nv + 1) % r->nvals;
-        else return;
-        if (nv < 0 || nv >= r->nvals) { out->se = CP_SE_ERROR; return; }  // (at an end)
+    case DBC_K_LIST:  // (s327 hpscale2: the steps through dbc_list_step: netbodyeps 0..2 as before, hpscale Off / 50 / 100)
+        if (!lr && !a) return;
+        nv = dbc_list_step(r, *cur, lr, a);
+        if (nv < 0) { out->se = CP_SE_ERROR; return; }  // (at an end)
         *cur = nv, out->db_set = (uint8_t)(be + 1), out->db_val = nv, out->se = CP_SE_CURSOR, out->log = "debug co-op key";
         return;
     case DBC_K_FRIEND: {
@@ -191,9 +198,9 @@ static void cp_dbg_input_(CampPage *p, const CampSeq *s, uint64_t press, float s
     if (press & CP_BTN_B) { cp_switch_(p, 0); out->se = CP_SE_CANCEL; out->log = "debug back"; return; }
 #if SORA_COOPDBG
     if (press & (CP_BTN_R | CP_BTN_L)) {  // (s293 dbgcoop) R1 = the Co-op Tests rows, L1 = back to the top
-        int r = (press & CP_BTN_R) ? CP_DB_BASE_ROWS : 0;
+        int r = (press & CP_BTN_R) ? CP_DB_COOP_ROW : 0;  // (s325 tcoop06: a SHOWN row; BotW = CP_DB_BASE_ROWS)
         if (r == p->db_row) return;
-        p->db_row = r, p->db_top = r > CP_DB_ROWS - CP_DB_VIS ? CP_DB_ROWS - CP_DB_VIS : r;
+        p->db_row = r, p->db_top = r > CP_DB_NSHOWN - CP_DB_VIS ? CP_DB_NSHOWN - CP_DB_VIS : r;  // (s325 tcoop06: was CP_DB_ROWS = CP_DB_NSHOWN in BotW)
         cp_dbg_go_(p, s, v);
         out->se = CP_SE_CURSOR; out->log_row = r;
         return;
@@ -214,6 +221,12 @@ static void cp_dbg_input_(CampPage *p, const CampSeq *s, uint64_t press, float s
 #if SORA_COOPDBG
     if (row >= CP_DB_BASE_ROWS) { cp_dbc_input_(p, s, v, row, lr, press, out); return; }  // (s293 dbgcoop)
 #endif
+    if (row == CP_DB_R_COST) {  // (s328 costmeter) read-only: A = read the meter again (a redraw), nothing set, Left / Right nothing
+        if (!(press & CP_BTN_A)) return;
+        cp_dbg_go_(p, s, v);
+        out->se = CP_SE_CURSOR; out->log = "debug mod cost read";
+        return;
+    }
     int nvals = cp_db_nvals_(row);
     if (nvals) {  // (s146 outfit: Normal <-> 4 outfits; s233: + Drive Form Off..Anti, Mickey Rescue Off / Any Enemy / Now): Left / Right step (clamped), A = next (wraps)
         int nv = p->db_v[row];
@@ -249,6 +262,18 @@ static void cp_dbg_input_(CampPage *p, const CampSeq *s, uint64_t press, float s
         p->db_v[0] = nv;
         out->db_set = 1, out->db_val = nv;
         out->se = CP_SE_CURSOR; out->log = "debug level";
+        return;
+    }
+    if (row >= 20 && row <= 26) {  // (s324 lw1: + Spawn Lingering Will = 26)  // (s324 seph1: + Spawn Sephiroth = 25; Off = seph 0) (s324 boss1: + Spawn Dark Thorn = 24; Off = boss 0) (s324 heartless2) Spawn Shadow / Clear Heartless (heartless3: + Spawn Soldier / Spawn Large Body = 22 / 23): A = queue it for the menu's close, again = call it off
+        if (!(press & CP_BTN_A)) return;
+        if (p->db_v[row] < 0) { out->se = CP_SE_ERROR; return; }  // (heartless 0: the glue would refuse it too)
+        int nv = p->db_v[row] > 0 ? 0 : 1;
+        p->db_v[row] = nv;
+        for (int o = 20; o <= 26; o++)
+            if (nv && o != row && p->db_v[o] > 0) p->db_v[o] = 0;  // (one action waits at a time: another row's is replaced)
+        out->db_set = (uint8_t)(row + 1), out->db_val = nv;
+        out->se = CP_SE_DECIDE;
+        out->log = row == 20 ? "debug spawn shadow" : row == 21 ? "debug clear heartless" : row == 22 ? "debug spawn soldier" : row == 23 ? "debug spawn large body" : row == 24 ? "debug spawn dark thorn" : row == 25 ? "debug spawn sephiroth" : "debug spawn lingering will";
         return;
     }
     int *on = &p->db_v[row], nv = *on;

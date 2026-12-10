@@ -11,6 +11,10 @@ PICS = [43, 46, 44, 45] + list(range(47, 65)) + [300, 301]   # KB_TAB order (run
 # (s214 kb) our own two Keyblades (rows 25 / 26): our own renders, tools/sorabuild/ours/kb/<name>_pic.png (512x512 RGBA, straight alpha)
 PICS += ['sealing_blade_pic.png', 'guardian_core_pic.png']
 PICS += ['silent_princess_pic.png', 'calamitys_gaze_pic.png']   # (s247 kb) rows 27 / 28: our renders of the user's designs
+# (s324 buster) row 29 = the Buster Sword: a picture of the sword CUT from the player's own KH2 (Cloud's N_HB550_BTL, never shipped),
+# drawn by step kbcut_pics (sorabake kbpic) as <SORABUILD_KBCUT_DIR>/alt<id>_pic.png; 'kh2cut:<alt id>' = that file
+PICS += ['kh2cut:29']
+KBCUT = os.environ.get('SORABUILD_KBCUT_DIR', '')
 OURS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ours', 'kb')
 COLS, CELL, LOGICAL = 6, 256, 128    # PS2 IMGD is 128x128 (HD = 512x512); KH2 draws it ~128 virtual px
 R = KH2 + '/kh2_fifth/remastered/itempic/'
@@ -22,7 +26,7 @@ elif os.path.isfile(_rt) and open(_rt, 'rb').read().split() != open(_kb, 'rb').r
     # (s178) dev repo: the shipped copy must not silently win over runtime/sora_kb.h (a new Keyblade would be missing from the bake)
     raise SystemExit('itempic_bake: %s differs from %s - copy runtime/sora_kb.h over tools/sorabuild/hud/py/sora_kb.h and run again' % (_kb, _rt))
 src = open(_kb).read()
-tab = src[src.index('KB_TAB[] ='):src.index('#define KB_N')]
+tab = src[src.index('KB_TAB[] ='):src.index('#define KB_N', src.index('KB_TAB[] ='))]   # (s324: the s320 SORA_KB_RUNTIME block has a #define KB_N BEFORE the table)
 names = re.findall(r'\{(?:KB_KINGDOM_KEY|KB_STAR_SEEKER|0x[0-9a-f]+), "([^"]+)"', tab)
 assert len(names) == len(PICS)
 n = len(PICS); rows = (n + COLS - 1) // COLS
@@ -31,7 +35,12 @@ atlas = Image.new('RGBA', (W, H), (0, 0, 0, 0))
 sheet = Image.new('RGBA', (COLS * 200, rows * 215), (60, 60, 80, 255)); d = ImageDraw.Draw(sheet)
 ents = b''
 for i, p in enumerate(PICS):
-    im = Image.open(os.path.join(OURS, p) if isinstance(p, str) else R + 'item-%03d.imd/-0.dds' % p).convert('RGBA')
+    if isinstance(p, str) and p.startswith('kh2cut:'):   # (s324 buster)
+        if not KBCUT: raise SystemExit('itempic_bake: %s needs SORABUILD_KBCUT_DIR (step kbcut_pics)' % p)
+        src = os.path.join(KBCUT, 'alt%d_pic.png' % int(p[7:]))
+    else:
+        src = os.path.join(OURS, p) if isinstance(p, str) else R + 'item-%03d.imd/-0.dds' % p
+    im = Image.open(src).convert('RGBA')
     assert im.size == (512, 512)
     a = im.getchannel('A'); pm = Image.merge('RGBA', [Image.composite(c, Image.new('L', im.size, 0), a) for c in im.split()[:3]] + [a])
     pm = pm.resize((CELL, CELL), Image.LANCZOS)

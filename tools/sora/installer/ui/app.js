@@ -14,7 +14,7 @@
 
   function show(name) {
     screen = name;
-    for (const s of ["setup", "run", "credits"]) $("s-" + s).hidden = s !== name;
+    for (const s of ["setup", "run", "credits", "friends"]) $("s-" + s).hidden = s !== name;
   }
 
   function help(id) {
@@ -96,6 +96,15 @@
     $("b-back").hidden = running || done;
     $("b-folder").hidden = !done;
     $("b-shortcut").hidden = !done;
+    $("b-playmp").hidden = $("b-shortcutmp").hidden = !(done && S.multiplayer);
+    $("b-invite").hidden = !(done && S.multiplayer);      // (s328 tinvite) the multiplayer download only
+    $("sect-mp").hidden = $("r-mp").hidden = !S.multiplayer;
+    const fr = S.friends || { n: 0, key: false }, vm = $("v-mp"), sm = $("st-mp"), mpOk = fr.n > 0 && fr.key;
+    vm.textContent = mpOk ? (fr.n === 1 ? "1 friend" : fr.n + " friends") : fr.n || fr.key ? "Not finished" : "Set up...";
+    vm.className = "val " + (mpOk ? "ok" : fr.n || fr.key ? "bad" : "");
+    sm.textContent = mpOk ? `\u2713 ${fr.n === 1 ? "1 friend" : fr.n + " friends"}, room key set.` : fr.n ? "Your friends are in; the room key is missing." :
+      fr.key ? "The room key is set; your friends' addresses are missing." : "Not set up yet. Solo play needs none of this.";
+    sm.className = "st " + (mpOk ? "ok" : fr.n || fr.key ? "bad" : "");
     if (S.lines && S.lines.length) {
       const log = $("log");
       log.textContent += S.lines.join("\n") + "\n";
@@ -170,6 +179,122 @@
   $("b-folder").onclick = () => post("/api/open", { what: "root" });
   $("b-shortcut").onclick = async () => { const r = await post("/api/shortcut"); if (r.ok) $("b-shortcut").textContent = "✓ On your desktop"; };
   $("b-play").onclick = () => post("/api/play");
+  $("b-playmp").onclick = () => post("/api/play", { multi: true });
+  $("b-shortcutmp").onclick = async () => { const r = await post("/api/shortcut", { multi: true }); if (r.ok) $("b-shortcutmp").textContent = "✓ On your desktop"; };
+  // ------------------------------------------------------------------ (s328 tinvite, port of LoK s292 / s304-7) Invite friends: name,
+  // MagicDNS / IPv4 peers, room key and an optional port for Play Tears of the Keyblade Multiplayer.bat. friends.py checks + writes them.
+  let friendsFrom = "setup", FR = null, mkArmed = 0;
+  const DEFPORT = 7792;
+  function activePort(f) {
+    const raw = ($("f-port").value || "").trim();
+    const n = /^\d{1,5}$/.test(raw) ? +raw : 0;
+    return n >= 1024 && n <= 65535 ? n : ((f && f.port) || DEFPORT);
+  }
+  function inviteAddrText(mine, port) {
+    const ts = (mine && mine.tailscale) || [], tsName = (mine && mine.ts_name) || "", lan = (mine && mine.lan) || [];
+    const suf = port !== DEFPORT ? ":" + port : "";
+    if (tsName && ts.length) return `${tsName}${suf} (${ts[0]}${suf})`;
+    if (tsName) return `${tsName}${suf}`;
+    if (ts.length) return `${ts[0]}${suf}`;
+    if (lan.length) return `${lan[0]}${suf} (ZeroTier or home network)`;
+    return "(install Tailscale or ZeroTier first)";
+  }
+  function inviteCopyText(f, port) {
+    return `Tears of the Keyblade ${(f && f.version) || ""} (Multiplayer)\nMy address: ${inviteAddrText(f && f.mine, port)}\nPort: ${port} (UDP)`;
+  }
+  function friendLine(f) {
+    const ts = (f.mine && f.mine.tailscale) || [], tsName = (f.mine && f.mine.ts_name) || "", lan = (f.mine && f.mine.lan) || [];
+    const port = activePort(f), suf = port !== DEFPORT ? ":" + port : "", box = $("f-mine");
+    $("f-adv-sum").textContent = `Advanced (Port: ${port})`;
+    box.textContent = "";
+    const add = (k, v, cls) => {
+      const d = document.createElement("div"), a = document.createElement("span"), b = document.createElement("span");
+      d.className = "mrow " + (cls || ""); a.className = "mk"; a.textContent = k; b.className = "mv"; b.textContent = v;
+      d.append(a, b); box.appendChild(d);
+    };
+    if (tsName) add("Your Tailscale name", tsName + suf, "ts");
+    ts.forEach((ip) => add("Your Tailscale address", ip + suf, "ts"));
+    if (!tsName && !ts.length) add("Your Tailscale address", "Tailscale was not found on this PC. Install Tailscale (tailscale.com) or ZeroTier and sign in so your friends can reach you.", "none");
+    lan.slice(0, 3).forEach((ip) => add("ZeroTier / home network", ip + ":" + port));
+    add("Port", port + " (UDP)");
+    add("Release", f.version || "");
+  }
+  async function openFriends(from) {
+    friendsFrom = from; show("friends");
+    $("f-err").hidden = true; $("f-ok").textContent = "";
+    // Save stays off until the box has the launcher's values: empty fields after a failed load would clear it (LoK s292 review L1)
+    FR = null; $("b-fsave").disabled = true;
+    let f = null;
+    try { f = await api("/api/friends"); } catch (e) { f = null; }
+    if (!f || f.error) { $("f-err").hidden = false; $("f-err").textContent = (f && f.error) || "The installer did not answer."; return; }
+    FR = f; $("b-fsave").disabled = false;
+    const defPort = f.default_port || DEFPORT;
+    $("f-name").value = f.name || "";
+    $("f-name").placeholder = f.default_name ? `${f.default_name} (your PC user name)` : "(your PC user name)";
+    $("f-peers").value = (f.peers || []).map((a) => a.endsWith(":" + defPort) ? a.slice(0, -(":" + defPort).length) : a).join("\n");
+    $("f-key").value = f.key || "";
+    $("f-port").value = f.port && f.port !== defPort ? String(f.port) : "";
+    $("f-adv").open = !!(f.port && f.port !== defPort);
+    friendLine(f); keyWarn(); $("f-peers").focus();
+  }
+  // a key under key_min (12) is said while typing; Save refuses it (friends.check_key) and so does the game
+  function keyWarn() {
+    const n = $("f-key").value.trim().length, w = $("f-warn"), min = Math.max((FR && FR.key_min) || 12, 12);
+    w.hidden = !(n > 0 && n < min); w.textContent = w.hidden ? "" : `Too short: a room key needs ${min} or more characters. Use Make one.`;
+  }
+  $("f-key").addEventListener("input", () => { $("f-ok").textContent = ""; keyWarn(); });
+  $("f-peers").addEventListener("input", () => { $("f-ok").textContent = ""; });
+  $("f-name").addEventListener("input", () => { $("f-ok").textContent = ""; });
+  $("f-port").addEventListener("input", () => { $("f-ok").textContent = ""; if (FR) friendLine(FR); });
+  $("b-mkkey").onclick = async () => {
+    if ($("f-key").value.trim() && performance.now() - mkArmed > 6000) {
+      mkArmed = performance.now();
+      $("f-ok").textContent = "Press Make one again to replace your room key (your friends then need the new one).";
+      return;
+    }
+    mkArmed = 0;
+    const r = await api("/api/friends/key", {});
+    if (r && r.key) { $("f-key").value = r.key; keyWarn(); $("f-ok").textContent = "A new room key: Save, then copy and send it to your friends separately."; }
+  };
+  $("b-copykey").onclick = async () => {
+    const key = $("f-key").value.trim();
+    if (!key) { $("f-ok").textContent = "Type a room key or press Make one first."; $("f-key").focus(); return; }
+    let done = false;
+    try { await navigator.clipboard.writeText(key); done = true; } catch (x) { done = false; }
+    $("f-ok").textContent = done ? "Room key copied: send it privately to your friends." : "Room key: " + key;
+  };
+  $("b-fsave").onclick = async () => {
+    if (!FR) return;
+    const ok = $("f-ok"), e = $("f-err");
+    e.hidden = true; ok.textContent = "";
+    let r = null;
+    try { r = await api("/api/friends", { text: $("f-peers").value, key: $("f-key").value, name: $("f-name").value, port: $("f-port").value }); } catch (x) { r = { error: "The installer did not answer." }; }
+    if (!r || r.error) {
+      e.hidden = false; e.textContent = (r && r.errors && r.errors.length ? r.errors.join("\n") : (r && r.error)) || "Not saved.";
+      if (r && r.field === "port") $("f-adv").open = true;
+      const focusMap = { key: "f-key", name: "f-name", port: "f-port", peers: "f-peers" };
+      $((r && focusMap[r.field]) || "f-peers").focus();
+      e.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const defPort = (FR && FR.default_port) || DEFPORT;
+    $("f-key").value = r.key || ""; $("f-name").value = r.name || "";
+    $("f-port").value = r.port && r.port !== defPort ? String(r.port) : "";
+    keyWarn();
+    FR.peers = r.peers; FR.key = r.key; FR.name = r.name || ""; FR.port = r.port || defPort; friendLine(FR);
+    ok.textContent = r.note ? r.note : !r.peers.length && !r.key && !r.name && (!r.port || r.port === defPort) ? "Cleared." :
+      r.written ? "Saved to Play Tears of the Keyblade Multiplayer.bat." : "Saved. It will be written into Play Tears of the Keyblade Multiplayer.bat when the install finishes.";
+  };
+  $("b-fcopy").onclick = async () => {
+    // ADDRESS + PORT + RELEASE ONLY: the room key has its own Copy room key button (LoK user decision)
+    const t = inviteCopyText(FR || {}, activePort(FR || {}));
+    let done = false;
+    try { await navigator.clipboard.writeText(t); done = true; } catch (x) { done = false; }
+    $("f-ok").textContent = done ? "Invite copied (address + port + release only; copy your room key separately)." : t;
+  };
+  $("b-fback").onclick = () => { show(friendsFrom === "run" ? "run" : "setup"); if (friendsFrom !== "run") help("h-mp"); };
+  $("r-mp").onclick = () => openFriends("setup");
+  $("b-invite").onclick = () => openFriends("run");
   help(helpSel);
   // ?screen=run|credits: dev / screenshots only (the page never sets it itself)
   const want = new URLSearchParams(location.search).get("screen");

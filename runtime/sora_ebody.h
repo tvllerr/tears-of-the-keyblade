@@ -26,6 +26,8 @@ typedef struct SoraTotkEBody {
 // (not on the ground / in the air) stays the game's. on 0 = let go at once. Lapses 2 player updates after the last
 // renewal (a driver that stopped). Game thread (the driver frame). Returns 1 = lifted, 0 = the actor has no Cct (use
 // sora_totk_body_vel), -1 = refused (not a live actor / id, no Cct step to reroute, 8 lifts already).
+// (s324 tcoop03d) on 2 = keep the row (for sora_totk_enemy_face) but leave the velocity to the game's own step: a
+// co-op puppet standing on its owner's spot (s324 probe p5: an enemy whose Cct velocity is replaced lands no attack).
 __declspec(dllexport) int sora_totk_enemy_vel(uint64_t actor, uint32_t id, int on, float vx, float vy, float vz);
 // One setLinearVelocity(v) on the actor's main body (LoK ah_body_vel), now. Game thread. 1 = called, 0 = no body,
 // -1 = refused / no guest cpu.
@@ -33,9 +35,17 @@ __declspec(dllexport) int sora_totk_body_vel(uint64_t actor, uint32_t id, const 
 // The bridge's view of the actor (diag + the driver's floor / landing checks). 1 = read, 0 = refused.
 __declspec(dllexport) int sora_totk_enemy_body(uint64_t actor, uint32_t id, SoraTotkEBody *out);
 
+// (s324 tcoop03d, co-op puppets) The lifted actor's facing: while its lift is on (sora_totk_enemy_vel) and this is
+// renewed every player update, the Cct's apply module turns its body to yaw (rad, direction (sin, cos) in world x, z, as
+// atan2f(m02, m22) of the actor rotation reads it) in one step, as sora_totk_set_link_yaw does for Link (sora_host_win.c
+// cct_face_hook); NaN = off. Lapses with the lift. 1 = set, 0 = no lift on this actor, -1 = no apply module to reroute.
+__declspec(dllexport) int sora_totk_enemy_face(uint64_t actor, uint32_t id, float yaw);
+
 // (exe side) sora_host_win.c's Cct step reroute hands every non-Link Cct step here: 1 = handled (orig was called and
 // the output replaced), 0 = not lifted (the caller runs the step as before).
 typedef struct Cpu Cpu;
 int sora_ebody_step(Cpu *c, uint64_t cct, void (*orig)(Cpu *));
 int sora_host_cct_hook(void);   // (sora_host_win.c) the Cct step reroute on (once); 0 = none
+int sora_ebody_face(Cpu *c, uint64_t cct);   // (sora_host_win.c cct_face_hook) every non-Link Cct apply step: 1 = turned
+int sora_host_face_hook(void);  // (sora_host_win.c) the Cct apply module reroute on (once); 0 = none
 #endif

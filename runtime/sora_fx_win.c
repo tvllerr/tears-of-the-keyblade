@@ -8,7 +8,7 @@
 // turned by the camera), the ribbon (sora_fx_trail_ex, the centripetal Catmull-Rom of s97 b11-trail, the s247 life /
 // fade, the s89 per-Keyblade look from "kb00_trail" = KH2 W_EX010 element 10), sora_fx_trail_window. Sora in BotW's
 // blade_world (sora.c, with s247 bladeslerp) is ported here too: the ribbon's grip / tip come from sora_hits.bin.
-// Left out for now (no caller in TotK yet): sora_fx_orient / _move / _fadeout / _kill (spells, the Keyblade appear
+// Left out for now (no caller in TotK yet): (s324 t013c: sora_fx_orient is ported) _move / _fadeout / _kill (spells, the Keyblade appear
 // flash), the remote ribbons (TRAIL_N 8 -> 2: s321 polish's 2nd blade), the per-Keyblade sets other than the Kingdom Key (sora_kbfx.h; s321 kbribbon: the ribbons' look is per Keyblade,
 // sora_fx_trail_style, the sparks are still the Kingdom Key's),
 // kbspan (the Kingdom Key's factor is 1), the finisher's root yaw (TotK's draw has none either).
@@ -56,12 +56,7 @@
 #define VB_SLOTS 4             // = sora_draw_win.c's (the present's slot mod this)
 
 // ------------------------------------------------------------------ the pack
-typedef struct { uint32_t w, h, off, pad; } FTex;
-typedef struct { char name[32]; uint32_t first_frame, frames, loops, pax; int32_t bone; uint32_t fade, max_verts, pad; } FEff;
-typedef struct { uint32_t first_batch, n; } FFrame;
-typedef struct { uint16_t tex; uint8_t flags, blend, clamp, pad[3]; uint32_t first, n; float upright[9]; } FBatch;
-typedef struct { float p[3], off[3], uv[2]; uint16_t age, pad; uint8_t rgba[4]; } FVert;
-typedef struct { uint32_t slot, start, end; } FTrail;
+#include "sora_fx_packs.h"  // (s328 fxpack, = Legend of Kairi's runtime/sora_fx_packs.h) records + pack table: fx.bin = pack 0, fx_hl_<kind>.bin = 1..
 
 static uint8_t *g_pack;
 static bool g_mapped;  // g_pack is a file view (map_all), not a malloc
@@ -72,11 +67,13 @@ static const FFrame *g_frame;
 static const FBatch *g_batch;
 static const FVert *g_vert;
 static const FTrail *g_trail;
-static const uint8_t *g_pix;
 static int g_state;  // 0 not loaded, 1 ready, -1 off
 static bool g_log, g_trail_on = true, g_sparks_on = true, g_test_sparks;
 static int g_trail_smooth = 1;  // ribbon smoothing: 0 straight quads, 1 adaptive spline, 2..8 fixed sub-steps
 static float g_bias = 0.05f;
+// (s328 fxpack, LoK sora_fx.c) every loaded pack: pk[0] = fx.bin (the g_* above point into it), pk[1..] = the Heartless / boss kind
+// packs next to it (data/fx/fx_hl_<kind>.bin), start-time key TOTK_SORA_FX_PACKS=1 (default OFF = fx.bin alone, exactly as before)
+static FxPacks g_fxp;
 static float g_trail_life = TRAIL_LIFE;
 static int g_trail_fade;
 static unsigned g_cfg_seen = ~0u;
@@ -148,17 +145,48 @@ static void fx_prefetch(int id) {
     static PrefetchFn fn;
     static int looked;
     if (!looked) looked = 1, fn = (PrefetchFn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "PrefetchVirtualMemory");
-    if (!fn || !g_mapped) return;
-    const FEff *e = &g_eff[id];
-    if (!e->frames || e->first_frame + e->frames > g_nframes) return;
-    const FFrame *f0 = &g_frame[e->first_frame], *f1 = &g_frame[e->first_frame + e->frames - 1];
-    if (!f0->n || !f1->n || f0->first_batch >= g_nbatch || f1->first_batch + f1->n > g_nbatch) return;
-    uint32_t v0 = g_batch[f0->first_batch].first;
-    const FBatch *bl = &g_batch[f1->first_batch + f1->n - 1];
+    uint32_t l;
+    const FxPack *pk = fxp_of(&g_fxp, id, &l);  // (s328 fxpack: the element's own pack)
+    if (!fn || !pk || !pk->mapped) return;
+    const FEff *e = &pk->eff[l];
+    if (!e->frames || e->first_frame + e->frames > pk->nframes) return;
+    const FFrame *f0 = &pk->frame[e->first_frame], *f1 = &pk->frame[e->first_frame + e->frames - 1];
+    if (!f0->n || !f1->n || f0->first_batch >= pk->nbatch || f1->first_batch + f1->n > pk->nbatch) return;
+    uint32_t v0 = pk->batch[f0->first_batch].first;
+    const FBatch *bl = &pk->batch[f1->first_batch + f1->n - 1];
     uint64_t v1 = (uint64_t)bl->first + bl->n;
-    if (v1 <= v0 || v1 > g_nvert) return;  // (not laid out in order: no hint)
-    Range r = {(void *)(g_vert + v0), (size_t)(v1 - v0) * sizeof(FVert)};
+    if (v1 <= v0 || v1 > pk->nvert) return;  // (not laid out in order: no hint)
+    Range r = {(void *)(pk->vert + v0), (size_t)(v1 - v0) * sizeof(FVert)};
     fn(GetCurrentProcess(), 1, &r, 0);
+}
+
+// (s328 fxpack, LoK sora_fx.c packs_load) the kind packs next to fx.bin (sora_fx_packs.h), mapped read-only like fx.bin. Start-time
+// key TOTK_SORA_FX_PACKS=1 (default OFF: fx.bin alone, as before). A bad pack is skipped with one line; the others load.
+static void packs_load(const char *fxbin) {
+    if (knob_f("TOTK_SORA_FX_PACKS", 0) == 0) return;
+    char dir[1024], names[FXP_MAX - 1][FXP_NAME];
+    fxp_dir_of(fxbin, dir, sizeof dir);
+    int nn = fxp_list(dir, names, FXP_MAX - 1), got = 0;
+    for (int i = 0; i < nn; i++) {
+        char path[1200], why[160] = "";
+        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        size_t n = 0;
+        uint8_t *m = map_all(path, &n);
+        FxPack p;
+        if (!m || !fxp_parse(&p, m, n, why, sizeof why) || !fxp_add(&g_fxp, &p, why, sizeof why)) {
+            LOG("[sora-fx] pack %s skipped: %s\n", path, m ? why : "cannot map it");
+            if (m) UnmapViewOfFile(m);
+            continue;
+        }
+        FxPack *d = &g_fxp.pk[g_fxp.n - 1];
+        d->mapped = true;
+        snprintf(d->file, sizeof d->file, "%s", names[i]);
+        got++;
+        LOG("[sora-fx] pack %s: %.0f MB mapped, %u elements (ids %u..%u), %u verts, %u textures\n", names[i], n / 1048576.0, d->neff,
+            d->id0, d->id0 + d->neff - 1, d->nvert, d->ntex);
+    }
+    LOG("[sora-fx] packs on (TOTK_SORA_FX_PACKS=1): %d of %d fx_hl_*.bin in %s loaded; names are looked up in them first, then fx.bin\n",
+        got, nn, dir);
 }
 
 static bool pack_load(void) {
@@ -189,7 +217,6 @@ static bool pack_load(void) {
     }
     g_tex = (const FTex *)(g_pack + off_tex), g_eff = (const FEff *)(g_pack + off_eff), g_frame = (const FFrame *)(g_pack + off_frame);
     g_batch = (const FBatch *)(g_pack + off_batch), g_vert = (const FVert *)(g_pack + off_vert), g_trail = (const FTrail *)(g_pack + off_trail);
-    g_pix = g_pack + off_pix;
     for (uint32_t i = 0; i < g_ntex; i++)   // (TotK: every texture must lie inside the pixel block before the upload reads it)
         if ((uint64_t)g_tex[i].off + (uint64_t)g_tex[i].w * g_tex[i].h * 4 > pix_bytes || !g_tex[i].w || !g_tex[i].h) {
             LOG("[sora-fx] %s: texture %u outside the pack\n", path, i);
@@ -197,6 +224,12 @@ static bool pack_load(void) {
         }
     LOG("[sora-fx] %s: %.0f MB mapped; %u elements, %u frames, %u batches, %u verts, %u textures (%.1f MB), %u trail windows\n",
         path, n / 1048576.0, g_neff, g_nframes, g_nbatch, g_nvert, g_ntex, pix_bytes / 1048576.0, g_ntrail);
+    FxPack p0;
+    fxp_header(&p0, g_pack, n);
+    p0.mapped = g_mapped;
+    snprintf(p0.file, sizeof p0.file, "fx.bin");
+    fxp_set_base(&g_fxp, &p0);
+    packs_load(path);
     return true;
 }
 
@@ -207,8 +240,8 @@ static bool ready(void) {
 
 static int sora_fx_id(const char *name) {
     if (!ready() || !name) return -1;
-    for (uint32_t i = 0; i < g_neff; i++)
-        if (!strncmp(g_eff[i].name, name, 32)) return (int)i;
+    int id = fxp_find(&g_fxp, name);  // (s328 fxpack: the kind packs first, then fx.bin; packs off = fx.bin's loop as before)
+    if (id >= 0) return id;
     static char warned[8][32];
     static int nwarn;
     for (int i = 0; i < nwarn; i++) if (!strncmp(warned[i], name, 32)) return -1;
@@ -225,6 +258,8 @@ typedef struct {
     uint32_t serial;
     float ring[FX_RING][4];  // owner pose per frame: x y z yaw; ring[head] = this frame's
     int head, filled;
+    bool orient;  // (s324 t013c, LoK sora_fx.c kbdrawfx) sora_fx_orient: rot turns the element in model space before the yaw
+    float rot[9];
 } Inst;
 static Inst g_inst[FX_SLOTS];
 static uint32_t g_serial;
@@ -238,10 +273,13 @@ static void inst_push_pose(Inst *in, const float pos[3], float yaw) {
 // (s320 rev3 N4) an element whose frames and their batch ranges lie inside the pack's tables (emit_inst indexes them
 // unchecked): checked at each spawn, a damaged one is skipped (logged once per element)
 static bool elem_ok(int id) {
-    const FEff *e = &g_eff[id];
-    bool good = e->frames > 0 && (uint64_t)e->first_frame + e->frames <= g_nframes;
+    uint32_t l;
+    const FxPack *pk = fxp_of(&g_fxp, id, &l);  // (s328 fxpack: its own pack; a kind pack passed fxp_parse already)
+    if (!pk) return false;
+    const FEff *e = &pk->eff[l];
+    bool good = e->frames > 0 && (uint64_t)e->first_frame + e->frames <= pk->nframes;
     for (uint32_t f = 0; good && f < e->frames; f++)
-        good = (uint64_t)g_frame[e->first_frame + f].first_batch + g_frame[e->first_frame + f].n <= g_nbatch;
+        good = (uint64_t)pk->frame[e->first_frame + f].first_batch + pk->frame[e->first_frame + f].n <= pk->nbatch;
     if (!good) {
         static int warned[8], nwarn;
         int seen = 0;
@@ -249,14 +287,15 @@ static bool elem_ok(int id) {
         if (!seen) {
             if (nwarn < 8) warned[nwarn++] = id;
             LOG("[sora-fx] element %d (%.32s) is damaged (%u frames from %u; the pack has %u frames, %u batches): skipped\n",
-                id, e->name, e->frames, e->first_frame, g_nframes, g_nbatch);
+                id, e->name, e->frames, e->first_frame, pk->nframes, pk->nbatch);
         }
     }
     return good;
 }
 
 static int sora_fx_spawn(int id, const float pos[3], float yaw, float scale) {
-    if (!ready() || id < 0 || id >= (int)g_neff || !pos || !elem_ok(id)) return -1;
+    const FEff *ef = ready() ? fxp_eff(&g_fxp, id) : NULL;  // (s328 fxpack: any pack's element; off = 0 .. g_neff - 1 as before)
+    if (!ef || !pos || !elem_ok(id)) return -1;
     int i = -1;
     for (int k = 0; k < FX_SLOTS && i < 0; k++) if (!g_inst[k].on) i = k;
     if (i < 0) {  // all busy: the oldest-running one-shot gives way (a loop only if nothing else)
@@ -264,23 +303,26 @@ static int sora_fx_spawn(int id, const float pos[3], float yaw, float scale) {
         for (int k = 0; k < FX_SLOTS; k++)
             if (!g_inst[k].loops && g_inst[k].frame > best) best = g_inst[k].frame, i = k;
         if (i < 0) i = 0;
-        if (g_log) LOG("[sora-fx] evict slot %d (%s) for %s\n", i, g_eff[g_inst[i].eff].name, g_eff[id].name);
+        if (g_log) LOG("[sora-fx] evict slot %d (%s) for %s\n", i, fxp_eff(&g_fxp, g_inst[i].eff)->name, ef->name);
     }
     Inst *in = &g_inst[i];
     memset(in, 0, sizeof *in);
-    in->on = true, in->eff = id, in->loops = g_eff[id].loops != 0, in->alpha = 1, in->fade = 1, in->scale = scale;
+    in->on = true, in->eff = id, in->loops = ef->loops != 0, in->alpha = 1, in->fade = 1, in->scale = scale;
     in->serial = ++g_serial;
     in->head = -1;
     inst_push_pose(in, pos, yaw);
     fx_prefetch(id);  // (start paging its frames in now)
-    if (g_log) LOG("[sora-fx] spawn %s at %.2f %.2f %.2f yaw %.0f (slot %d, %u frames%s)\n", g_eff[id].name, pos[0], pos[1], pos[2],
-                   yaw * 57.29578f, i, g_eff[id].frames, in->loops ? ", loop" : "");
+    if (g_log) LOG("[sora-fx] spawn %s at %.2f %.2f %.2f yaw %.0f (slot %d, %u frames%s)\n", ef->name, pos[0], pos[1], pos[2],
+                   yaw * 57.29578f, i, ef->frames, in->loops ? ", loop" : "");
     return i;
 }
 
 SORA_FX_API int sora_fx_event(const char *name, const float pos[3], float yaw, float scale) {
     return sora_fx_spawn(sora_fx_id(name), pos, yaw, scale);
 }
+// (s324 tcoop02, Legend of Kairi sora_fx.c sora_fx_spawn by id: a co-op friend's fx event carries the fx.bin element id
+// sora_fx_find gave on his game; both games read the same fx.bin) the element by id; -1 = unknown / off
+SORA_FX_API int sora_fx_spawn_id(int id, const float pos[3], float yaw, float scale) { return sora_fx_spawn(id, pos, yaw, scale); }
 
 // (s320 magic) a live element by its handle, as Sora in BotW's sora_fx.c (same names, same bodies): the spells move
 // their ring / shard / glow with Sora or along their flight, fade them out (KH2 re:0x2BE630) or cut them short
@@ -292,6 +334,14 @@ SORA_FX_API int sora_fx_count(void) {
     return n;
 }
 SORA_FX_API uint32_t sora_fx_serial(int h) { return sora_fx_alive(h) ? g_inst[h].serial : 0; }
+// (s324 t013c, LoK sora_fx.c sora_fx_orient, same body) m = 3 rows, model space -> model space, applied before the yaw
+// (the Keyblade appear flash along the drawn blade, sora_totk_kbtog.h); NULL = no turn. Nobody calls it = as before.
+SORA_FX_API void sora_fx_orient(int h, const float m[9]) {
+    if (!sora_fx_alive(h)) return;
+    Inst *in = &g_inst[h];
+    in->orient = m != NULL;
+    if (m) memcpy(in->rot, m, sizeof in->rot);
+}
 SORA_FX_API void sora_fx_move(int h, const float pos[3], float yaw) {
     if (!sora_fx_alive(h) || !pos) return;
     Inst *in = &g_inst[h];
@@ -299,7 +349,7 @@ SORA_FX_API void sora_fx_move(int h, const float pos[3], float yaw) {
 }
 SORA_FX_API void sora_fx_kill(int h) {
     if (!sora_fx_alive(h)) return;
-    if (g_log) LOG("[sora-fx] kill %s (slot %d)\n", g_eff[g_inst[h].eff].name, h);
+    if (g_log) LOG("[sora-fx] kill %s (slot %d)\n", fxp_eff(&g_fxp, g_inst[h].eff)->name, h);
     g_inst[h].on = false;
 }
 SORA_FX_API void sora_fx_fadeout(int h, float frames) {
@@ -315,13 +365,16 @@ static volatile int g_live;   // live elements after the last tick (log)
 // (TotK: 0 = the main blade; (s321 polish) 1 = a Drive Form's 2nd blade (Valor's left / Master's / Final's), fed only by
 // sora_fx_swing_blades; BotW 8 = + the remote players'; (s321 partyfx) 2 / 3 = the party stand-ins' own ribbons (LoK
 // sora_pfx.h pfx_ribbon_slot: the top two), fed only by sora_fx_trail_put)
+// (s324 tcoop02, LoK mp4 sora_fx.c TRAIL_N 8: 4 players x 2 blades) 8 ribbons: a co-op friend k draws on 2 + 2k / 3 + 2k
+// (the co-op driver's sora_totk_netav.h), the party stand-ins on the top two (pfx_ribbon_slot: 7 / 6 now, 3 / 2 before);
+// a single-player driver only feeds 0 / 1 (Sora) and the party's two: the four others stay empty (never drawn)
 #define TRAIL_SORA 2   // Sora's ribbons (sora_fx_swing / _swing_blades / _trail_style)
-#define TRAIL_N 4
+#define TRAIL_N 8
 typedef struct { float grip[3], tip[3], age; bool used; } TSample;
 static TSample g_ts[TRAIL_N][TRAIL_SAMPLES];
-static int g_ts_head[TRAIL_N] = {-1, -1, -1, -1}, g_ts_n[TRAIL_N];
+static int g_ts_head[TRAIL_N] = {-1, -1, -1, -1, -1, -1, -1, -1}, g_ts_n[TRAIL_N];
 static bool g_ts_fresh[TRAIL_N];  // a sample arrived this frame
-static int g_ts_style[TRAIL_N] = {-1, -1, -1, -1}, g_ts_flags[TRAIL_N];
+static int g_ts_style[TRAIL_N] = {-1, -1, -1, -1, -1, -1, -1, -1}, g_ts_flags[TRAIL_N];
 
 static void sora_fx_trail_ex(int r, const float grip[3], const float tip[3], bool on, int style, int flags) {
     if (!ready() || !g_trail_on || r < 0 || r >= TRAIL_N) return;
@@ -377,22 +430,25 @@ static Draw *draw_begin(DList *l, uint16_t tex, uint8_t blend, uint8_t clamp) {
 // One element's frame into the list. view = the camera's 3x4 view rows (world -> camera, GL axes: x right, y up,
 // z back); a recorded camera-space offset (KH: x right, y down, z forward) becomes the world vector R^T (ox, -oy, -oz).
 static void emit_inst(DList *l, const Inst *in, const float view[12]) {
-    const FEff *e = &g_eff[in->eff];
+    uint32_t el;
+    const FxPack *pk = fxp_of(&g_fxp, in->eff, &el);  // (s328 fxpack: the element's own pack; fx.bin's = the g_* tables)
+    if (!pk) return;
+    const FEff *e = &pk->eff[el];
     int f = (int)in->frame;
     if (f < 0) f = 0;
     if (f >= (int)e->frames) f = (int)e->frames - 1;
-    const FFrame *fr = &g_frame[e->first_frame + f];
+    const FFrame *fr = &pk->frame[e->first_frame + f];
     bool bound = (e->pax & 1) && !(e->pax & 4);
     float a_mul = in->alpha;
     for (uint32_t b = 0; b < fr->n; b++) {
-        const FBatch *bt = &g_batch[fr->first_batch + b];
-        if ((uint64_t)bt->first + bt->n > g_nvert || (uint64_t)l->nv + bt->n > FX_MAX_VERTS) break;
+        const FBatch *bt = &pk->batch[fr->first_batch + b];
+        if ((uint64_t)bt->first + bt->n > pk->nvert || (uint64_t)l->nv + bt->n > FX_MAX_VERTS) break;
         // (BotW s40) blend 2 (KH2 blending off / dst ZERO): only cure_flower / cure_sparkle's two dark shells: skipped
         if (bt->blend == 2) continue;
-        Draw *d = draw_begin(l, bt->tex, bt->blend, bt->clamp);
+        Draw *d = draw_begin(l, fxp_tex(pk, bt->tex), bt->blend, bt->clamp);  // (s328: the global texture; fx.bin's = its own)
         if (!d) break;
         for (uint32_t k = 0; k < bt->n; k++) {
-            const FVert *p = &g_vert[bt->first + k];
+            const FVert *p = &pk->vert[bt->first + k];
             int age = p->age;
             if (age >= in->filled) age = in->filled - 1;
             const float *o = in->ring[(in->head - age + FX_RING) % FX_RING];
@@ -400,6 +456,11 @@ static void emit_inst(DList *l, const Inst *in, const float view[12]) {
             // KH2 effect space -> sorabake model space (x left, y up, z fwd), bound elements turned by pi
             float mx = -p->p[0], my = -p->p[1], mz = p->p[2];
             if (bound) mx = -mx, mz = -mz;
+            if (in->orient) {  // (s324 t013c, LoK sora_fx.c kbdrawfx: rows of rot, model space -> model space)
+                const float *r = in->rot;
+                float ax = r[0] * mx + r[1] * my + r[2] * mz, ay = r[3] * mx + r[4] * my + r[5] * mz, az = r[6] * mx + r[7] * my + r[8] * mz;
+                mx = ax, my = ay, mz = az;
+            }
             float wx = o[0] + (c * mx + s * mz) * in->scale, wy = o[1] + my * in->scale, wz = o[2] + (-s * mx + c * mz) * in->scale;
             if (bt->flags & 1) {  // camera-space offset (flags 4 / 8: approximated as camera space, see BotW's report)
                 float ox = p->off[0] * in->scale, oy = -p->off[1] * in->scale, oz = -p->off[2] * in->scale;
@@ -544,7 +605,7 @@ static void sora_fx_tick(float kh, const float origin[3]) {
     for (int k = 0; k < FX_SLOTS; k++) {
         Inst *in = &g_inst[k];
         if (!in->on) continue;
-        const FEff *e = &g_eff[in->eff];
+        const FEff *e = fxp_eff(&g_fxp, in->eff);  // (s328 fxpack; spawn checked it)
         int steps = (int)(in->frame + kh) - (int)in->frame;
         for (int s = 0; s < steps; s++) {
             if (in->rate != 0) {
@@ -707,12 +768,19 @@ SORA_FX_API int sora_fx_hit(const float pos[3], int kind) {
     return h;
 }
 
+void sora_cost_game_add(uint64_t ns);   // (s328 costmeter, sora_draw_win.c / sora_draw.h)
 // nb < 0 = sora_fx_swing (ribbon 0 from base Sora's bake, as s319); nb >= 0 = sora_fx_swing_blades (the caller's blades)
 static void swing_feed(int slot, float clock, float face, float scale, int nb, const float *seg, const int *on);
-SORA_FX_API void sora_fx_swing(int slot, float clock, float face, float scale) { swing_feed(slot, clock, face, scale, -1, NULL, NULL); }
+SORA_FX_API void sora_fx_swing(int slot, float clock, float face, float scale) {
+    uint64_t ct = plat_now_ns();   // (s328 costmeter, sora_draw.h)
+    swing_feed(slot, clock, face, scale, -1, NULL, NULL);
+    sora_cost_game_add(plat_now_ns() - ct);
+}
 SORA_FX_API void sora_fx_swing_blades(int slot, float clock, float face, float scale, int nb, const float *seg, const int *on) {
     if (nb < 0 || !seg || !on) nb = 0;
+    uint64_t ct = plat_now_ns();   // (s328 costmeter)
     swing_feed(slot, clock, face, scale, nb > TRAIL_SORA ? TRAIL_SORA : nb, seg, on);
+    sora_cost_game_add(plat_now_ns() - ct);
 }
 SORA_FX_API int sora_fx_trail_open(int slot, float clock) { return ready() ? sora_fx_trail_window(slot, clock) : -1; }
 SORA_FX_API int sora_fx_find(const char *name) { return ready() && name ? sora_fx_id(name) : -1; }
@@ -841,7 +909,7 @@ static VkShaderModule module_of(const uint32_t *code, size_t bytes) {
 static bool gpu_init(void) {
     VkCtx *c = vk_ctx();
     VkDevice dev = c->device;
-    G.ntex = g_ntex + 1;
+    G.ntex = g_fxp.ntex_all + 1;  // (s328 fxpack: every pack's textures; packs off = g_ntex + 1 as before)
     G.tex = calloc(G.ntex, sizeof *G.tex), G.tex_mem = calloc(G.ntex, sizeof *G.tex_mem), G.view = calloc(G.ntex, sizeof *G.view);
     G.set = calloc(G.ntex, sizeof *G.set);
     G.list.v = malloc(sizeof(DVert) * FX_MAX_VERTS), G.list.d = malloc(sizeof(Draw) * FX_MAX_DRAWS);
@@ -883,7 +951,7 @@ static bool tex_upload(VkCommandBuffer cb) {
     VkCtx *c = vk_ctx();
     static const uint8_t white[16] = {255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255};
     size_t total = sizeof white;
-    for (uint32_t i = 0; i < g_ntex; i++) total += (size_t)g_tex[i].w * g_tex[i].h * 4;
+    for (uint32_t i = 0; i < g_fxp.ntex_all; i++) total += (size_t)fxp_tex_at(&g_fxp, i, NULL)->w * fxp_tex_at(&g_fxp, i, NULL)->h * 4;
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = total, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT};
     VmaAllocationCreateInfo hi = {.usage = VMA_MEMORY_USAGE_AUTO,
                                   .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT};
@@ -899,9 +967,11 @@ static bool tex_upload(VkCommandBuffer cb) {
     if (!bar || !rg) { free(bar), free(rg); return false; }
     size_t off = 0;
     for (uint32_t i = 0; i < G.ntex; i++) {
-        uint32_t w = i < g_ntex ? g_tex[i].w : 2, h = i < g_ntex ? g_tex[i].h : 2;
+        const uint8_t *px = white;  // (s328 fxpack: the global list, fx.bin's first; past it = the white)
+        const FTex *tx = fxp_tex_at(&g_fxp, i, &px);
+        uint32_t w = tx ? tx->w : 2, h = tx ? tx->h : 2;
         size_t n = (size_t)w * h * 4;
-        memcpy((uint8_t *)sinfo.pMappedData + off, i < g_ntex ? g_pix + g_tex[i].off : white, n);
+        memcpy((uint8_t *)sinfo.pMappedData + off, tx ? px : white, n);
         VkImageCreateInfo ic = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_B8G8R8A8_UNORM,
                                 .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
                                 .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
@@ -1109,7 +1179,7 @@ static void draw_list(const SoraFxPass *p, int layer, const float zm[4]) {
             vkCmdPushConstants(cb, G.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
             cur_pipe = pipe;
         }
-        uint32_t tex = d->tex < g_ntex ? d->tex : g_ntex;  // 0xFFFF (untextured) -> the white texture
+        uint32_t tex = d->tex < g_fxp.ntex_all ? d->tex : g_fxp.ntex_all;  // 0xFFFF (untextured) -> the white texture
         if (tex != cur_tex || d->clamp != cur_clamp) {
             VkDescriptorSet set = tex_set(tex, d->clamp ? 1 : 0);
             if (!set) continue;

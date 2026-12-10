@@ -242,6 +242,7 @@ static int abt_ap_max(void) {
 static int (*g_abt_form_lv)(int form);
 static int abt_form_lv(int form) { return g_abt_form_lv ? g_abt_form_lv(form) : 0; }
 static abm_t (*g_abt_chest_mask)(void);   // (s320 chestabil: the chest abilities' rows; NULL = none)
+static int (*g_abt_boss_ids)(uint16_t *ids, int max);   // (s324 dttears: a beaten KH2 boss's Get Bonus abilities, sora_totk_heartless.h; NULL = none)
 // (LoK ab_order) the learned ids in learn order: every row under All Abilities
 static int abt_order(uint16_t order[AB_CAP]) {
     if (ABT.all) {
@@ -262,6 +263,12 @@ static int abt_order(uint16_t order[AB_CAP]) {
     abm_t cm = g_abt_chest_mask ? g_abt_chest_mask() : 0, have = ab_mask(order, n);
     for (int i = 0; cm && i < AB_N && n < AB_CAP; i++)
         if ((cm >> i & 1) && !(have >> i & 1)) order[n++] = AB_TAB[i].id;
+    if (g_abt_boss_ids) {   // (s324 dttears; LoK ab_order s324 boss2: the beaten KH2 bosses' Get Bonus abilities, after the chest ones; none = as before)
+        uint16_t bab[8];
+        int nb = g_abt_boss_ids(bab, 8);
+        for (int j = 0; j < nb && n < AB_CAP; j++)
+            if (ab_idx(bab[j]) >= 0 && !(ab_mask(order, n) & ab_bit(bab[j]))) order[n++] = bab[j];
+    }
     return n;
 }
 static abm_t abt_mask(void) { return ABT.m_on; }

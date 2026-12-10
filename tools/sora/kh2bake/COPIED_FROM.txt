@@ -4,17 +4,52 @@ Tears of the Keyblade never imports from, reads or needs a Legend of Kairi insta
 
   sorabuild/         = Legend of Kairi (Sora in BotW) tools/sorabuild, `git show 639685bb:tools/sorabuild/...`
                        (repo D:/SoraBotW/src/sw-a41, branch sw-a41; sorabuild last changed in 6ef0f26c).
+                       (s324 hlfx) resynced to `git show 88c44427:tools/sorabuild/...` (sora-a41, the Heartless commits
+                       fc4934b2 / cc7d14c6 / 11d24668 / 548d6557): + steps/heartless.py, fx/heartlessfx.py, fx/sfxheartless.py,
+                       fxrec/files_heartless.txt, heartless/, and sorabuild.py + steps/fx.py (an opt-in step's deps dropped when
+                       off; fx_final / sfx_final after fx_heartless / sfx_heartless). diff -r against that commit minus the skip list
+                       below = no difference. No kit source changed: sb.kit_stale = [] for kit300 (same kit.json as the s322 release).
+                       (s324 bustertears) resynced to `git archive 5d1befc6 tools/sorabuild` (sora-a41, the Buster Sword
+                       3de16786 / 8e1c7f44 / d0602107 + boss3 be2342b4 + seph1 2df724ce): cs/sorabake/Program.cs (kh2cut, kbcutinfo,
+                       kbpic), steps/bakes.py (step kbcut_pics, alts() checks kh2cut entries), steps/hud.py (hud_itempic after
+                       kbcut_pics), hud/py/itempic_bake.py + hud/py/sora_kb.h (cell 28), hud/text/kh2_lvup_text.py,
+                       ours/hud/camp_text.txt (458 / 459), ours/kb/alt_main.txt + alt_valor_left.txt (29=kh2cut:N_HB550_BTL:239:-x-z-y:1),
+                       heartless/ targets + manifest_entries + steps/heartless.py (Dark Thorn's chandelier, Sephiroth: LoK's
+                       body step, NOT in Tears' closure). diff -r against that commit minus the skip list = no difference.
+                       sorabake's source changed: kit300 is stale (sb.kit_stale = ['sorabake']); the fitting kit is below.
+                       (s325 sephtears) resynced to `git archive c391d3bf tools/sorabuild` (sora-a41, KH2 FM Sephiroth seph1 + seph2,
+                       lw1's file lists): fx/heartlessfx.py (SEPH_FX), fx/sfxheartless.py (his bank 363 + voice lines through
+                       vgmstream-cli), fxrec/files_heartless.txt (obj/N_HB630.a.us), fxrec/recordall.py (his isolated tails),
+                       heartless/manifest_entries.json + targets.txt, steps/heartless.py (sfx_heartless --vgmstream / --tmp),
+                       hud/text/kh2_lvup_text.py + hud/hudbake/Program.cs (lvup.bin label drv = sys.bar 0xae4 "Drive Gauge Powered
+                       Up!"). diff -r against that commit minus the skip list = no difference. hudbake's source changed: kit324bt
+                       is stale (sb.kit_stale = ['hudbake']); the fitting kit is below.
                        Byte-for-byte: kit.json's source hashes (sb.kit_stale / sb.src_hash) must fit, so never edit it here.
                        Left out, as Legend of Kairi's tools/installer/mkzip.py SKIP_TOOLS leaves them out of its zip:
                        config.thispc.json, config.fxrec.json, test_optin.py, test_ours_pins.py, ours_pins.json,
                        nethorse/horse_install.py, test_pesig.py, logo/dev/*, ragmap/dev/*, sounds/dev/*,
                        sounds/mine/cmp_part.py, fxrec/cmpfile.sh, fxrec/phf2proof.py, fxrec/phf2rawcmp.py,
                        kit/rebuild_tools.py.
+                       (s328 fxpack, NOT merged yet) the per-kind effect pack mode from Legend of Kairi branch b328-fxpack
+                       (D:/SoraBotW/src/wt328-fxpack, commit ac8240fd, off sora-a41 49d56e47): its diff of sb.py (Step opt_not),
+                       sorabuild.py (opt_not in load_steps), steps/fx.py (fx_final HLMODE marker), steps/heartless.py (fxpack_hl_*
+                       steps, FX_KINDS without lwill here), fx/heartlessfx.py (--pack / --stamp / --compare-fx: the pack code is
+                       identical to LoK's; Tears' GROUPS still end at Sephiroth) and heartless/fxpacks_targets.txt (no lwill line),
+                       applied over this copy. Its test test_fxpack.py is left out (LoK mkzip SKIP_TOOLS); it passed 29/29 on this
+                       copy before it was removed, and the packs it wrote are byte-identical to LoK's. No kit source changed.
   ../installer/kh2find.py = Legend of Kairi tools/installer/installer.py KH2_DIRNAME, KH2_EXE, KH2_BUILDS, check_kh2,
                        steam_kh2, epic_kh2 (same commit); ../installer/test_kh2find.py = its test_kh2folder.py.
   the kit (release kit/kh2) = Legend of Kairi kit/mkkit.py output that fits this sorabuild copy:
                        D:/SoraBotW/sb/s310/rc/kit300 (made 2026-11-26; sb.kit_stale = [] against 639685bb),
                        without tools/installer_host. mkzip.py --kh2kit <kit> checks the fit.
+                       (s324 bustertears) D:/SoraBotW/sb/s324/bustertears/kit324bt = kit300 with tools/sorabake rebuilt from
+                       5d1befc6 by Legend of Kairi's kit/rebuild_tools.py (base: a kit300 copy without its __pycache__ files,
+                       whose bytes had changed since it was made; every other tool byte for byte): sb.kit_stale = [] for this copy.
+                       Any Legend of Kairi kit whose sorabake src hash is 5d1befc6's fits too.
+                       (s325 sephtears) D:/SoraBotW/sb/s325/sephtears/kit325st = kit324bt with tools/hudbake rebuilt from c391d3bf
+                       (kit/rebuild_tools.py --tools hudbake --openkh <kit324bt>/openkh; every other tool byte for byte):
+                       sb.kit_stale = [] for this copy. Any Legend of Kairi kit whose sorabake src hash is 5d1befc6's and hudbake
+                       src hash c391d3bf's fits too.
 
 Ours (not copied):
   kh2bake.py         runs sorabuild (`<kit>/python/python.exe -E -P kh2bake.py --config <cfg>`) for the files Tears reads

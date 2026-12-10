@@ -17,7 +17,7 @@
 // as LoK; the user's hand list checks them).
 // The right stick (LoK kbthrowstick, default 1): an update whose right stick is past TOTK_SORA_KBGYRO_STICKDZ (25) % sends no
 // gyro motion (the game's own stick camera turns the aim; that update's samples are used up, no jump on letting go).
-// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_KBGYRO=0|1 (default KG_DEFAULT_ON = 0: the user's s323 call, OFF
+// Settings (sora_totk_cfg: env, else totk.ini without TOTK_): TOTK_SORA_KBGYRO=0|1 (default KG_DEFAULT_ON = 1 since s328, he verified it; was 0: the user's s323 call, OFF
 // until his hand test with a gyro pad; LoK kbthrowgyro 1; the Debug Menu's Gyro Aim row toggles it, sora_totk_growth.h)   _SENS=<%> (100, negative = the other way)   _SENSY=<%> (100)   _STICK=0 (1)   _STICKDZ=<%> (25)   _LOG=0 (1)
 // (s321 share2) The math (KgState = runtime/input.h MotionState, the samples -> degrees turn, the stick test, degrees -> counts,
 // the heading wrap) is LoK's own runtime/sora_kbgyro_core.h, compiled from SORA_BOTW_SRC through -I (no copy here;
@@ -28,7 +28,7 @@
 #include "sora_kbgyro_core.h"   // (s321 share2: LoK's math, sw-a41 runtime/)
 
 #ifndef KG_DEFAULT_ON
-#define KG_DEFAULT_ON 0   // (s323 user: OFF in 0.1.1 until his hand test with a gyro pad; LoK has 1, the Debug row turns it on)
+#define KG_DEFAULT_ON 1   // (s328: ON = LoK, the user verified gyro aim in his s327 play-test; s323 had it OFF until that test)
 #endif
 static int g_kg_on = KG_DEFAULT_ON, g_kg_sens = 100, g_kg_sensy = 100, g_kg_log = 1, g_kg_stick = 1, g_kg_dead = 25;
 static struct {

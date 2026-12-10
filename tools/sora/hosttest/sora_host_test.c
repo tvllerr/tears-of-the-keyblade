@@ -20,6 +20,17 @@
 
 const int rt_game_version = 143;
 void rt_register_host(uint64_t addr, GuestFn fn) { (void)addr, (void)fn; }
+// (s328) stubs for what sora_host_win.c reaches since s321: no guest Cpu / dispatch / attach / enemy-body units here, so those paths report "nothing"
+Cpu *kern_cpu(void) { return NULL; }
+uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) { (void)c, (void)fn, (void)n; return 0; }
+GuestFn rt_dispatch_lookup(uint64_t pc) { (void)pc; return NULL; }
+int rt_dispatch_reroute(uint64_t a, GuestFn fn) { (void)a, (void)fn; return 0; }
+void sora_attach_frame(void) {}
+int sora_attach_shows(uint64_t actor) { (void)actor; return 0; }
+int sora_attach_show_list(uint64_t *actors, uint32_t *ids) { (void)actors, (void)ids; return 0; }
+int sora_cam_pose(uint64_t cam, double eye[3], double target[3], float *fovy) { (void)cam, (void)eye, (void)target, (void)fovy; return 0; }
+int sora_ebody_step(Cpu *c, uint64_t cct, void (*orig)(Cpu *)) { (void)c, (void)cct, (void)orig; return 0; }
+int sora_ebody_face(Cpu *c, uint64_t cct) { (void)c, (void)cct; return 0; }
 const char *cfg_get(const char *name) { (void)name; return NULL; }
 int frame_step_player_pos(float xyz[3]) { (void)xyz; return 0; }
 int64_t frame_step_world_us(void) { return -1; }
@@ -30,6 +41,9 @@ const char *fs_profile_dir(void) { return ""; }
 static int n_draw_off, n_block0;
 __declspec(dllexport) void sora_draw_off(void) { n_draw_off++; }
 __declspec(dllexport) void sora_totk_block(uint64_t mask) { if (!mask) n_block0++; }
+// (s334 tnopause4, review334l F1b) sora_pause_win.c's release after a driver's unload: counted (its rule: netnopause_test 30)
+static int n_pause_rel;
+void sora_pause_unload_release(void) { n_pause_rel++; }
 // (s320) the world API's update clock (sora_world_win.c): the test sets it
 static int fake_since_ms = -1, n_note, n_over;
 __declspec(dllexport) int sora_totk_since_update_ms(void) { return fake_since_ms; }
@@ -153,10 +167,11 @@ int main(int argc, char **argv) {
     place("fake_b.dll", 1);
     updates(15);
     CHECK(n_loaded == 2 && g_hide_want == 0 && n_draw_off == 1 && n_block0 == 1);
+    CHECK(n_pause_rel == 1);   // (s334 tnopause4 F1b: the exe's hold release, once per reload, after the old unload)
     // a broken build after a good one: the good one keeps running, one try only
     place("junk.dll", 1);
     updates(200);
-    CHECK(n_fail == 4 && g_frame && n_loaded == 2 && n_draw_off == 1);
+    CHECK(n_fail == 4 && g_frame && n_loaded == 2 && n_draw_off == 1 && n_pause_rel == 1);
 
     // ---- F1: a gear actor that leaves his slots while he is hidden is shown again once
     Fake f = fake_link();

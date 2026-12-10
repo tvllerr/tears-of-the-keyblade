@@ -1,0 +1,28 @@
+# heartless targets (s324 heartless1, steps/heartless.py; OPT-IN, off in today's builds): one KH2 Shadow in LoK (sora_heartless.h).
+# (s324 heartless3) + the Soldier (soldier_*) and the Large Body (lbody_*).
+# (s324 boss1) + the first boss, Dark Thorn (dthorn_*).
+# (s324 boss3) + its ballroom chandelier (chand_*).
+# (s324 seph1) + KH2 FM Sephiroth (seph_*).
+# (s324 lw1) + KH2 FM Lingering Will (lwill_*).
+# The step's outputs. NOT registered in optin.py OPTIN yet (that also needs melty-setup OPTIN_KEYS: check_all drift): the main session's call.
+heartless/shadow_model.bin heartless
+heartless/shadow_motion.bin heartless
+heartless/shadow_pose.bin heartless
+heartless/soldier_model.bin heartless
+heartless/soldier_motion.bin heartless
+heartless/soldier_pose.bin heartless
+heartless/lbody_model.bin heartless
+heartless/lbody_motion.bin heartless
+heartless/lbody_pose.bin heartless
+heartless/dthorn_model.bin heartless
+heartless/dthorn_motion.bin heartless
+heartless/dthorn_pose.bin heartless
+heartless/chand_model.bin heartless
+heartless/chand_motion.bin heartless
+heartless/chand_pose.bin heartless
+heartless/seph_model.bin heartless
+heartless/seph_motion.bin heartless
+heartless/seph_pose.bin heartless
+heartless/lwill_model.bin heartless
+heartless/lwill_motion.bin heartless
+heartless/lwill_pose.bin heartless

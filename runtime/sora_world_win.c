@@ -233,6 +233,16 @@ SORA_API int sora_totk_damage(uint64_t actor, uint32_t id, int32_t amount) {
     uint64_t lc = actor_ok(actor, id) ? life_comp(actor) : 0;
     return lc ? life_sub(lc, amount) : -1;
 }
+// (s326 hpscale) life := life while it holds cur (no clamp to max), max >= 0 = the max holder too (sora_world.h)
+SORA_API int sora_totk_enemy_life_write(uint64_t actor, uint32_t id, int32_t cur, int32_t life, int32_t max) {
+    uint64_t lc = actor_ok(actor, id) ? life_comp(actor) : 0;
+    if (!lc || life < 1) return -1;
+    // the max first (s326 lab: TotK's Life update clamps life to max: a life above the old max came back as an 8 damage)
+    int32_t old = cur, omax = max >= 0 ? __atomic_exchange_n(holder_val(lc, LC_MAX), max, __ATOMIC_SEQ_CST) : 0;
+    if (__atomic_compare_exchange_n(holder_val(lc, LC_LIFE), &old, life, 0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) return 1;
+    if (max >= 0) __atomic_store_n(holder_val(lc, LC_MAX), omax, __ATOMIC_SEQ_CST);   // (not written: the old max back)
+    return 0;
+}
 
 // The game's "set life" message, as OneShotSetLifeAndMaxLife (main+0x2584d34) sends it: Life vt+0x90
 // (main+0x1ba0d98)(lc, msg), msg = {s32 -1, u32 0x46030000, s32 -1, s32 0, u64 payload*}, payload = {s32 life, s32 max,

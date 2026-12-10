@@ -26,10 +26,22 @@
 // raise his shield / start a shield surf (hold ZL, jump, A) from free play; taken back once ZL is let go. GUESS: TotK
 // raises the shield from a ZL that was already down when the block lifted (zlback s320 saw a held ZL keep verb 65).
 //
+// (s324 tfix) MEASURED, that GUESS is wrong: the exe keeps a button blocked while it was held when blocked
+// (runtime/sora_input_win.c sora_input_game_read: g_sticky, "a block that ends mid-press never lets the game see a fresh
+// press"), so a ZL held from Sora's own press stays kept from TotK until it is let go, give-back or not. Runs s324 z1
+// (tk_dl_para) + s321 rollfix z1a: the hold rule fired ("ZL held (shield)") and Link stayed in verb 40 Wait (no 65
+// LockOnWait, no shield); a ZL pressed AFTER a give-back (during Fuse / Ultrahand) reached TotK at once (verb 65).
+// The pass (TOTK_SORA_ZLBACK_PASS): while ZL is TotK's and the exe's held-on part still keeps the held ZL from it
+// (the pad's `blocked` has ZL), ZL is handed to TotK through sora_totk_inject (after the block: a fresh press for TotK,
+// it saw ZL up), renewed every update for ZLB_PASS_READS reads, so it lasts while ZL is held and ends <= that many reads
+// after ZL is let go. GUESS / edge: sora_totk_inject has ONE pending slot (a new call replaces the old): another module's
+// tap in the same updates (abilcmd's L, savept's +, moves' / kh2glide's X) is cut short or cuts the pass for a read.
+//
 // Settings (sora_totk_cfg: env, else totk.ini without "TOTK_"): TOTK_SORA_ZLBACK=0|1 (default ZLBACK_DEFAULT 1 = the
 // user's decision; 0 = ZL always Sora's while the lock-on runs, exactly the driver before this file),
 // TOTK_SORA_ZLBACK_LOG=0|1 (default 1: one line per give-back / take-back), TOTK_SORA_ZLHOLD=<ms> (default 500; 0 = no
-// hold rule: a held ZL stays Sora's, as s320).
+// hold rule: a held ZL stays Sora's, as s320), TOTK_SORA_ZLBACK_PASS=0|1 (s324 tfix, default ZLPASS_DEFAULT; 0 = no
+// inject, exactly the driver before s324: a held ZL given back stays kept from TotK until it is pressed again).
 //
 // Host test: tools/sora/driver/zlback_test.c (SORA_ZLB_HOST: the pure part only, no game calls).
 #pragma once
@@ -39,6 +51,10 @@
 #ifndef ZLBACK_DEFAULT
 #define ZLBACK_DEFAULT 1   // (user s320: "Give ZL back during Link's abilities")
 #endif
+#ifndef ZLPASS_DEFAULT
+#define ZLPASS_DEFAULT 1   // (s324 tfix: the held ZL handed to TotK by inject; new, OFF until the main session's lab)
+#endif
+#define ZLB_PASS_READS 4   // game pad reads per renewal (~2 per update, s319): 2 updates of margin
 
 // ---- the pure rules (no game: zlback_test.c)
 // a shield move of Link's own (TotK 1.4.3 verb numbers, main+0x36370b8; which ones each move uses = GUESS)
@@ -87,6 +103,10 @@ static int zlb_step(ZlBack *z, bool on, bool ability, int verb, bool zl_held, fl
 }
 // a rest (event, load, menu, Sora not drawn): no block at all then, the gate starts over
 static void zlb_reset(ZlBack *z) { z->given = z->press_totk = false, z->why = NULL; }
+// (s324 tfix) hand ZL to TotK this update? on = the pass key, given = after this update's zlb_step, zl_held = ZL down
+// in the newest read, zl_kept = the newest read kept ZL from the game (the pad's `blocked`: the exe's held-on part, since
+// a given ZL is not in the driver's mask)
+static bool zlb_pass(bool on, bool given, bool zl_held, bool zl_kept) { return on && given && zl_held && zl_kept; }
 
 #ifndef SORA_ZLB_HOST
 // =====================================================================================================================
@@ -94,17 +114,28 @@ static void zlb_reset(ZlBack *z) { z->given = z->press_totk = false, z->why = NU
 static int g_zlb_on = ZLBACK_DEFAULT, g_zlb_log = 1, g_zlb_hold_ms = 500;
 static ZlBack g_zlb;
 static double g_zlb_down_t = -1;   // world s when ZL went down (-1 = up)
+static int g_zlb_pass_on = ZLPASS_DEFAULT;   // (s324 tfix) TOTK_SORA_ZLBACK_PASS
+static void (*g_zlb_inject)(uint64_t, int);  // exe sora_totk_inject (NULL: an older exe = no pass, logged)
+static unsigned g_zlb_pass_n, g_zlb_passes;  // updates of the pass in progress (0 = none), passes started
 
 static void zlb_init(bool lok_route) {
     const char *e;
     if ((e = sora_totk_cfg("TOTK_SORA_ZLBACK")) && *e) g_zlb_on = *e != '0';
     if ((e = sora_totk_cfg("TOTK_SORA_ZLBACK_LOG")) && *e) g_zlb_log = *e != '0';
     if ((e = sora_totk_cfg("TOTK_SORA_ZLHOLD")) && *e) g_zlb_hold_ms = atoi(e) < 0 ? 0 : atoi(e) > 5000 ? 5000 : atoi(e);
+    if ((e = sora_totk_cfg("TOTK_SORA_ZLBACK_PASS")) && *e) g_zlb_pass_on = *e != '0';
     if (!lok_route) return;   // (ZL is never blocked on the other routes: nothing to give back)
     LOG("zlback %s: %s", g_zlb_on ? "ON" : "off",
         g_zlb_on ? "ZL goes to TotK while Link uses an ability (verb 61 / the ability busy flag) or does a shield move "
                    "(Surf, LockOn*, GuardKeep, Parry, InterruptGuard*) or ZL is held (shield), back to Sora's lock-on once that ends and ZL is let go"
                  : "ZL is Sora's lock-on whenever it runs (TOTK_SORA_ZLBACK=1 = TotK's during Link's abilities / shield moves)");
+    if (g_zlb_on && g_zlb_pass_on) {   // (s324 tfix)
+        g_zlb_inject = (void (*)(uint64_t, int))(void *)GetProcAddress(GetModuleHandleA(NULL), "sora_totk_inject");
+        if (!g_zlb_inject) g_zlb_pass_on = 0;
+        LOG("zlback pass %s", g_zlb_inject ? "ON: a held ZL given to TotK is handed over by inject while the exe's held-on block still keeps it"
+                                           : "off: this exe has no sora_totk_inject");
+    } else if (g_zlb_on)
+        LOG("zlback pass off (TOTK_SORA_ZLBACK_PASS=1 = hand a held ZL to TotK when it is given back mid-hold)");
 }
 // the step (tgt_block, inside combo_tick after its pad read). Returns true while ZL is TotK's. *release = Sora's lock
 // is to be let go now (a give-back)
@@ -120,11 +151,22 @@ static bool zlb_tick(bool *release) {
         LOG("zlback: ZL %s (%s; verb %d, ZL %s) at world %.2f s [gives %u takes %u]", ev > 0 ? "to TotK" : "back to Sora's lock-on",
             ev > 0 ? g_zlb.why : "ability / shield move over", g_verb, g_pad_ok && (g_pad.held & (1ull << 8)) ? "held" : "up",
             sora_totk_world_s(), g_zlb.gives, g_zlb.takes);
+    // (s324 tfix) the pass: the exe still keeps the held ZL from TotK (its held-on part) -> inject it for TotK
+    if (zlb_pass(g_zlb_pass_on != 0, g_zlb.given, zl, g_pad_ok && (g_pad.blocked & (1ull << 8)))) {
+        g_zlb_inject(1ull << 8, ZLB_PASS_READS);
+        if (!g_zlb_pass_n++ && g_zlb_log)
+            LOG("zlback: pass: ZL handed to TotK (held, kept by the exe's held-on block; %s; verb %d) at world %.2f s [passes %u]",
+                g_zlb.why ? g_zlb.why : "?", g_verb, now, ++g_zlb_passes);
+    } else if (g_zlb_pass_n) {
+        if (g_zlb_log) LOG("zlback: pass over after %u updates (ZL %s; verb %d) at world %.2f s", g_zlb_pass_n, zl ? "held" : "up", g_verb, now);
+        g_zlb_pass_n = 0;
+    }
     return g_zlb.given;
 }
 static void zlb_rest(void) {
     if (g_zlb.given && g_zlb_log) LOG("zlback: reset (combo resting: no block at all), world %.2f s", sora_totk_world_s());
     zlb_reset(&g_zlb);
     g_zlb_down_t = -1;
+    g_zlb_pass_n = 0;   // (s324 tfix: no renewal in a rest; a pending inject ends by itself within ZLB_PASS_READS reads)
 }
 #endif

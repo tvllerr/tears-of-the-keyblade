@@ -28,6 +28,7 @@
 #include "sora_ebody.h"
 #include "sora_host.h"
 #include "sora_input.h"
+#include "sora_pause.h"
 #include "sora_present.h"
 #include "sora_world.h"
 
@@ -397,6 +398,7 @@ static void cct_face_hook(Cpu *c) {
             }
         }
     }
+    if (cct && cct != g_mv.cct) sora_ebody_face(c, cct);   // (s324 tcoop03d: a co-op puppet's facing, sora_ebody_win.c)
     __attribute__((musttail)) return g_mv.face_orig(c);
 }
 static int mv_face_hook_once(void) {
@@ -415,6 +417,7 @@ static int mv_face_hook_once(void) {
     rt_logf("[sora-move] Link face bridge on: Cct apply module main+%#llx, cct %#llx\n", MOVE_FACE_FN, (unsigned long long)g_mv.cct);
     return 1;
 }
+int sora_host_face_hook(void) { return mv_face_hook_once(); }   // (s324 tcoop03d: sora_ebody_win.c's enemy facing uses it)
 // Link's facing = yaw (rad, direction (sin, cos) in world x, z, as sora_totk_link_face reads it): his physics body is
 // turned to it at the next step (the bridge above) and the actor's rotation is written after the driver's frame too
 // (for the rest of this update); renewed every update (LoK: linkpos_set_link_yaw, applied once a frame).
@@ -761,6 +764,7 @@ static void load(const char *src, const FILETIME *t) {
         // the old driver goes: what it may have left on is turned off here too, whatever its unload did (Link shown
         // again by the next update's show pass, Sora not drawn until the new driver poses him, the pad the game's)
         if (g_unload) g_unload();
+        sora_pause_unload_release();   // (s334 tnopause4, review334l F1b: Link's controller holds back, for any DLL)
         g_hide_want = 0;
         sora_draw_off();
         sora_totk_block(0);

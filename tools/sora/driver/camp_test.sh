@@ -16,3 +16,8 @@ grep -q SORA_AB_RUNTIME "$BOTW/runtime/sora_abil.h" 2>/dev/null || AB_D=-DSORA_T
 "$KIT/llvm/bin/clang.exe" -O1 -Wall -Wextra -Werror -DSORA_NO_COOPDBG $KB_D $AB_D -fuse-ld=lld -I "$BOTW/runtime" -I "$REPO/runtime" \
   -I "$REPO/tools/sora/driver" -o "$OUT/camp_test.exe" "$REPO/tools/sora/driver/camp_test.c"
 "$OUT/camp_test.exe" "${CAMP_SEQ:-D:/SoraBotW/data/hud/camp_seq.bin}"
+# (s325 tcoop06) the co-op driver's menu: LoK's Co-op Tests rows in (no -DSORA_NO_COOPDBG), when the tree has the page hook
+if grep -q CP_DB_COOP_ROW "$BOTW/runtime/sora_camp_page.h" 2>/dev/null; then
+  "$KIT/llvm/bin/clang.exe" -O1 -Wall -Wextra -Werror $KB_D $AB_D -fuse-ld=lld -I "$BOTW/runtime" -I "$REPO/runtime"     -I "$REPO/tools/sora/driver" -o "$OUT/camp_test_coop.exe" "$REPO/tools/sora/driver/camp_test.c"
+  "$OUT/camp_test_coop.exe" "${CAMP_SEQ:-D:/SoraBotW/data/hud/camp_seq.bin}"
+else echo "camp_test: (no s325 CP_DB_COOP_ROW hook in $BOTW: the co-op menu build skipped)"; fi

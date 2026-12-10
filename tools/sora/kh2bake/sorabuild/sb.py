@@ -192,8 +192,9 @@ PROBES = {"kh2": "kh2_first/original/00battle.bin", "fxcache": "kh2_fx.json", "r
 class Step:
     # (s292) opt = a config key: the step exists (all / --list / named) only when the config sets it true; default builds never
     # see it (nethorse: off until the multiplayer build turns it on, steps/nethorse.py)
-    def __init__(self, name, run, outputs=(), deps=(), work_outputs=(), group="", chain=None, opt=None):
-        self.name, self.run, self.deps, self.chain, self.opt = name, run, list(deps), chain, opt
+    # (s328 fxpack) opt_not = a config key: the step does NOT exist when the config sets it true (fx_heartless with hlpacks)
+    def __init__(self, name, run, outputs=(), deps=(), work_outputs=(), group="", chain=None, opt=None, opt_not=None):
+        self.name, self.run, self.deps, self.chain, self.opt, self.opt_not = name, run, list(deps), chain, opt, opt_not
         self.outputs, self.work_outputs, self.group = list(outputs), list(work_outputs), group
 
 

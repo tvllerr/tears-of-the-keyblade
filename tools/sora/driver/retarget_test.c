@@ -95,10 +95,13 @@ static int g_nglue;
 static void mimic_retarget_tail_new(float *g_mpose, float (*L)[3], float hu[3], float hl[3], int nb, bool form, MiS *mi) {
     RagRig *rg = &g_mrig;   // (s324 mickey2: Sora's rig + ysc 1 when no guest rig is picked = the lines below as before)
     float ysc = 1.0f;
+    int cls = MC_CLIMB;   // (s328 fix328e L2: every class but down hides the Keyblade as the pinned code did; down = LoK's ragdoll, mimic_test)
 GLUEB(g_ret,
     rgc_retarget(rg, (const float (*)[3])L, hu, hl, g_mpose, nb, form, ysc, MI.head_on, &MI.err, &MI.turn);   // (LoK rag_retarget_core, form: the blade on 86; s324 mickey2: a guest's rig + ysc)
-    mimic_keyblade_hide(g_mpose, rg);
-    if (form) mimic_keyblade2_hide(g_mpose, SORA_RAG_BONES, nb);   // (LoK keyblade2_hide)
+    if (!mimic_kb_kept(cls, g_mimic_downkb, g_mimic_wpn_busy)) {   // (s328 fix328e L2: a knockdown = LoK's ragdoll keeps both blades; else LoK's puppet)
+        mimic_keyblade_hide(g_mpose, rg);
+        if (form) mimic_keyblade2_hide(g_mpose, SORA_RAG_BONES, nb);   // (LoK keyblade2_hide)
+    }
 )
 }
 static const char *const GLUE_LINES[] = {

@@ -35,6 +35,12 @@
 //     unit, the highest point over the hit for Thunder's lift) for TOTK_SORA_ME_FOLLOW updates (default ME_FOLLOW).
 //   TOTK_SORA_ME_NODMG=0|1 (default ME_NODMG_DEFAULT, s323): no TotK start damage on our freeze / shock, and Blizzard
 //     freezes through TotK's chemistry so the ice lasts (below). 0 = the s322 0.1.0-alpha behaviour.
+//   TOTK_SORA_ME_ICEX3=0|1 (default ME_ICEX3_DEFAULT, s324 t013c): Sora's hit on a frozen enemy breaks the ice with TotK's
+//     own frozen-hit bonus (FrozenBreakDamageRate, Enemy_Base 3.0), as LoK's hits get BotW's: the exe (runtime/sora_hit_win.c
+//     icex3_mark, rules runtime/sora_icex3_core.h) sets TotK's FrozenBreak event right before the enemy's Life update when
+//     TotK's own frozen-update rule says the hit breaks the ice; TotK's Life update then adds the bonus itself. Any ice
+//     (ours or TotK's own). Armed every player update through sora_totk_icex3_set (an exe without it: logged, nothing).
+//     0 = exactly as before (the plain thaw below for our ice, no bonus).
 //   TEST AIDS (never for players): TOTK_SORA_ME_TEST_BLADE=ice1|thunder1 = the first blade hit only; TOTK_SORA_ME_DIAG=<updates> - the condition unit's changes word by word after a request; TOTK_SORA_ME_TEST_BLADE=ice|thunder - the blade's hits carry that element too (to watch
 //     a frozen enemy's next hit with small blade damage); TOTK_SORA_ME_TEST_DELAY=<updates> between the landing and the
 //     request (to tell the request's own effects from the hit's).
@@ -49,6 +55,9 @@
 #endif
 #ifndef ME_NODMG_DEFAULT
 #define ME_NODMG_DEFAULT 1   // (s323 magicelem2: TOTK_SORA_ME_NODMG, below; ON = the user's s323 call after the live PASS)
+#endif
+#ifndef ME_ICEX3_DEFAULT
+#define ME_ICEX3_DEFAULT 1   // (s324 t013c: TOTK_SORA_ME_ICEX3; ON after the main lab PASS: ice break #1, life 14 -> 11, verb 0xbd)
 #endif
 #define ME_ICE 1        // Blizzard (LoK BotW element 3)
 #define ME_ELECTRIC 2   // Thunder (LoK BotW element 4)
@@ -145,9 +154,12 @@ typedef int (*me_write_fn)(uint64_t a, const void *in, uint32_t n);
 #define ME_ICE_FOLLOW 960   // (s323) updates our ice is watched for Sora's breaking hit (FrozenDuration 900 + a margin)
 #define ME_NW 6
 static struct {
-    int log, follow, test_blade, test_once, test_delay, nodmg, diag;
+    int log, follow, test_blade, test_once, test_delay, nodmg, diag, icex3;
     me_read_fn rd;
     me_write_fn wr;
+    void (*ixset)(int);                          // (s324 t013c) the exe's sora_totk_icex3_set / _count, NULL = an older exe
+    unsigned (*ixcount)(int32_t *, int32_t *);
+    unsigned ixseen;
     unsigned set[2], taken[2], cleared, noland, gated[2], gate_back, gate_no, icebreaks;
     struct {
         uint64_t actor, lc; uint32_t id; int left, dleft, chem, ice; MeReq rq; uint32_t snap[64];
@@ -176,6 +188,15 @@ static void me_init(void) {
     HMODULE exe = GetModuleHandleA(NULL);
     MEL.rd = (me_read_fn)(void *)GetProcAddress(exe, "sora_totk_mem_read");
     MEL.wr = (me_write_fn)(void *)GetProcAddress(exe, "sora_totk_mem_write");
+    e = sora_totk_cfg("TOTK_SORA_ME_ICEX3");   // (s324 t013c: TotK's frozen-hit bonus on Sora's breaking hit)
+    MEL.icex3 = e && *e ? *e != '0' : ME_ICEX3_DEFAULT;
+    MEL.ixset = (void (*)(int))(void *)GetProcAddress(exe, "sora_totk_icex3_set");
+    MEL.ixcount = (unsigned (*)(int32_t *, int32_t *))(void *)GetProcAddress(exe, "sora_totk_icex3_count");
+    if (MEL.icex3 && !MEL.ixset) LOG("magicelem: icex3 off: the exe lacks sora_totk_icex3_set (an exe before s324 t013c)");
+    else LOG("magicelem: icex3 %s (TOTK_SORA_ME_ICEX3): %s", MEL.icex3 ? "ON" : "off",
+             MEL.icex3 ? "Sora's hit on a frozen enemy breaks the ice with TotK's own frozen-hit bonus (Legend of Kairi: BotW's)"
+                       : "no frozen-hit bonus (our ice: the plain thaw on Sora's next hit)");
+    if (!MEL.ixset) MEL.icex3 = 0;
     if (g_me_on && (!MEL.rd || !MEL.wr)) {
         LOG("magicelem: off: the exe lacks %s%s", MEL.rd ? "" : "sora_totk_mem_read ", MEL.wr ? "" : "sora_totk_mem_write");
         g_me_on = 0;
@@ -290,6 +311,28 @@ static void me_log_timers(int i, uint64_t u, const char *when) {
         MEL.w[i].name, MEL.w[i].id, when, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9]);
 }
 
+#ifdef SORA_TOTK_NET
+#include "sora_totk_netesync_core.h"   // (TES_NOELEM_DEFAULT)
+// (s327 flinchclass, co-op build) TOTK_SORA_NET_ESNOELEM=1: LoK sora_mgelem.h mgelem_puppet_ (s289 COOPCHECK): an enemy that
+// is a PUPPET here (another game owns its brain: the exe's sora_totk_ai_puppet, the table sora_totk_netesync.h keeps) gets no
+// element reaction here, and none is sent to its owner (LoK adds no net message: friends see the damage, not the ice / shock).
+// Tears has no hit claim (LoK's mgelemclaim), so a puppet hit is always a puppet hit. Off (default) / single player = no call.
+static int me_puppet_skip(const SoraTotkEnemy *e, int elem) {
+    static int on = -1;
+    static int (*pup)(uint64_t);
+    if (on < 0) {
+        const char *k = sora_totk_cfg("TOTK_SORA_NET_ESNOELEM");
+        on = k && *k ? *k == '1' : TES_NOELEM_DEFAULT;
+        if (on) pup = (int (*)(uint64_t))(void *)GetProcAddress(GetModuleHandleA(NULL), "sora_totk_ai_puppet");
+        if (on) LOG("magicelem: co-op: no TotK freeze / shock on a puppet (TOTK_SORA_NET_ESNOELEM, LoK mgelem_puppet_): %s",
+                    pup ? "on (sora_totk_ai_puppet)" : "OFF: this totk.exe has no sora_totk_ai_puppet");
+    }
+    if (!on || !pup || pup(e->actor) < 1) return 0;
+    LOG("magicelem: %s hit %s id %u: puppet here (another game owns it): no TotK %s reaction (TOTK_SORA_NET_ESNOELEM)", me_el_name(elem),
+        e->name, e->id, elem == ME_ICE ? "freeze" : "shock");
+    return 1;
+}
+#endif
 // totk_flinch_damage, after the hit went out: start the element's request (key off / no element: returns at once)
 static void me_after_hit(const SoraTotkEnemy *e, int elem) {
     if (g_me_on < 0) me_init();
@@ -297,6 +340,9 @@ static void me_after_hit(const SoraTotkEnemy *e, int elem) {
     if (!elem) elem = MEL.test_blade;   // (TEST AID only; 0 for players)
     if (MEL.test_once && elem == MEL.test_blade) MEL.test_blade = 0;
     if (!elem) return;
+#ifdef SORA_TOTK_NET
+    if (me_puppet_skip(e, elem)) return;   // (s327 flinchclass; key off = returns 0 at once)
+#endif
     int k = 0;
     for (int i = 0; i < ME_NW; i++) {
         if (MEL.w[i].left && MEL.w[i].actor == e->actor && MEL.w[i].id == e->id) { k = i; break; }   // (a new hit restarts it)
@@ -355,6 +401,17 @@ static int me_chem(uint64_t actor, int mode, int *pending) {
 // (s323 review S3) hot reload / unload inside a gate window: put every cleared start-damage gate back
 static void me_unload(void) { for (int i = 0; i < ME_NW; i++) me_gate_back(i, "hot reload"); }
 static void me_tick(void) {
+    me_init();
+    if (MEL.icex3) {   // (s324 t013c) armed every player update; the exe lapses it 3 updates after the last arm
+        MEL.ixset(1);
+        int32_t sum = 0, extra = 0;
+        unsigned n = MEL.ixcount ? MEL.ixcount(&sum, &extra) : 0;
+        if (n != MEL.ixseen) {
+            MEL.ixseen = n;
+            if (extra < 0) LOG("magicelem: icex3: ice break #%u by Sora's hit: pending %d, TotK's frozen-hit bonus at TotK's inherited rate", n, sum);
+            else LOG("magicelem: icex3: ice break #%u by Sora's hit: pending %d, TotK's frozen-hit bonus +%d", n, sum, extra);
+        }
+    }
     if (g_me_on <= 0) return;
     for (int i = 0; i < ME_NW; i++) {
         if (!MEL.w[i].left) continue;

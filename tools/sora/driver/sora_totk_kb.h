@@ -35,6 +35,11 @@
 // points it at sora-data\keyblades\kh2_keyblades.json; dev default D:/SoraBotW/data/keyblades/kh2_keyblades.json; the
 // rows are read whenever the file is there, KB on or off: the menu's Keyblade names / pictures use them), TOTK_SORA_KB_LOG=1
 // (a line per reach-changed window). A missing / bad file = KB off (one line), never a crash.
+// (s324 bustertears, Legend of Kairi s324 buster) TOTK_SORA_KBBUSTER=0|1 (default KBT_BUSTER_DEFAULT 1 since s328 (he verified it); was 0 = OFF until the user plays
+// it; LoK live key kbbuster): Cloud's Buster Sword, the bake's LAST row (alt 29 = id 0x7e05, cut from the player's KH2 by the
+// kit's sorabake: kh2cut). Off = that row is left out when the file is read (KB_N = the 28 rows of before: menu, Debug unlock,
+// milestones, sidecar mask all exactly as today; a saved Buster goes back to the default, LoK's kb_index gate). On = the row
+// stays and LoK's g_kbbuster gate is opened (sora_kb.h kb_gated); it unlocks at 40 shrines Clear (sora_totk_kbmile.h).
 #pragma once
 #include <math.h>
 #include <stdbool.h>
@@ -97,9 +102,14 @@ static bool kbt_reach_hit(const HitWin *win, int blade, const float prev[6], con
 #define KBT_DEFAULT "D:/SoraBotW/data/keyblades/kh2_keyblades.json"
 #define KBT_MAX_FILE (256u << 10)   // (the real bake is ~10 KB)
 #define KBT_SPH 32                  // attack spheres per Keyblade (the bake checks <= 32)
+#define KBT_BUSTER_ID 0x7e05        // (s324: = LoK sora_kb.h KB_BUSTER; a LoK tree without it has no gate, the drop below still holds)
+#ifndef KBT_BUSTER_DEFAULT
+#define KBT_BUSTER_DEFAULT 1        // (s328: ON, the user verified it in his s327 play-test; was 0 since s324 bustertears)
+#endif
 typedef struct { int16_t grp, cm, r; } KbtSph;   // KH2 collision group, cm along the blade, radius cm
 static struct {
     int on, log;
+    int buster, buster_cut;          // (s324) TOTK_SORA_KBBUSTER; 1 = the bake's Buster Sword row was left out (key off)
     int state;                       // the file: 0 not read, 1 read, -1 missing / bad
     char path[600], why[200];
     char names[KB_CAP][40];          // KB_TAB[i].name points here
@@ -202,6 +212,16 @@ static int kbt_parse(const char *b, char *why, size_t wn) {
         return 0;
     }
     g_kb_n = n;
+    // (s324 bustertears) key off: the bake's last row = the Buster Sword is left out (the 28 rows of before); a bake where it is
+    // not the last row keeps it, closed by LoK's kb_index gate (g_kbbuster 0)
+    KBT.buster_cut = 0;
+    if (!KBT.buster && n > 2 && KB_TAB[n - 1].id == KBT_BUSTER_ID) {
+        memset(&KB_TAB[n - 1], 0, sizeof KB_TAB[0]), KBT.nsph[n - 1] = 0, KBT.tip[n - 1] = 0;
+        g_kb_n = n - 1, KBT.buster_cut = 1;
+    }
+#ifdef KB_BUSTER
+    g_kbbuster = KBT.buster;   // (LoK's gate: kb_index / kb_all_mask see the row only with the key on)
+#endif
     return 1;
 }
 static int kbt_load(const char *path) {
@@ -407,8 +427,21 @@ static void kbt_init(void) {
     const char *e;
     if ((e = sora_totk_cfg("TOTK_SORA_KB")) && *e) KBT.on = *e == '1';
     if ((e = sora_totk_cfg("TOTK_SORA_KB_LOG")) && *e) KBT.log = *e == '1';
+    KBT.buster = KBT_BUSTER_DEFAULT;
+    if ((e = sora_totk_cfg("TOTK_SORA_KBBUSTER")) && *e) KBT.buster = *e == '1';
     e = sora_totk_cfg("TOTK_SORA_KB_FILE");
     int ok = kbt_load(e && *e ? e : KBT_DEFAULT);
+    if (ok && KBT.buster) {   // (s324: one line for the key, LoK ul_kbbuster's)
+        int b = -1;
+        for (int i = 0; i < g_kb_n; i++) b = KB_TAB[i].id == KBT_BUSTER_ID ? i : b;
+        if (b >= 0)
+            LOG("keyblades: kbbuster 1 (TOTK_SORA_KBBUSTER): the Buster Sword is a Keyblade (row %d, Str %d Mag %d, tip %d cm), "
+                "unlocked at 40 shrines", b, KB_TAB[b].str, KB_TAB[b].mag, KBT.tip[b]);
+        else
+            LOG("keyblades: kbbuster 1 (TOTK_SORA_KBBUSTER) but %s has no Buster Sword row (an older bake: Update to re-bake)", KBT.path);
+    } else if (ok && KBT.buster_cut) {
+        LOG("keyblades: kbbuster 0: the bake's Buster Sword row is left out (TOTK_SORA_KBBUSTER=1 = a Keyblade)");
+    }
     kb_default(KBT.kb), memcpy(KBT.kbs, KBT.kb, sizeof KBT.kb), KBT.own = 0;
     if (!ok) {
         LOG("keyblades %s: no Keyblade rows (%s: %s; TOTK_SORA_KB_FILE = the installer's sora-data/keyblades/kh2_keyblades.json)%s",

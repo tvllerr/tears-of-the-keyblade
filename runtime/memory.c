@@ -53,10 +53,17 @@ static uint64_t mods_lo, mods_hi;   // fixed module window
 static uint64_t low_size = LOW_BASE;
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static uint64_t heap_size, alias_bytes;
-static uint8_t *alias_pages;        // 1 per mapped 4 KiB page of the alias region
+static uint8_t *alias_pages;        // 1 per mapped 4 KiB page of the alias region; written under lock, read lock-free
+                                    // by mem_guest_readable (set after the commit, cleared before the decommit)
 typedef struct { uint64_t dst, src, size; } StackMap;
 static StackMap stack_maps[MAX_STACK_MAPS];
-static unsigned nstack_maps;
+static unsigned nstack_maps;        // written under lock (release), read lock-free by mem_guest_readable (acquire)
+// (s328 tscanfix) how mem_guest_readable answers a range in the alias region: GR_TABLE (Windows default) = "readable"
+// from alias_pages when every page is mapped and none is a moved stack's source, any other case asks the OS as before;
+// GR_OS (TOTK_GUEST_READ_OS=1, and every other platform) = always the OS (the old path); GR_CHECK (=2) = both, every
+// "table yes, OS no" logged with its address, the OS answer returned.
+enum { GR_OS, GR_TABLE, GR_CHECK };
+static int guest_read_mode;
 static uint8_t *module_perm[RT_MAX_MODULES];   // per data page of each module: perm | ATTR_PERMISSION_LOCKED
 
 static uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
@@ -365,6 +372,14 @@ void mem_init(void) {
     const char *lazy = cfg_get("TOTK_HEAP_LAZY");
     heap_lazy = lazy && atoi(lazy) != 0;   // opt-in: an untouched heap page then faults on its first read too
     plat_mem_fault_reads(heap_lazy);
+    const char *gro = cfg_get("TOTK_GUEST_READ_OS");
+    int grv = gro ? atoi(gro) : 0;
+    guest_read_mode = grv == 1 ? GR_OS : grv == 2 ? GR_CHECK : GR_TABLE;
+    rt_log("memory: guest reads in the alias region answered %s (TOTK_GUEST_READ_OS=%d)",
+           guest_read_mode == GR_OS      ? "by the OS"
+           : guest_read_mode == GR_CHECK ? "by the page table, cross-checked by the OS"
+                                         : "by the page table",
+           grv);
 #endif
     const char *pool = cfg_get("TOTK_APP_POOL");
     L = (RtGuestLayout){
@@ -442,8 +457,32 @@ uint32_t mem_set_heap_size(uint64_t size, uint64_t *addr) {
 // and its globals in the modules' images, which are readable for as long as they are mapped: those answer from the
 // layout. Any other range asks the OS. The heap only shrinks when the game asks for it (mem_set_heap_size), not while
 // it runs.
+// (s328 tscanfix) TotK's own heaps grow in the alias region (MapPhysicalMemory), and the UI's screens and layout names
+// live there: the KH2 mod's per-frame screen check asked the OS ~300 times a frame (fpsbench s328: +3 ms a frame).
+// GR_TABLE answers "readable" for such a range from alias_pages without a lock: every byte of its pages is 1 and no
+// moved stack's source (PROT_NONE while moved) overlaps it. A "no", n == 0 and a range not wholly inside the alias region
+// still ask the OS, so the table only ever turns an OS "yes" into the same "yes" (pages committed outside alias_map,
+// e.g. plugin_init.c's process-memory aliases, keep their OS answer). The race with an unmap on another thread is the
+// same check-then-use window the OS answer has: alias_runs clears the bytes before it decommits, stack_move publishes a
+// moved stack before it protects the source.
+static int alias_pages_mapped(uint64_t a, uint64_t n) {   // n >= 1, [a, a+n) inside L.alias
+    uint64_t first = (a - L.alias.base) / PAGE, last = (a + n - 1 - L.alias.base) / PAGE;
+    for (uint64_t i = first; i <= last; i++)
+        if (!__atomic_load_n(&alias_pages[i], __ATOMIC_RELAXED)) return 0;
+    return 1;
+}
+
+static int moved_stack_source(uint64_t a, uint64_t n) {
+    unsigned c = __atomic_load_n(&nstack_maps, __ATOMIC_ACQUIRE);
+    for (unsigned i = 0; i < c; i++) {
+        const volatile StackMap *m = &stack_maps[i];
+        if (overlaps(a, n, m->src, m->size)) return 1;
+    }
+    return 0;
+}
+
 int mem_guest_readable(uint64_t a, uint64_t n) {
-    static uint64_t fast, slow;
+    static uint64_t fast, slow, table, wrong;
     if (a + n < a) return 0;
     uint64_t hs = __atomic_load_n(&heap_size, __ATOMIC_ACQUIRE);
     int ok = a >= L.heap.base && a + n <= L.heap.base + hs;
@@ -453,16 +492,43 @@ int mem_guest_readable(uint64_t a, uint64_t n) {
     }
     if (ok) {
         if (__atomic_add_fetch(&fast, 1, __ATOMIC_RELAXED) == 100000)
-            rt_log("memory: 100000 guest reads checked by the layout, %llu by the OS",
-                   (unsigned long long)__atomic_load_n(&slow, __ATOMIC_RELAXED));
+            rt_log("memory: 100000 guest reads checked by the layout, %llu by the OS, %llu by the alias table",
+                   (unsigned long long)__atomic_load_n(&slow, __ATOMIC_RELAXED),
+                   (unsigned long long)__atomic_load_n(&table, __ATOMIC_RELAXED));
+    } else if (guest_read_mode != GR_OS && n && inside(a, n, L.alias) && alias_pages_mapped(a, n) &&
+               !moved_stack_source(a, n)) {
+        ok = 1;
+        // (s329 review329a F2) a moved stack / unmap on another thread between the table read and the OS call is a race,
+        // not a wrong table: log only when the table STILL says yes after the OS said no
+        if (guest_read_mode == GR_CHECK && !(ok = plat_mem_readable(a, n)) && alias_pages_mapped(a, n) &&
+            !moved_stack_source(a, n)) {
+            uint64_t w = __atomic_add_fetch(&wrong, 1, __ATOMIC_RELAXED);
+            if (w <= 32 || !(w & (w - 1)))
+                rt_log("memory: alias table says readable, the OS says not: %#llx+%#llx (TOTK_GUEST_READ_OS=2, %llu so far)",
+                       (unsigned long long)a, (unsigned long long)n, (unsigned long long)w);
+        }
+        uint64_t t = __atomic_add_fetch(&table, 1, __ATOMIC_RELAXED);
+        if (!(t & (t - 1)) && t >= (1u << 20))   // 2^20, 2^21...: the same line, the alias table's share at its end
+            rt_log("memory: guest reads checked by the layout %llu, by the OS %llu, by the alias table %llu (moved stacks %u)",
+                   (unsigned long long)__atomic_load_n(&fast, __ATOMIC_RELAXED),
+                   (unsigned long long)__atomic_load_n(&slow, __ATOMIC_RELAXED), (unsigned long long)t,
+                   __atomic_load_n(&nstack_maps, __ATOMIC_RELAXED));
     } else {
         ok = plat_mem_readable(a, n);
         uint64_t s = __atomic_add_fetch(&slow, 1, __ATOMIC_RELAXED);
         if (!(s & (s - 1)) && s >= 1024)   // 1024, 2048, 4096...: how often the layout could not answer
-            rt_log("memory: guest reads checked by the layout %llu, by the OS %llu",
-                   (unsigned long long)__atomic_load_n(&fast, __ATOMIC_RELAXED), (unsigned long long)s);
+            rt_log("memory: guest reads checked by the layout %llu, by the OS %llu, by the alias table %llu",
+                   (unsigned long long)__atomic_load_n(&fast, __ATOMIC_RELAXED), (unsigned long long)s,
+                   (unsigned long long)__atomic_load_n(&table, __ATOMIC_RELAXED));
     }
     return ok;
+}
+
+// (s328 tscanfix) the selftest (main.c check_guest_readable) switches the mode; < 0 = only read it. Returns the old mode.
+int mem_guest_read_mode(int mode) {
+    int old = guest_read_mode;
+    if (mode >= 0) guest_read_mode = mode;
+    return old;
 }
 
 // ---- module data permissions (0x02, 0x03) and module pages for QueryMemory
@@ -577,7 +643,11 @@ static uint32_t stack_move(int unmap, uint64_t dst, uint64_t src, uint64_t n) {
         protect(src, n, PLAT_PROT_RW, "moved stack source");
         memcpy((void *)(uintptr_t)src, (const void *)(uintptr_t)dst, n);
         decommit(dst, n, "moved stack");
-        stack_maps[found] = stack_maps[--nstack_maps];
+        // (s328 tscanfix) mem_guest_readable reads the list without the lock: the last entry is copied into the gap
+        // first and only then dropped from the count, so a reader never misses a stack that is still moved
+        unsigned last = nstack_maps - 1;
+        stack_maps[found] = stack_maps[last];
+        __atomic_store_n(&nstack_maps, last, __ATOMIC_RELEASE);
     } else {
         if (nstack_maps == MAX_STACK_MAPS) {
             r = R_INVALID_STATE;
@@ -591,8 +661,10 @@ static uint32_t stack_move(int unmap, uint64_t dst, uint64_t src, uint64_t n) {
             }
         commit(dst, n, "moved stack");
         memcpy((void *)(uintptr_t)dst, (const void *)(uintptr_t)src, n);
+        // (s328 tscanfix) published before the source turns PROT_NONE (mem_guest_readable reads the list lock-free)
+        stack_maps[nstack_maps] = (StackMap){dst, src, n};
+        __atomic_store_n(&nstack_maps, nstack_maps + 1, __ATOMIC_RELEASE);
         protect(src, n, PLAT_PROT_NONE, "moved stack source");
-        stack_maps[nstack_maps++] = (StackMap){dst, src, n};
     }
 out:
     plat_mutex_unlock(&lock);
@@ -611,9 +683,15 @@ static void alias_runs(uint64_t first, uint64_t count, uint8_t want, int do_comm
         uint64_t j = i;
         while (j < count && alias_pages[first + j] == want) j++;
         uint64_t a = L.alias.base + (first + i) * PAGE, n = (j - i) * PAGE;
-        if (do_commit) commit(a, n, "physical memory");
-        else decommit(a, n, "physical memory");
-        memset(alias_pages + first + i, !want, j - i);
+        // (s328 tscanfix) mem_guest_readable reads the bytes without the lock: 1 only once committed, 0 before decommit
+        if (do_commit) {
+            commit(a, n, "physical memory");
+            for (uint64_t k = i; k < j; k++) __atomic_store_n(&alias_pages[first + k], (uint8_t)!want, __ATOMIC_RELEASE);
+        } else {
+            for (uint64_t k = i; k < j; k++) __atomic_store_n(&alias_pages[first + k], (uint8_t)!want, __ATOMIC_RELAXED);
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            decommit(a, n, "physical memory");
+        }
         i = j;
     }
 }

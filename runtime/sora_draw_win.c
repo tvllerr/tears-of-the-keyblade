@@ -48,6 +48,7 @@
 #include "sora_fx.h"
 #include "sora_host.h"
 #include "sora_crown.h"
+#include "sora_savepic.h"   // (s333 tselfie3) sora_scene_depth_ok
 #include "sora_body_vs_spv.h"
 #include "sora_body_fs_spv.h"
 #include "sora_shadow_mask_vs_spv.h"
@@ -154,14 +155,29 @@ static char g_dg_why[200];
 static volatile LONG g_dg_has;
 static const char *volatile g_dg_skip = "";
 static volatile uint64_t g_dg_drawn;
+// (s328 savepic2, review328b L3) 1 on the present thread while it draws into TotK's save picture (sora_draw_thumb_vk):
+// a failure there is the picture's alone, so it latches no diag here (and no G.failed: pipes_for, body_pass)
+static _Thread_local int t_thumb;
+// (s333 tselfie3) 1 while sora_draw_campic_vk draws a camera picture: body_pass may take the last pose's scene depth;
+// t_scene_on = whether the last body_pass on this thread tested against the scene depth
+// (s334 tphoto) t_scene_shape = it did not because the camera picture is not the scene's shape (sora_campic_shape_ok)
+static _Thread_local int t_campic, t_scene_on, t_scene_shape;
+// (s334 tphoto2) 1 while sora_draw_preview_vk draws the camera's "Save to album?" capture (VkFormat 64): its pipeline
+// failure latches only G.preview_off (review334d R6), and t_pv_lin = 1 writes linear values (TOTK_SORA_PHOTO_PREVIEW_COLOR=2)
+static _Thread_local int t_preview, t_pv_lin;
 static void dg_latch(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void dg_latch(const char *fmt, ...) {
-    if (g_dg_has) return;
+    if (g_dg_has && !t_thumb) return;
     char t[sizeof g_dg_why];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(t, sizeof t, fmt, ap);
     va_end(ap);
+    if (t_thumb) {
+        static unsigned said;
+        if (said++ < 4) LOG("[sora-draw] save picture only: %s (no Sora in that picture; his normal draw goes on)\n", t);
+        return;
+    }
     if (InterlockedCompareExchange(&g_dg_has, 2, 0) != 0) return;
     memcpy(g_dg_why, t, strlen(t) + 1);
     MemoryBarrier();
@@ -701,7 +717,9 @@ SORA_API void sora_draw_actor_pose(int id, int slot, float clock, const float fe
     const float *m0, *m1;
     float u;
     pose_sample(a, d, clock, &m0, &m1, &u);
+    uint64_t ct = plat_now_ns();   // (s328 costmeter)
     skin_publish(a, m0, m1, u, feet, face, scale, slot, clock);
+    sora_cost_game_add(plat_now_ns() - ct);
 }
 SORA_API void sora_draw_pose(int slot, float clock, float face, float scale) { sora_draw_actor_pose(g_body, slot, clock, NULL, face, scale); }
 
@@ -730,7 +748,19 @@ SORA_API bool sora_draw_actor_slot_pose(int id, int slot, float clock, float *ou
 SORA_API bool sora_draw_slot_pose(int slot, float clock, float *out) { return sora_draw_actor_slot_pose(g_body, slot, clock, out); }
 SORA_API void sora_draw_actor_world(int id, const float *bones, const float feet[3], float face, float scale) {
     DrawActor *a = actor(id);
-    if (a && bones) skin_publish(a, bones, bones, 0, feet, face, scale, -1, 0);
+    if (!a || !bones) return;
+    uint64_t ct = plat_now_ns();   // (s328 costmeter)
+    skin_publish(a, bones, bones, 0, feet, face, scale, -1, 0);
+    sora_cost_game_add(plat_now_ns() - ct);
+}
+
+// (s328 costmeter, sora_draw.h) running totals; each has one writer thread (game: the player update; present / gpu: the present)
+static volatile uint64_t g_cost[5];
+void sora_cost_game_add(uint64_t ns) { g_cost[0] += ns; }
+void sora_cost_present_add(uint64_t ns) { g_cost[1] += ns, g_cost[2]++; }
+void sora_cost_gpu_add(uint64_t ns) { g_cost[3] += ns, g_cost[4]++; }
+SORA_API void sora_totk_cost_read(uint64_t out[5]) {
+    for (int i = 0; i < 5; i++) out[i] = g_cost[i];
 }
 SORA_API void sora_draw_world(const float *bones, float face, float scale) { sora_draw_actor_world(g_body, bones, NULL, face, scale); }
 
@@ -1006,12 +1036,16 @@ static void knobs(void) {
 
 static struct {
     bool init, failed;
+    bool thumb_off;   // (s328 savepic2) the save picture's pipelines failed: no Sora in save pictures for this run
+    bool preview_off; // (s334 tphoto2) the camera preview's pipelines failed: no Sora in the preview for this run
     VkDescriptorSetLayout dsl;
     VkDescriptorPool pool;
     VkPipelineLayout layout;
     VkSampler sampler;
     VkShaderModule vs, fs;
-    struct { VkFormat fmt; int layer; VkPipeline p[3]; } pipes[3];   // p[0] opaque (depth write), p[1] blended, p[2] shadow decal
+    // p[0] opaque (depth write), p[1] blended, p[2] shadow decal. (s328 savepic2, review328b L3) 4 slots: swapchain + the
+    // HDR10 menu layer + the save picture (format 43) + one spare, so the picture never makes a slot flip at every pause
+    struct { VkFormat fmt; int layer; VkPipeline p[3]; } pipes[4];
     VkImage depth;
     VmaAllocation depth_mem;
     VkImageView depth_view;
@@ -1229,7 +1263,14 @@ static VkPipeline make_pipeline_kind(VkFormat fmt, bool blend, int layer, int ki
                                        .pDepthStencilState = &ds, .pColorBlendState = &cb, .pDynamicState = &dy,
                                        .layout = G.layout};
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult pr = vkCreateGraphicsPipelines(vk_ctx()->device, VK_NULL_HANDLE, 1, &pi, NULL, &p);
+    static int failtest = -1;   // (s328 savepic2, tests only) TOTK_SORA_SAVEPIC_FAILTEST=1: the save picture's body pipeline fails
+    if (failtest < 0) {
+        const char *e = getenv("TOTK_SORA_SAVEPIC_FAILTEST");
+        failtest = e && *e && *e != '0';
+        if (failtest) LOG("[sora-draw] TEST TOTK_SORA_SAVEPIC_FAILTEST=1: the save picture's body pipelines fail on purpose\n");
+    }
+    VkResult pr = t_thumb && failtest && kind == PK_BODY ? VK_ERROR_INITIALIZATION_FAILED
+                                                         : vkCreateGraphicsPipelines(vk_ctx()->device, VK_NULL_HANDLE, 1, &pi, NULL, &p);
     if (pr != VK_SUCCESS) {
         if (kind == PK_BODY) dg_latch("D4 Vulkan pipeline failed (%d), colour format %d", (int)pr, (int)fmt);
         else if (kind == PK_GHOST) LOG("[sora-draw] ghost pipeline failed (%d), colour format %d: no water ghost\n", (int)pr, (int)fmt);
@@ -1246,16 +1287,38 @@ static const VkPipeline *pipes_for(VkFormat fmt, int layer) {
     for (; i < n; i++)
         if (G.pipes[i].p[0] && G.pipes[i].fmt == fmt && G.pipes[i].layer == layer) return G.pipes[i].p;
     for (i = 0; i < n - 1 && G.pipes[i].p[0]; i++) {}
+    if (G.pipes[i].p[0] && t_thumb) {   // (s328 savepic2) the save picture never drops a pair the screen draws with
+        static int said;
+        if (!said++) LOG("[sora-draw] the save picture's format %d: all %d pipeline slots in use, not drawn\n", fmt, n);
+        return NULL;
+    }
     if (G.pipes[i].p[0]) LOG("[sora-draw] a new target format %d: the pipelines of format %d are dropped\n", fmt, G.pipes[i].fmt);
     G.pipes[i].fmt = fmt, G.pipes[i].layer = layer;   // (a dropped pair is leaked: earlier presents may still use it)
     G.pipes[i].p[0] = make_pipeline(fmt, false, layer), G.pipes[i].p[1] = make_pipeline(fmt, true, layer);
     G.pipes[i].p[2] = G.dvs && G.dfs ? make_pipeline_kind(fmt, true, layer, PK_DECAL) : VK_NULL_HANDLE;   // (s319 shadow)
     if (!G.pipes[i].p[0] || !G.pipes[i].p[1]) {
+        if (t_thumb) {   // (s328 savepic2, review328b L3) the picture's failure: no G.failed, the slot freed, no retry
+            VkDevice dev = vk_ctx()->device;
+            for (int k = 0; k < 3; k++)
+                if (G.pipes[i].p[k]) vkDestroyPipeline(dev, G.pipes[i].p[k], NULL);   // (never used: made just now)
+            memset(G.pipes[i].p, 0, sizeof G.pipes[i].p);
+            if (t_preview) {   // (s334 tphoto2, review334d R6) the preview's own latch: save pictures + photos go on
+                G.preview_off = true;
+                LOG("[sora-draw] the camera preview's pipelines failed (format %d): no Sora in the \"Save to album?\" "
+                    "preview this run; photos, save pictures and his normal draw go on\n", fmt);
+                return NULL;
+            }
+            G.thumb_off = true;
+            LOG("[sora-draw] the save picture's pipelines failed (format %d): no Sora in save pictures this run; his normal "
+                "draw goes on\n", fmt);
+            return NULL;
+        }
         G.failed = true, G.pipes[i].p[0] = VK_NULL_HANDLE;
         LOG("[sora-draw] pipelines failed (format %d)\n", fmt);
         return NULL;
     }
-    LOG("[sora-draw] pipelines for colour format %d (%s)\n", fmt, layer ? "the HDR10 menu image" : "the swapchain image");
+    LOG("[sora-draw] pipelines for colour format %d (%s)\n", fmt,
+        t_thumb ? "TotK's save picture" : layer ? "the HDR10 menu image" : "the swapchain image");
     return G.pipes[i].p;
 }
 
@@ -1925,8 +1988,16 @@ static void ghost_passes(VkCommandBuffer cb, VkFormat fmt, int layer, VkPipeline
     }
 }
 
+// (s328 savepic) thumb = 1: the same body pass into TotK's save picture (sora_draw_thumb_vk): no drop shadow, no ghost,
+// no KH2 effects, not counted as a drawn present (G.drawn, the proof line); the caller gives a slot of its own.
+static int body_pass(VkCommandBuffer cb, unsigned slot, VkImageView target, VkFormat fmt, VkExtent2D ext, const int to[4],
+                     int pic_w, int pic_h, int layer, int clear, int thumb);
 int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, VkFormat fmt, VkExtent2D ext,
                          const int to[4], int pic_w, int pic_h, int layer, int clear) {
+    return body_pass(cb, slot, target, fmt, ext, to, pic_w, pic_h, layer, clear, 0);
+}
+static int body_pass(VkCommandBuffer cb, unsigned slot, VkImageView target, VkFormat fmt, VkExtent2D ext, const int to[4],
+                     int pic_w, int pic_h, int layer, int clear, int thumb) {
     uint64_t t0 = plat_now_ns();
     G.calls++;
     dig();
@@ -1960,6 +2031,9 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
     if (G.cam_held == slot % VB_SLOTS + 1 && !scr) G.cam = G.cam_pre;   // (s319 fxhdr: the float picture's camera, sora_draw_hdr_fx_vk)
     G.cam_held = 0;
     if (!any || !G.cam.ok) return 0;
+    // (s328 savepic2, review328b L3) the save picture sets nothing up: only after the screen's draw did (else a failure
+    // there would latch G.failed and the diag for his normal draw)
+    if (thumb && (!G.init || G.failed || !G.aux_ready)) return 0;
     if (!gpu_up()) return 0;
     if (!aux_up(cb)) {
         G.failed = true;
@@ -1971,22 +2045,32 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
     if (!(G.fp_hdr == G.calls && G.fp_hdr_s == slot % VB_SLOTS)) fresh_begin(slot % VB_SLOTS);
     G.fp_hdr = 0;
     // (step 7) the scene depth: the replay's latest copy, when it is this frame's or the one before (the present's
-    // frame count at most 3 past the copy's) and its camera was read
+    // frame count at most 3 past the copy's) and its camera was read. (s333 tselfie3) A camera picture: also the last
+    // copy when it was made for the last pose (sora_savepic.h sora_scene_depth_ok; t_campic only, the screen as before)
     SoraScene scn;
     int scene_on = 0;
     VkImageView dview = G.dummy_view;
+    t_scene_on = 0, t_scene_shape = 0;
     if (!scr && sora_scene_get(&scn)) {   // (s321 menus: none in screen mode: the menu's picture is not the world)
         uint64_t f = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
-        if (scn.lin_ok && scn.w && scn.h && G.tex_w > 0 && G.tex_h > 0 && f - scn.frame <= 3) dview = scn.view, scene_on = 1;
+        // (s334 tphoto, review333c S1) a camera picture of another shape than the scene (ultrawide: the middle 16:9 of
+        // the view, run uw2) would sample the depth at the wrong place: none (t_campic only; the screen as before)
+        if (t_campic && G.tex_w > 0 && G.tex_h > 0 && !sora_campic_shape_ok(scn.w, scn.h, (uint32_t)G.tex_w, (uint32_t)G.tex_h))
+            t_scene_shape = 1;
+        if (!t_scene_shape && scn.lin_ok && scn.w && scn.h && G.tex_w > 0 && G.tex_h > 0 &&
+            (t_campic ? sora_scene_depth_ok(f - scn.frame, 1, scn.ns, g_pub_ns) : f - scn.frame <= 3))
+            dview = scn.view, scene_on = 1;
         else G.scene_stale++;
     }
     VkDescriptorSet set1 = set1_for(dview);
     if (!set1 && scene_on) set1 = set1_for(G.dummy_view), scene_on = 0;
     if (!set1) return 0;
+    t_scene_on = scene_on;
     VkDeviceSize need = 0;
     for (int i = 0; i < nact; i++) {
         DrawActor *a = &g_act[i];
         if (!a->gpu.valid) continue;
+        if (thumb && !a->gpu.init) { a->gpu.valid = false; continue; }   // (s328 savepic2: the screen's draw makes its textures)
         if (!a->gpu.init) a->gpu.init = true, a->gpu.failed = !actor_gpu_init(cb, a);
         if (a->gpu.failed) a->gpu.valid = false;
         else need += (VkDeviceSize)a->nverts * VB_F * sizeof(float);
@@ -2004,7 +2088,7 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
     }
     vmaFlushAllocation(vk_ctx()->vma, G.vb[s].mem, 0, at);
     double fx_o[3];   // (s319 fx) KH2's effects (sora_fx_win.c): their textures + this slot's vertices, outside the rendering
-    const int fx_n = sora_fx_prepare_vk(cb, s, fx_o);
+    const int fx_n = thumb ? 0 : sora_fx_prepare_vk(cb, s, fx_o);   // (s328 savepic: none in the save picture)
     {   // (step 7) the replay's depth copy (an earlier submission) and the probe's blits, before the fragment reads
         VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
@@ -2023,7 +2107,7 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
     if (sb >= 0) shl[nsh++] = sb;
     for (int i = 0; i < nact && sb >= 0 && nsh < SHADOW_MAX; i++)
         if (i != sb && g_act[i].gpu.valid && g_act[i].gpu.shadow) shl[nsh++] = i;
-    const bool shadow = K.shadow && scene_on && !scr && sb >= 0 && P[2] && shadow_up();
+    const bool shadow = !thumb && K.shadow && scene_on && !scr && sb >= 0 && P[2] && shadow_up();
     if (shadow && nsh != G.sh_last_n) {
         char ids[96];
         int o = 0;
@@ -2039,7 +2123,8 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     BodyPC pc[SORA_DRAW_ACTORS];
-    const bool srgb = fmt == VK_FORMAT_B8G8R8A8_SRGB || fmt == VK_FORMAT_R8G8B8A8_SRGB || fmt == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
+    const bool srgb = fmt == VK_FORMAT_B8G8R8A8_SRGB || fmt == VK_FORMAT_R8G8B8A8_SRGB || fmt == VK_FORMAT_A8B8G8R8_SRGB_PACK32 ||
+                      t_pv_lin;   // (s334 tphoto2: the preview's linear mode writes linear values, as into an sRGB target)
     const double aspect = (double)pic_w / (double)pic_h;
     // (step 7) the camera's axes in the world (build_mvp's), for the light's direction and the normals' facing
     double fw[3] = {G.cam.target[0] - G.cam.eye[0], G.cam.target[1] - G.cam.eye[1], G.cam.target[2] - G.cam.eye[2]};
@@ -2213,7 +2298,7 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
     }
     }
     vkCmdSetScissor(cb, 0, 1, &sc);
-    if (scene_on && !scr) ghost_passes(cb, fmt, layer, P[1], nact, pc, G.vb[s].buf, vo, fresh, set1, uoff);   // (s321 ghost)
+    if (scene_on && !scr && !thumb) ghost_passes(cb, fmt, layer, P[1], nact, pc, G.vb[s].buf, vo, fresh, set1, uoff);   // (s321 ghost)
     if (fx_n) {   // (s319 fx) the swing ribbon + hit sparks over the bodies, in their depth, with their scene depth + camera
         SoraFxPass fp = {.cb = cb, .slot = s, .fmt = fmt, .layer = layer, .srgb = srgb, .white = G.white, .scene_on = scene_on,
                          .dsl1 = G.dsl1, .set1 = set1, .uoff = uoff, .vp = vp, .sc = sc, .fresh1 = fresh ? fx_fresh1 : NULL};
@@ -2228,6 +2313,7 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
                            .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
     VkDependencyInfo dep = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
     vkCmdPipelineBarrier2(cb, &dep);
+    if (thumb) return 1;   // (s328 savepic)
 
     G.drawn++;
     g_dg_drawn = G.drawn, g_dg_skip = "";
@@ -2268,6 +2354,62 @@ int sora_draw_present_vk(VkCommandBuffer cb, unsigned slot, VkImageView target, 
         if (g_gh_draws) LOG("[sora-draw]   ghost: drawn in %llu presents\n", (unsigned long long)g_gh_draws);   // (s321 ghost)
     }
     return 1;
+}
+
+// (s328 savepic) sora_draw.h. The body pass into img (TotK's save picture, GENERAL, colour, level 0 layer 0, w x h,
+// the whole game picture), with the newest published poses when the last publish is under hold_ns old: TotK renders
+// that picture at the pause's start, when the player update (and so the publishing) may already have stopped. Not in
+// screen mode (the menu Sora's camera is not the world's). Its own slot (VB_SLOTS 4 = the present's FRAMES 2 + 2): slot
+// + 2's vertex buffer, uniform block and fresh-set pool are no present's, and the next present with this fence slot
+// waits for this one. The view is buried (dig: 8 calls later). Leaves img in GENERAL, its writes visible to every
+// later command (the game's copy of it into its buffer, in a later submission).
+int sora_draw_thumb_vk(VkCommandBuffer cb, unsigned slot, VkImage img, VkFormat fmt, uint32_t w, uint32_t h, uint64_t hold_ns) {
+    if (!img || !w || !h || G.failed || (t_preview ? G.preview_off : G.thumb_off) || g_state != 1 ||
+        plat_now_ns() - g_pub_ns > hold_ns)
+        return 0;
+    int scr, any = 0;
+    plat_mutex_lock(&g_lock);
+    scr = g_scr.on;
+    for (int i = 0; i < g_nact && !any; i++) any = g_act[i].snap.valid && g_cam.ok;
+    plat_mutex_unlock(&g_lock);
+    if (scr || !any) return 0;
+    VkImageViewCreateInfo vc = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                .format = fmt, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VkImageView v = VK_NULL_HANDLE;
+    if (vkCreateImageView(vk_ctx()->device, &vc, NULL, &v) != VK_SUCCESS) return 0;
+    img_barrier(cb, img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    const int to[4] = {0, 0, (int)w, (int)h};
+    t_thumb = 1;   // (s328 savepic2, review328b L3) its failures latch nothing for the screen's draw
+    int r = body_pass(cb, slot + 2, v, fmt, (VkExtent2D){w, h}, to, (int)w, (int)h, 0, 0, 1);
+    t_thumb = 0;
+    img_barrier(cb, img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    bury(VK_NULL_HANDLE, VK_NULL_HANDLE, v, VK_NULL_HANDLE);
+    return r;
+}
+
+// (s333 tselfie3) sora_draw.h: sora_draw_thumb_vk for a camera picture (TOTK_SORA_PHOTO, runtime/sora_savepic_win.c)
+int sora_draw_campic_vk(VkCommandBuffer cb, unsigned slot, VkImage img, VkFormat fmt, uint32_t w, uint32_t h, uint64_t hold_ns,
+                        int *depth) {
+    t_campic = 1, t_scene_on = 0, t_scene_shape = 0;
+    int r = sora_draw_thumb_vk(cb, slot, img, fmt, w, h, hold_ns);
+    t_campic = 0;
+    if (depth) *depth = r && t_scene_on ? 1 : r && t_scene_shape ? -1 : 0;   // (s334 tphoto: -1 = off, not the scene's shape)
+    return r;
+}
+
+// (s334 tphoto2) sora_draw.h: the camera's "Save to album?" capture (TOTK_SORA_PHOTO_PREVIEW, runtime/sora_savepic_win.c)
+int sora_draw_preview_vk(VkCommandBuffer cb, unsigned slot, VkImage img, VkFormat fmt, uint32_t w, uint32_t h, uint64_t hold_ns,
+                         int color, int *depth) {
+    if (color == 1) G.probe_srgb = true;   // (codes: the light probe of this picture reads sRGB codes; set back by the
+                                           // next present's sora_draw_probe_vk)
+    t_preview = 1, t_pv_lin = color == 2;
+    int r = sora_draw_campic_vk(cb, slot, img, fmt, w, h, hold_ns, depth);
+    t_preview = 0, t_pv_lin = 0;
+    return r;
 }
 
 // (s319 fxhdr) HDR10: KH2's additive effects into a copy of the game's float picture, before vk_hdr_encode

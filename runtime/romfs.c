@@ -1076,7 +1076,8 @@ static void camera_overlay(void) {
     if (ok && serve_generated(CAMPACK, base, out, out_n, "camera", "camera speed", keeps)) cam_pack_served();
 }
 
-// (Sora in TotK s324 logo) TotK's two layout archives with the western title logo, with the Tears of the Keyblade logo
+// (Sora in TotK s324 logo) TotK's two layout archives with the western title logo (s324 loadlogo: and the loading screen's,
+// sub-switch TOTK_SORA_LOGO_LOAD), with the Tears of the Keyblade logo
 // (runtime/sora_logo.h, sora_logo.c), served like the camera pack: the base is what serves each one (the port's folder, a
 // mod, the RomFS), the dictionary the RomFS's own. Off (TOTK_SORA_LOGO=0) or no logo file: nothing changes.
 static void sora_logo_overlay(void) {

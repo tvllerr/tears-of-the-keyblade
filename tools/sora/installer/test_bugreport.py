@@ -140,6 +140,84 @@ def test_scrub(base):
     print("OK   bug report scrub")
 
 
+def test_mp_scrub(base):
+    """(s328 tinvite, LoK test_gameside run_bugreport net rules) the Multiplayer launcher in the zip loses PEERS / ROOMKEY / PLAYERNAME
+    values (not %variables%, not empty), any file loses ROOMKEY= / SORA_NET_KEY= / SORA_NET_PEERS= / SORA_NET_NAME= values (a log, totk.ini),
+    friends' addresses were IP-scrubbed already, "peers=3" in a log and the version stay"""
+    root, dest = os.path.join(base, "mproot"), os.path.join(base, "mpdest")
+    os.makedirs(dest)
+    key, name, host = "tears-k3y5-x7pq-m2n4", "SecretSora", "buddyrig.tail9.ts.net"
+    bat = "\r\n".join(["@echo off",
+                       'rem example:  set "PEERS=%s:7792,100.64.1.2:7792"' % host,
+                       'set "PEERS=%s:7792,100.64.1.2:7792"' % host, 'set "ROOMKEY=%s"' % key, 'set "PLAYERNAME=%s"' % name, 'set "NETPORT="',
+                       'set "TOTK_SORA_NET_PEERS=%PEERS%"', 'set "TOTK_SORA_NET_KEY=%ROOMKEY%"', 'set "TOTK_SORA_NET_NAME=%PLAYERNAME%"',
+                       "set TOTK_SORA_NET_KEY=%s" % key, 'set "KEEP=1"', ""])
+    fakes.write(os.path.join(root, brand.LAUNCHER), "@echo off\r\nrem solo\r\n")
+    fakes.write(os.path.join(root, "Play Tears of the Keyblade Multiplayer.bat"), bat)
+    fakes.write(os.path.join(root, "logs", "totk.log"),
+                "[tnet] peers=3 live peers 2 version 0.1.1-alpha\nTOTK_SORA_NET_KEY=%s\nPLAYERNAME = %s\nSORA_NET_PEERS=%s:7792 100.64.9.9\n"
+                "TOTK_SORA_NET_NAME=%%PLAYERNAME%%\nROOMKEY=\n" % (key, name, host))
+    fakes.write(os.path.join(root, "totk.ini"), "[net]\nTOTK_SORA_NET_KEY=%s\nTOTK_SORA_NET_NAME=%s\nfoo=1\n" % (key, name))
+    fakes.write(os.path.join(root, "manifest.json"), '{"version": "0.1.1-alpha"}')
+    ps1 = os.path.join(root, brand.BUGREPORT_PS1)
+    kgame.write_bat(ps1, bugreport.ps_text())
+    env = dict(os.environ, TOK_BUGREPORT_DIR=dest, SORA_ROOT=root + "\\")
+    p = subprocess.run([PSE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1], capture_output=True, timeout=180,
+                       stdin=subprocess.DEVNULL, env=env)
+    out = p.stdout.decode("mbcs", "replace") + p.stderr.decode("mbcs", "replace")
+    assert p.returncode == 0 and "Done." in out, out
+    names, raw = zip_of(dest)
+    blob = {n: b.decode("utf-8", "replace") for n, b in raw.items()}
+    allt = "\n".join(blob.values())
+    for secret in (key, name, host, "100.64.1.2", "100.64.9.9", "buddyrig"):
+        assert secret not in allt, (secret, [n for n, t in blob.items() if secret in t])
+    mb = blob["launchers/Play Tears of the Keyblade Multiplayer.bat"]
+    for keep in ("PEERS=<removed>", "ROOMKEY=<removed>", "PLAYERNAME=<removed>", 'set "NETPORT="', 'TOTK_SORA_NET_PEERS=%PEERS%',
+                 'TOTK_SORA_NET_KEY=%ROOMKEY%', 'TOTK_SORA_NET_NAME=%PLAYERNAME%', 'set "KEEP=1"'):
+        assert keep in mb, (keep, mb)
+    lg = blob["logs/totk.log"]
+    assert "peers=3 live peers 2 version 0.1.1-alpha" in lg and "TOTK_SORA_NET_KEY=<removed>" in lg and "PLAYERNAME =<removed>" in lg \
+        and "SORA_NET_PEERS=<removed>" in lg and "TOTK_SORA_NET_NAME=%PLAYERNAME%" in lg and lg.rstrip().endswith("ROOMKEY="), lg
+    ini = blob["install_folder/totk.ini"]
+    assert "TOTK_SORA_NET_KEY=<removed>" in ini and "TOTK_SORA_NET_NAME=<removed>" in ini and "foo=1" in ini, ini
+    assert "0.1.1-alpha" in blob["install_folder/manifest.json"] and blob["launchers/" + brand.LAUNCHER] == "@echo off\r\nrem solo\r\n"
+    print("OK   bug report multiplayer scrub: launcher copy, log, totk.ini (key / friends / name gone, %variables% + peers=3 stay)")
+
+
+def test_mp_scrub_values(base):
+    """(review328g M1 / L4 / L5) the player's name, a friend's name and a long Windows user name leave the game log in the shapes the
+    game really prints (LoK [net] on: ... name "X", hello from "X", peer N joined: X ip, peer N "X" left, clash with X), by value too;
+    a key line without "=" in totk.ini; %partial values are NOT kept; whole %NAME% is"""
+    root, dest = os.path.join(base, "mvroot"), os.path.join(base, "mvdest")
+    os.makedirs(dest)
+    key, mine, buddy, longuser = "tears-m9n8-b7v6-c5x4", "Anna Quill", "Buddy Bob", "Christopher Smith"
+    bat = "\r\n".join(["@echo off", 'set "PEERS=buddyrig.tail9.ts.net:7792"', 'set "ROOMKEY=%s"' % key, 'set "PLAYERNAME=%s"' % mine,
+                       'set "TOTK_SORA_NET_KEY=%ROOMKEY%"', 'set "TOTK_SORA_NET_NAME=%ROOMKEY"', ""])
+    fakes.write(os.path.join(root, "Play Tears of the Keyblade Multiplayer.bat"), bat)
+    fakes.write(os.path.join(root, "logs", "totk.log"),
+                '[net] on: UDP port 7792, player 1, name "%s", 1 pin(s), up to 4 peers\n[net] hello from "%s" (player 2, peer 1)\n'
+                '[net] peer 1 joined: %s 100.64.1.2:7792\n[net] peer 1 "%s" left (BYE)\n[net] player id clash with %s: now 3\n'
+                'name "%s" plays (default name)\nports 7792 peers=2\n' % (mine, buddy, buddy, buddy, buddy, longuser[:15]))
+    fakes.write(os.path.join(root, "totk.ini"), "[net]\nsora_net_key %s\nsora_net_name=%s\n" % (key, mine))
+    fakes.write(os.path.join(root, "manifest.json"), '{"version": "0.1.1-alpha"}')
+    ps1 = os.path.join(root, brand.BUGREPORT_PS1)
+    kgame.write_bat(ps1, bugreport.ps_text())
+    env = dict(os.environ, TOK_BUGREPORT_DIR=dest, SORA_ROOT=root + "\\", USERNAME=longuser)
+    p = subprocess.run([PSE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1], capture_output=True, timeout=180,
+                       stdin=subprocess.DEVNULL, env=env)
+    out = p.stdout.decode("mbcs", "replace") + p.stderr.decode("mbcs", "replace")
+    assert p.returncode == 0 and "Done." in out, out
+    names, raw = zip_of(dest)
+    blob = {n: b.decode("utf-8", "replace") for n, b in raw.items()}
+    for secret in (key, mine, buddy, longuser[:15], "buddyrig"):
+        assert not [n for n, t in blob.items() if secret.lower() in t.lower()], (secret, [n for n, t in blob.items() if secret.lower() in t.lower()])
+    lg = blob["logs/totk.log"]
+    assert "peers=2" in lg and "[net] on: UDP port 7792, player 1" in lg, lg
+    mb = blob["launchers/Play Tears of the Keyblade Multiplayer.bat"]
+    assert "TOTK_SORA_NET_KEY=%ROOMKEY%" in mb and "TOTK_SORA_NET_NAME=<removed>" in mb, mb       # whole %NAME% kept, %partial removed
+    print("OK   bug report scrub by value: game-printed names, long user name, key line without =")
+
+
 def test_hang(base):
     """4. (LoK s293 bugzip) vulkaninfo hangs and a child it started keeps its pipes open, a log is locked by another program, a file
     in the report folder stays locked: the zip is still made in bounded time, with the --summary second try and notes saying so"""
@@ -220,6 +298,8 @@ def main():
         test_run(base, "Tears (x86) & Co^ 100%")
         test_run(base, "Tears plain", short=True)
         test_scrub(base)
+        test_mp_scrub(base)
+        test_mp_scrub_values(base)
         test_hang(base)
     print("test_bugreport: all passed")
 

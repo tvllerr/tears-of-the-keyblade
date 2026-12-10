@@ -300,9 +300,13 @@ static struct {
     int bars, fill;   // KH2 status +0x1B1 / +0x1B0
     uint32_t points;  // total points gained (log / test)
 } DG;
+// (s325 sephtears / lwtears) LoK dg_max's + bss_drive_ups(BS.done): a beaten KH2 boss's Drive up (Sephiroth's bons 35, Lingering Will's
+// bons 70), sora_totk_heartless.h's hl_dg_boss_ups
+// (set at heartless_init whatever the keys); NULL = 0 = as before
+static int (*g_dg_boss_ups)(void);
 static int dg_max(void) {
     if (g_tl_devlv > 0) return DG_MAX_CAP;   // (s323 growth: LoK dg_max's devlv -> DG_MAX_DEV 9 = BONUS_DRIVE_MAX)
-    int m = DG_MAX_BASE + fm_lv_bonus();
+    int m = DG_MAX_BASE + fm_lv_bonus() + (g_dg_boss_ups ? g_dg_boss_ups() : 0);
     return m > DG_MAX_CAP ? DG_MAX_CAP : m;
 }
 static bool dg_full(void) { return DG.bars >= dg_max() && DG.fill >= 100; }
@@ -555,7 +559,7 @@ static void dg_hud(void) {
         static int last;
         int mx = dg_max();
         if (last && mx != last) {
-            LOG("[drive] max %d -> %d bars (form levels +%d)", last, mx, fm_lv_bonus());
+            LOG("[drive] max %d -> %d bars (form levels +%d, boss Drive ups +%d)", last, mx, fm_lv_bonus(), g_dg_boss_ups ? g_dg_boss_ups() : 0);
             if (mx > last) dg_add(0, "drive max up");   // (KH2 re:0x3EDF90: drive_add(0) after the max rises)
         }
         last = mx;

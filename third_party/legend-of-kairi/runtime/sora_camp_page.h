@@ -7,19 +7,24 @@
 #include "sora_abil.h"
 #include "sora_cust.h"
 #include "sora_kb.h"
+#include "sora_cost_core.h"  // (s328 costmeter: the Debug page's Mod Cost row reads g_cost_shown)
 #include "sora_dbgcoop_core.h"  // (s293 dbgcoop: the Co-op Tests rows after the Debug page's own; DBC_N = 0 when SORA_COOPDBG is 0)
-#define CP_DB_BASE_ROWS 20        // (s293 dbgcoop: the Debug page's own rows = sora_dbgmenu.h DBM_NROWS; the co-op rows follow, backend row = shown row)
+#define CP_DB_BASE_ROWS 28        // (s328 costmeter: 27 -> 28, + Mod Cost = backend 27 (CP_DB_R_COST), shown right before No Clip (No Clip stays last): a read-only row) (s324 lw1: 26 -> 27, + Spawn Lingering Will = backend 26, shown after Spawn Sephiroth) (s324 seph1: 25 -> 26, + Spawn Sephiroth = backend 25, shown after Spawn Dark Thorn) (s324 boss1: 24 -> 25, + Spawn Dark Thorn = backend 24, shown after Spawn Large Body) (s324 heartless3: 22 -> 24, + Spawn Soldier / Spawn Large Body = backend 22 / 23, shown after Spawn Shadow) (s324 heartless2: 20 -> 22, + Spawn Shadow / Clear Heartless = backend 20 / 21, shown before No Clip) (s293 dbgcoop: the Debug page's own rows = sora_dbgmenu.h DBM_NROWS; the co-op rows follow, backend row = shown row)
 #define CP_DB_ROWS (CP_DB_BASE_ROWS + DBC_N)
+#define CP_DB_R_COST 27  // (s328 costmeter) the backend row of "Mod Cost": read-only (A = read it again), never saved, never set
 // was: #define CP_DB_ROWS 20             // (s140/s141/s146 dbgmenu) Debug page rows, shown top to bottom: Become Sora, Outfit, Auto Outfits, Party 1, Party 2 (s217 / s220), Sora Level, Keyblades, Drive Forms, Infinite Drive, Infinite MP, Drive Form, Mickey Rescue (s233), Summons, All Abilities, God Mode, High Jump, Aerial Dodge (dbgjump), Gyro Aim (dbggyro), No Clip
 // (s146 outfit) the BACKEND row of each shown row (dbm_set / dbm_state in sora_dbgmenu.h: 0 level, 1 Keyblades, 2 Drive Forms, 3 Summons, 4 All Abilities, 5 God, 6 No Clip, 7 Become Sora, 8 Outfit, 9 Auto Outfits,
 // 10 Party 1 = the character in Donald's place, 11 Party 2 = in Goofy's place (s220 members: the values = sora_pchar.h PCH_* ids),
 // (s233) 12 Infinite Drive, 13 Drive Form (0 Off, 1 Valor .. 6 Anti), 14 Mickey Rescue (0 Off, 1 Any Enemy, 2 Now), 15 Infinite MP
-static const int CP_DB_ORD[CP_DB_BASE_ROWS] = {7, 8, 9, 10, 11, 0, 1, 2, 12, 15, 13, 14, 3, 4, 5, 16, 17, 19, 18, 6};  // (qrun: Quick Run = 19 after Aerial Dodge)  // (dbgjump: High Jump / Aerial Dodge = 16 / 17 before No Clip: every earlier shown row keeps its place, No Clip stays last)  // (s217 riku / s220: Party 1 / 2 = backend 10 / 11, shown after Auto Outfits; s233: 12 / 15 / 13 / 14 after Drive Forms)
+static const int CP_DB_ORD[CP_DB_BASE_ROWS] = {7, 8, 9, 10, 11, 0, 1, 2, 12, 15, 13, 14, 3, 4, 5, 16, 17, 19, 18, 20, 22, 23, 24, 25, 26, 21, 27, 6};  // (s328 costmeter: 27 Mod Cost before No Clip: No Clip stays last)  // (s324 lw1: 26 after 25)  // (s324 seph1: 25 after 24)  // (s324 boss1: 24 after 23)  // (s324 heartless3: 22 / 23 between Spawn Shadow and Clear Heartless)  // (s324 heartless2: 20 / 21 before No Clip)  // (qrun: Quick Run = 19 after Aerial Dodge)  // (dbgjump: High Jump / Aerial Dodge = 16 / 17 before No Clip: every earlier shown row keeps its place, No Clip stays last)  // (s217 riku / s220: Party 1 / 2 = backend 10 / 11, shown after Auto Outfits; s233: 12 / 15 / 13 / 14 after Drive Forms)
 #ifndef CP_DB_BE  // (s320 TotK menu) a port may define its own shown row -> backend row map (hidden rows), with CP_DB_NSHOWN below
 #define CP_DB_BE(i) ((i) < CP_DB_BASE_ROWS ? CP_DB_ORD[(i)] : (i))  // (s293 dbgcoop) shown row -> backend row (the co-op rows: the same number)
 #endif
 #ifndef CP_DB_NSHOWN  // (s320 TotK menu) shown rows on the Debug page (BotW: all of them)
 #define CP_DB_NSHOWN CP_DB_ROWS
+#endif
+#ifndef CP_DB_COOP_ROW  // (s325 Tears co-op, tcoop06) the SHOWN row of the first Co-op Tests row (R1's jump, the "Co-op Tests" title);
+#define CP_DB_COOP_ROW CP_DB_BASE_ROWS  // a port that hides Debug rows defines its own (BotW: all shown, so = the backend row)
 #endif
 
 // (s111 roxmenu) 1 = Roxas is the body (RX.on, set by camp_vals at open): the camp lists ONE member, "Roxas" (KH2's prologue

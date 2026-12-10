@@ -30,7 +30,8 @@
 //          Ascend / Recall / Autobuild: verb 61 sits in AS slot 1, slot 0 shows 40 Wait / 1 Walk; g_mimic_power, VERIFIED live s322 m1/m2)
 //   other  verbs KH2 has no motion for: Crouch / CrouchMove / CrouchStep, Slide, Dance, Sleep, Eat, Lift / Carry / Throw,
 //          PickUp, Do, Talk, Whistle, UseBow / DrawnBow, UseTool, OpenDoor, Sit / Stand / WakeUp, CampWait ...; (s323 bow) and
-//          LoK's bow mode (ZR held) + weapon throw (R held) whatever the verb (g_mimic_bow, sora_totk_bow.h)
+//          LoK's bow mode (ZR held) + weapon throw (R held) whatever the verb (g_mimic_bow, sora_totk_bow.h); (s328 holdfix)
+//          TotK's material hold: its Carry verb sits in AS slot 1 (slot 0 = 40 Wait / 1 Walk), TOTK_SORA_MIMIC_HOLD (mimic_slot_verb)
 //   dive   (s321 skydive) Glide (TotK's R dive), AirDive, GuideDive: ONLY while R1 holds TotK's dive (sora_totk_skydive.h, TOTK_SORA_SKYDIVE=1);
 //          else Sora's own KH2 Fall as before
 //   event  an event (cutscene) runs (sora_totk_world_flags SORA_WORLD_EVENT, not while loading): Sora drawn in Link's
@@ -46,7 +47,7 @@
 //
 // Settings (sora_totk_cfg: env, else totk.ini without "TOTK_"): TOTK_SORA_MIMIC=0|1 (default MIMIC_DEFAULT 1: off =
 // exactly the driver before s320 mimic, no bone read at all), TOTK_SORA_MIMIC_EVENT=0|1 (default 1), TOTK_SORA_MIMIC_BLOW
-// =0|1 (default 1), TOTK_SORA_MIMIC_CLASSES=climb,swim,down,ride,power,other,event,dive (default all), TOTK_SORA_MIMIC_IN /
+// =0|1 (default 1), TOTK_SORA_MIMIC_HOLD=0|1 (s328 holdfix, default MIMIC_HOLD_DEFAULT), TOTK_SORA_MIMIC_CLASSES=climb,swim,down,ride,power,other,event,dive (default all), TOTK_SORA_MIMIC_IN /
 // _OUT=<KH frames>, TOTK_SORA_MIMIC_LOG=0 (no per-start / end lines), TOTK_SORA_RAGMAP=<path> (default
 // D:/SoraBotW/data/ragmap/sora.bin). Test aid: TOTK_SORA_MIMIC_OFS=<cm> draws Sora that far to the camera's right of
 // Link (LoK "set ragofs"; with TOTK_SORA_HIDE=0 for side-by-side shots).
@@ -112,6 +113,20 @@ static const char *const MC_NAME[MC_N] = {"none", "climb", "swim", "down", "ride
 // (s321 skydive) "dive" = TotK's AirDive / GuideDive, only while sora_totk_skydive.h says R1 holds the dive (g_mimic_dive);
 // else those verbs stay Sora's own (his KH2 Fall), as before
 static bool g_mimic_dive;
+// (s328 fix328e, review328e L2) Link's knockdown (class down) = LoK's ragdoll: LoK's rag_draw (sora.c rag_retarget) never hides
+// the Keyblade and never sets S.puppet, so it stays in his hand there AND on the wire (net_fill: (!S.puppet || g_puppet_kb) &&
+// !g_kbf_hidden); the field rule (kbf_set / Tears' weapon line) still hides it as anywhere. Every other class = LoK's puppet
+// (keyblade_hide_rig). TOTK_SORA_MIMIC_DOWNKB=0|1 (default MIMIC_DOWNKB_DEFAULT 1 = LoK; 0 = hidden in every class, as before)
+#ifndef MIMIC_DOWNKB_DEFAULT
+#define MIMIC_DOWNKB_DEFAULT 1
+#endif
+static int g_mimic_downkb = MIMIC_DOWNKB_DEFAULT;
+// (s328 fix328e, review328f T1) only while Link's weapon is NOT in use: with a TotK weapon picked for Sora's hand (gear2,
+// gr_wpn_active() && !g_wpn_fake, set by sora_totk.c before mimic_tick) the knockdown keeps the old empty hand. LoK keeps Link's
+// weapon in Sora's hand in a ragdoll (sora.c wpn_tick has no ragdoll term) and hides the Keyblade there (linkpos_weapon_shown);
+// Tears' gear_hand lets go of it in every mimic class, so the Keyblade must not pop in instead.
+static bool g_mimic_wpn_busy;
+static inline bool mimic_kb_kept(int cls, int downkb, bool wpn_busy) { return downkb && cls == MC_DOWN && !wpn_busy; }
 static int mimic_verb_class(int v) {
     switch (v) {
     case 14: case 16: case 17: case 68: case 69: case 70: case 71: case 96:
@@ -145,6 +160,17 @@ static int mimic_verb_class(int v) {
         return MC_NONE;
     }
 }
+// (s328 holdfix) TotK's material hold (pouch > material > Hold, then back to the game) runs in action-state SLOT 1:
+// MEASURED s328 selftest m6 (recon/s328/S328_HELPER_SELFTEST.md 9b): "verbs 40 44 0 -1 -1" = slot 0 40 Wait, slot 1 44
+// Carry (verb names = the exe's table main+0x36370b8, sb/s318/totk/ghidra/verbs143.txt), the same pattern as the abilities'
+// verb 61 (g_mimic_power). sora_totk_verb reads slot 0 only, so the class "other" (PreLift .. Throw) never fired.
+// LoK: runtime/sora.c hold_tick (holdinv) + sora_carry.h: an inventory hold / a carry = LINK_OTHER, Sora takes Link's
+// hold pose (= the class "other" here). The family read from slot 1: 42 PreLift, 43 Lift, 44 Carry, 45 PutCarriedObject,
+// 46 Throw (GUESS: TotK's put-down / throw of the held items run in slot 1 too; only 44 seen live)
+static bool mimic_hold_verb(int v) { return v >= 42 && v <= 46; }
+// the verb that picks the class: slot 0's (v0), unless it has no class and slot 1 (v1) holds TotK's carry (hold = the
+// key TOTK_SORA_MIMIC_HOLD on); hold off = v0, exactly as before
+static int mimic_slot_verb(int v0, int v1, bool hold) { return hold && mimic_verb_class(v0) == MC_NONE && mimic_hold_verb(v1) ? v1 : v0; }
 // the class names list ("climb,swim,...") -> bit mask (1 << MC_*); unknown names are ignored
 static unsigned mimic_class_mask(const char *s) {
     unsigned m = 0;
@@ -197,6 +223,13 @@ static int g_mimic = -1, g_mimic_log = 1, g_mimic_blow = 1;
 // puppet, sora_slate.h st = LINK_OTHER); 0 = only the slot-0 verbs above, exactly as before.
 static bool g_mimic_power;
 static int g_mimic_abil = 1;
+// (s328 holdfix) Link's verb in AS slot 1 (sora_totk_abilcmd.h abilcmd_pre sets it from the ability read's verb[1] each
+// free-play update, abilcmd_rest = -1); with TOTK_SORA_MIMIC_HOLD (default MIMIC_HOLD_DEFAULT) a carry verb there picks the
+// class when slot 0's has none (mimic_slot_verb), and abilcmd's verb_busy flag says busy (LoK LINK_OTHER: Link's frame)
+#ifndef MIMIC_HOLD_DEFAULT
+#define MIMIC_HOLD_DEFAULT 1   // (s328 holdfix: ON after the lab PASS, sb/s328/holdfix runs h1 + h2: "mimic: on other (verb 44 Carry)"; 0 = slot 0 only, as before)
+#endif
+static int g_mimic_hold = MIMIC_HOLD_DEFAULT, g_mimic_verb1 = -1;
 // (s324 mickey2) a guest body's own rig (sora_totk_mickey.h mk_rig_pick: Mickey's, LoK sora.c RIG_CUR + rag_retarget's ysc) for the class
 // wanted; NULL, or a NULL return = Sora's g_mrig with ysc 1, exactly as before
 static RagRig *(*g_mimic_rig_pick)(int cls, float *ysc);
@@ -227,6 +260,19 @@ static void mimic_init(void) {
     const char *e;
     g_mimic = MIMIC_DEFAULT;
     if ((e = sora_totk_cfg("TOTK_SORA_MIMIC")) && *e) g_mimic = *e != '0';
+    if ((e = sora_totk_cfg("TOTK_SORA_MIMIC_HOLD")) && *e) g_mimic_hold = *e != '0';   // (s328 holdfix)
+    // (s328 savepic2, review328b L5) only the ability command's slot-1 read feeds the hold (sora_totk_abilcmd.h
+    // abilcmd_pre sets g_mimic_verb1); with it off g_mimic_verb1 stays -1: no mimic, Link never busy. Said here, no change.
+#ifdef SORA_TOTK_NO_CAMP
+    const char *fed = " BUT it does nothing in this driver: no ability command (SORA_TOTK_NO_CAMP), the only reader of slot 1";
+#else
+    const char *ac = sora_totk_cfg("TOTK_SORA_ABILCMD");
+    const char *fed = ac && *ac == '0' ? " BUT it does nothing: TOTK_SORA_ABILCMD=0 (the ability command is the only reader of slot 1)"
+                                       : " (fed by the ability command's slot-1 read: an \"abilcmd: off\" line below = it does nothing)";
+#endif
+    LOG("mimic: TotK's hold in AS slot 1 (verbs 42-46, PreLift .. Throw) %s (TOTK_SORA_MIMIC_HOLD, default %d)%s%s", g_mimic_hold
+        ? "ON: class other (Link's pose) + Link busy, as LoK's holdinv" : "OFF: slot 0's verb only, as before", MIMIC_HOLD_DEFAULT,
+        g_mimic_hold && !g_mimic ? " (the busy part only: the mimic is off)" : "", g_mimic_hold ? fed : "");
     if (!g_mimic) { LOG("mimic off (TOTK_SORA_MIMIC, default %d): climb = the KH2 Fall stand-in, no bone reads", MIMIC_DEFAULT); return; }
     g_mimic_classes = mimic_class_mask("climb,swim,down,ride,power,other,event,dive");
     if ((e = sora_totk_cfg("TOTK_SORA_MIMIC_CLASSES")) && *e) g_mimic_classes = mimic_class_mask(e);
@@ -237,6 +283,9 @@ static void mimic_init(void) {
     if ((e = sora_totk_cfg("TOTK_SORA_MIMIC_OUT")) && *e) g_mimic_out = (float)atof(e);
     if ((e = sora_totk_cfg("TOTK_SORA_MIMIC_OFS")) && *e) g_mimic_ofs = (float)atof(e);
     if ((e = sora_totk_cfg("TOTK_SORA_MIMIC_ABIL")) && *e) g_mimic_abil = *e != '0';
+    if ((e = sora_totk_cfg("TOTK_SORA_MIMIC_DOWNKB")) && *e) g_mimic_downkb = *e != '0';   // (s328 fix328e L2)
+    LOG("mimic: Link's knockdown (class down) %s (TOTK_SORA_MIMIC_DOWNKB, default %d)", g_mimic_downkb
+        ? "keeps the Keyblade in Sora's hand and on the wire, as LoK's ragdoll" : "hides the Keyblade, as every other class (before s328)", MIMIC_DOWNKB_DEFAULT);
     const char *why = "";
     e = sora_totk_cfg("TOTK_SORA_RAGMAP");
     const char *path = e && *e ? e : "D:/SoraBotW/data/ragmap/sora.bin";
@@ -308,6 +357,9 @@ static bool mimic_retarget(const float feet[3], float face, bool start, int cls)
     }
     mimic_link_model(g_mlb, g_mjidx, feet, face, KH_SCALE, ofs, L, g_mjidx[LINK_J_HEAD], hu, hl);
     mimic_fill_missing(L, g_mjidx);
+#ifdef MIMIC_NET_CAP
+    MIMIC_NET_CAP(L, hu, hl, idle->slot);   // (s324 tcoop02, co-op driver only: LoK g_rcap, the SNAP's bone block; sora_totk_netfx.h)
+#endif
     if (start) {   // TotK's Head axes vs BotW's (x up along the neck, z = Link's left): the head turn only when they agree
         float nk[3] = {L[LINK_J_HEAD][0] - L[LINK_J_NECK][0], L[LINK_J_HEAD][1] - L[LINK_J_NECK][1], L[LINK_J_HEAD][2] - L[LINK_J_NECK][2]};
         float lf[3] = {L[LINK_J_ARM_1_L][0] - L[LINK_J_ARM_1_R][0], L[LINK_J_ARM_1_L][1] - L[LINK_J_ARM_1_R][1], L[LINK_J_ARM_1_L][2] - L[LINK_J_ARM_1_R][2]};
@@ -319,8 +371,10 @@ static bool mimic_retarget(const float feet[3], float face, bool start, int cls)
             LOG("mimic: Link's Head axes: x . neck->head %.2f, z . his left %.2f -> head turn %s", du, dl, MI.head_on ? "on (BotW's axes)" : "OFF (the neck carries the head)");
     }
     rgc_retarget(rg, (const float (*)[3])L, hu, hl, g_mpose, nb, form, ysc, MI.head_on, &MI.err, &MI.turn);   // (LoK rag_retarget_core, form: the blade on 86; s324 mickey2: a guest's rig + ysc)
-    mimic_keyblade_hide(g_mpose, rg);
-    if (form) mimic_keyblade2_hide(g_mpose, SORA_RAG_BONES, nb);   // (LoK keyblade2_hide)
+    if (!mimic_kb_kept(cls, g_mimic_downkb, g_mimic_wpn_busy)) {   // (s328 fix328e L2: a knockdown = LoK's ragdoll keeps both blades; else LoK's puppet)
+        mimic_keyblade_hide(g_mpose, rg);
+        if (form) mimic_keyblade2_hide(g_mpose, SORA_RAG_BONES, nb);   // (LoK keyblade2_hide)
+    }
     return true;
 }
 
@@ -349,6 +403,7 @@ static void mimic_rest(void) {
 // LoK's get-up blend from the last mimic pose runs through pose_draw (g_glast, g_gblend).
 static bool mimic_tick(int verb, unsigned wf, float kh, const float feet[3]) {
     if (g_mimic <= 0) return false;
+    verb = mimic_slot_verb(verb, g_mimic_verb1, g_mimic_hold > 0);   // (s328 holdfix: TotK's hold in slot 1; key off = verb as before)
     bool blow;
     int want = mimic_want(verb, wf, &blow);
     float face = S.face;

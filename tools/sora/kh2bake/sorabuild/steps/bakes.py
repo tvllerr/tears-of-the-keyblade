@@ -6,6 +6,7 @@ Merge order (strict, each merge appends slots to the previous result): base bake
 Sora also gets the chest bake (chestkh2: KH2's chest-open motions, slots 1600 / 1604) after s149.
 """
 import os
+import re
 import shutil
 import sys
 import time
@@ -80,8 +81,48 @@ def alts(ctx):
                 pth = os.path.join(OURS_KB, val[5:])
                 if not pth.lower().endswith(".skkb") or not os.path.isfile(pth) or not os.path.isfile(pth[:-5] + ".png"):
                     raise SystemExit("sorabuild: %s names %s, which is missing in %s (or its .png)" % (f, val, OURS_KB))
+            elif val.startswith("kh2cut:"):
+                _kh2cut_check(ctx, f, val)
         r[k] = lst
     return r
+
+
+# (s324 buster) an entry "<id>=kh2cut:<obj>:<root bone>:<axes>:<scale|auto>" = a weapon CUT out of a KH2 body model by sorabake
+# (CutKb: Cloud's Buster Sword inside N_HB550_BTL) from the player's KH2 at bake time: names + numbers only in the list, no KH2 data.
+KH2CUT_RE = re.compile(r"kh2cut:([A-Z0-9_]+):(\d+):((?:[+-]?[xyz]){3}):(auto|\d+(?:\.\d+)?)$")
+KH2CUT_PARTS = ("kh2_sixth", "kh2_first", "kh2_fifth", "kh2_fourth", "kh2_third", "kh2_second")   # sorabake KbCutObj's order
+
+
+def _kh2cut_check(ctx, f, val):
+    m = KH2CUT_RE.match(val)
+    if not m:
+        raise SystemExit("sorabuild: %s: %r is not kh2cut:<OBJ>:<root bone>:<axes like -x-z-y>:<scale|auto>" % (f, val))
+    if not any(os.path.isfile(os.path.join(ctx.kh2, p, "original", "obj", m.group(1) + ".mdlx")) for p in KH2CUT_PARTS):
+        raise SystemExit("sorabuild: %s: %s.mdlx (for %s) is not in the KH2 extract %s" % (f, m.group(1), val, ctx.kh2))
+
+
+def kh2cuts():
+    """(s324 buster) {alt id: kh2cut spec} of alt_main.txt (the Equipment picture is drawn from the main hand's entry)"""
+    with open(os.path.join(OURS_KB, "alt_main.txt"), encoding="utf-8") as fh:
+        return {int(a): v for a, _, v in (it.partition("=") for it in fh.read().strip().split(",")) if v.startswith("kh2cut:")}
+
+
+def kbcut_pic_path(ctx, aid):
+    return ctx.workp("kbcut/alt%d_pic.png" % aid)
+
+
+def _kbcut_pics(ctx):
+    """(s324 buster) the Equipment picture of every kh2cut Keyblade (sorabake kbpic, the player's KH2) -> work/kbcut/alt<id>_pic.png,
+    read by hud_itempic (tools/sorabuild/hud/py/itempic_bake.py, PICS entry 'kh2cut:<id>')."""
+    cuts = kh2cuts()
+    for aid, spec in sorted(cuts.items()):
+        _kh2cut_check(ctx, "alt_main.txt", spec)
+        out = kbcut_pic_path(ctx, aid)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        ctx.run([exe(ctx, "sorabake"), "kbpic", spec, out + ".tmp.png"], cwd=os.path.dirname(out), env=kenv(ctx))
+        ctx.need(out + ".tmp.png")
+        ctx.commit(out + ".tmp.png", out)
+    open(ctx.workp("kbcut/pics.txt"), "w", newline="\n").write("".join("%d %s\n" % kv for kv in sorted(cuts.items())))
 
 
 def wd(ctx, name):
@@ -553,6 +594,7 @@ STEPS = [
     Step("cs_build", _cs_build, work_outputs=["cs/%s/%s%s" % (t, t, sb.EXE) for t in
                                              ("sorabake", "partybake", "gobake", "skatebake")]),
     Step("sora_model", _sora_model, outputs=["sora_model.bin"], deps=["cs_build"]),
+    Step("kbcut_pics", _kbcut_pics, work_outputs=["kbcut/pics.txt"], deps=["cs_build"]),   # (s324 buster: kh2cut Equipment pictures)
     Step("kh2mot", _kh2mot, work_outputs=["kh2mot_mode.txt"]),
     Step("sora_base", _sora_base, work_outputs=["bakes/sora_base/motion.bin", "bakes/sora_base/pose.bin"], deps=["cs_build", "kh2mot"]),
     Step("sora_hits", _sora_hits, outputs=["sora_hits.bin"], deps=["cs_build", "kh2mot"]),

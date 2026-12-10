@@ -31,7 +31,12 @@
 //   The flash: Tears' exe has no sora_fx_orient and no sora_draw_grip_world (runtime/sora_fx_win.c: "left out for now"),
 //   so this is LoK's path for an exe without them: kbdfx_blade_mid's bones branch (the grip bone of the pose playing,
 //   sora_draw_slot_pose) and the flash turned with his facing only (LoK logs "NEEDS EXE RELINK" there; here once:
-//   "turn: facing only"). LoK's live tuning knobs (kbdfxbone / fwd / up / side / orient / dir / len) stay at their
+//   "turn: facing only"). (s324 t013c) TOTK_SORA_KBDFX_ORIENT=0|1 (default KBDFX_ORIENT_DEFAULT 1 since s328, was 0, LoK g_kbdfx_orient = 1;
+//   OFF until its live check): 1 = LoK's turn along the drawn blade (kbdfx_from_grip, sora.c:7121-7146): the grip bone's
+//   +Y axis as drawn (here from the same pose the flash's place comes from, sora_draw_slot_pose, turned by the draw's
+//   face = LoK's sora_draw_grip_world column 1), the element's model +x along it, handed to the exe's sora_fx_orient
+//   (runtime/sora_fx_win.c, s324 t013c port) at the spawn and at every move; an exe without sora_fx_orient = facing only.
+//   0 = exactly the flash before (no sora_fx_orient call). LoK's live tuning knobs (kbdfxbone / fwd / up / side / orient / dir / len) stay at their
 //   defaults (-3, 0, 0, 0, 1, 1, 100): no live file in Tears.
 //
 // Settings (sora_totk_cfg: env, else totk.ini without "TOTK_"; LoK's live keys as env read at start):
@@ -45,6 +50,7 @@
 //
 // Host test: tools/sora/driver/kbtog_test.c (SORA_KBTOG_HOST: the pure part only, no game calls).
 #pragma once
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -56,6 +62,9 @@
 #endif
 #define PAD_L3 (1ull << 4)  // HidNpadButton L-stick click (runtime/sora_input.h), LoK BTN_L3 (Switch LSTICK)
 #define KBDFX_LEFT 90       // (LoK g_kbdfx_left = 90: the flash follows the blade this many updates at most)
+#ifndef KBDFX_ORIENT_DEFAULT
+#define KBDFX_ORIENT_DEFAULT 1  // (s328: ON = LoK, the user verified it in his s327 play-test; s324 t013c had it OFF until its live check)
+#endif
 
 // ---- the pure rules (no game: kbtog_test.c)
 typedef struct {
@@ -90,6 +99,28 @@ static void kbg_rest(KbTog *k) { k->blocked = k->press_mine = false; }
 static bool kbg_hidden(int slot, bool have_mot, bool reaction, bool drawn) {
     return have_mot && (slot & 3) == 2 && !reaction && !drawn;
 }
+// (s324 t013c) LoK kbdfx_from_grip's turn (sora.c:7121-7146, kbdfxdir 1, kbdfxlen 100): row1 = the grip bone's +Y row
+// of the pose (model space, the bake's rows), dface = the draw's face (it turns the body), face = the flash's yaw (S.face,
+// fx_move's). The world axis w = RotY(dface) row1 (= LoK's grip column 1), back into the flash's model space (its yaw
+// undone), = model +x; y = world up made square to it (his forward when the blade is near vertical); z = x cross y.
+// rot = 3 rows (column 0 = x, 1 = y, 2 = z), sora_fx_orient's. false = no turn (a zero axis).
+static bool kbg_orient_rot(const float row1[3], float dface, float face, float rot[9]) {
+    float ds = sinf(dface), dc = cosf(dface);
+    float w[3] = {dc * row1[0] + ds * row1[2], row1[1], -ds * row1[0] + dc * row1[2]};
+    float l = sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    if (l < 1e-4f) return false;
+    float sn = sinf(face), c = cosf(face);
+    float x[3] = {(c * w[0] - sn * w[2]) / l, w[1] / l, (sn * w[0] + c * w[2]) / l};  // (world -> model: the fx's own yaw undone)
+    float ref[3] = {0, 1, 0};
+    if (fabsf(x[1]) > 0.9f) ref[1] = 0, ref[2] = 1;
+    float dt = ref[0] * x[0] + ref[1] * x[1] + ref[2] * x[2], y[3] = {ref[0] - dt * x[0], ref[1] - dt * x[1], ref[2] - dt * x[2]};
+    float yl = sqrtf(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]);
+    if (yl < 1e-4f) return false;
+    y[0] /= yl, y[1] /= yl, y[2] /= yl;
+    float z[3] = {x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+    for (int r = 0; r < 3; r++) rot[r * 3 + 0] = x[r], rot[r * 3 + 1] = y[r], rot[r * 3 + 2] = z[r];
+    return true;
+}
 // LoK kbdfx_tick's edge: *last = the last hidden state while Sora drove (-1 = none: Link's states reset it).
 // Returns 0 = no flash, 1 = draw flash, 2 = sheathe flash.
 static int kbg_flash_edge(int *last, bool hidden, bool drives, int mode) {
@@ -114,7 +145,11 @@ static struct {
     void (*move)(int, const float *, float);
     uint32_t (*serial)(int);
     void (*test_press)(uint64_t, int);
+    void (*orient)(int, const float *);   // (s324 t013c) the exe's sora_fx_orient (NULL = an older exe: facing only)
 } KGX;
+static int g_kbdfx_orient = KBDFX_ORIENT_DEFAULT;
+static float g_kbdfx_rot[9];
+static bool g_kbdfx_rot_ok;
 static double g_kbtg_test[8];
 static int g_kbtg_ntest;
 
@@ -138,6 +173,12 @@ static void kbtog_init(void) {
     KGX.move = (void (*)(int, const float *, float))(void *)GetProcAddress(exe, "sora_fx_move");
     KGX.serial = (uint32_t (*)(int))(void *)GetProcAddress(exe, "sora_fx_serial");
     KGX.test_press = (void (*)(uint64_t, int))(void *)GetProcAddress(exe, "sora_totk_test_press");
+    KGX.orient = (void (*)(int, const float *))(void *)GetProcAddress(exe, "sora_fx_orient");
+    if ((e = sora_totk_cfg("TOTK_SORA_KBDFX_ORIENT")) && *e) g_kbdfx_orient = *e != '0';
+    if (g_kbdrawfx)
+        LOG("kbdrawfx turn %d (TOTK_SORA_KBDFX_ORIENT): %s", g_kbdfx_orient, !g_kbdfx_orient ? "his facing only (as before)"
+            : KGX.orient ? "along the drawn blade (grip +Y, Legend of Kairi's kbdfx_from_grip)"
+                         : "this exe has no sora_fx_orient (NEEDS EXE RELINK): his facing only");
     if (g_kbt_on && !g_combo_on) LOG("kbtoggle on but the combo is off: L3 stays TotK's (the block runs in the combo)");
     else if (g_kbt_on) LOG("kbtoggle on: L3 draws / puts away the Keyblade (L3 never reaches TotK while Sora drives)");
     else LOG("kbtoggle off: L3 is TotK's (TOTK_SORA_KB_TOGGLE=1 = LoK's Keyblade toggle)");
@@ -199,6 +240,8 @@ static bool kbdfx_grip(const float feet[3], float out[3], float *h_cm) {
     if (!S.mot || g_fm_mots || nb <= SORA_RAG_SORA_BONES || nb > POSE_BUF_BONES || !sora_draw_slot_pose(S.mot->slot, S.clock, g_kbdfx_pose)) return false;
     const float *q = g_kbdfx_pose + SORA_RAG_SORA_BONES * 12 + 9;
     float face = S.face + rootyaw_at(S.clock), s = sinf(face), c = cosf(face);   // (s323 wall: LoK kbdfx_blade_mid's rootyaw)
+    // (s324 t013c) LoK kbdfx_from_grip's turn, from the same grip bone (row 1 = its +Y); key off = not computed
+    g_kbdfx_rot_ok = g_kbdfx_orient && KGX.orient && kbg_orient_rot(g_kbdfx_pose + SORA_RAG_SORA_BONES * 12 + 3, face, S.face, g_kbdfx_rot);
     out[0] = feet[0] + (c * q[0] + s * q[2]) * KH_SCALE, out[1] = feet[1] + q[1] * KH_SCALE, out[2] = feet[2] + (-s * q[0] + c * q[2]) * KH_SCALE;
     if (h_cm) *h_cm = q[1];
     return true;
@@ -208,14 +251,24 @@ static void kbtog_fx(bool hidden, bool drives, const float feet[3]) {
     float m[3], h = 0;
     if (g_kbdfx_h >= 0) {
         if (g_kbdfx_left-- > 0 && KGX.alive && KGX.alive(g_kbdfx_h) && (!KGX.serial || KGX.serial(g_kbdfx_h) == g_kbdfx_serial)) {
-            if (KGX.move && kbdfx_grip(feet, m, NULL)) KGX.move(g_kbdfx_h, m, S.face);
+            if (KGX.move && kbdfx_grip(feet, m, NULL)) {
+                KGX.move(g_kbdfx_h, m, S.face);
+                if (g_kbdfx_orient && KGX.orient) KGX.orient(g_kbdfx_h, g_kbdfx_rot_ok ? g_kbdfx_rot : NULL);   // (LoK kbdfx_orient)
+            }
         } else g_kbdfx_h = -1;
     }
     int f = kbg_flash_edge(&g_kbdfx_last, hidden, drives, g_kbdrawfx);
     if (!f || !kbdfx_grip(feet, m, &h)) return;
     g_kbdfx_h = sora_fx_event("keyblade_appear", m, S.face, KH_SCALE), g_kbdfx_left = KBDFX_LEFT;
     g_kbdfx_serial = g_kbdfx_h >= 0 && KGX.serial ? KGX.serial(g_kbdfx_h) : 0;
-    LOG("kbdrawfx: %s flash (handle %d, slot %d, %.0f cm above his feet; anchor -3 the grip; turn: facing only, this exe has no sora_fx_orient)%s",
-        f == 1 ? "draw" : "sheathe", g_kbdfx_h, S.mot ? S.mot->slot : -1, h, g_kbdfx_h < 0 ? " (fx.bin without keyblade_appear?)" : "");
+    if (g_kbdfx_orient && KGX.orient && g_kbdfx_h >= 0) KGX.orient(g_kbdfx_h, g_kbdfx_rot_ok ? g_kbdfx_rot : NULL);   // (s324 t013c, LoK kbdfx_orient)
+    if (g_kbdfx_orient)   // (s324 t013c) LoK's words for the turn
+        LOG("kbdrawfx: %s flash (handle %d, slot %d, %.0f cm above his feet; anchor -3 the grip; turn %s: model +x %+.2f %+.2f %+.2f)%s",
+            f == 1 ? "draw" : "sheathe", g_kbdfx_h, S.mot ? S.mot->slot : -1, h,
+            !KGX.orient ? "facing only (this exe has no sora_fx_orient)" : !g_kbdfx_rot_ok ? "none (no blade)" : "along the drawn blade (grip -Y)",
+            g_kbdfx_rot[0], g_kbdfx_rot[3], g_kbdfx_rot[6], g_kbdfx_h < 0 ? " (fx.bin without keyblade_appear?)" : "");
+    else
+        LOG("kbdrawfx: %s flash (handle %d, slot %d, %.0f cm above his feet; anchor -3 the grip; turn: facing only, this exe has no sora_fx_orient)%s",
+            f == 1 ? "draw" : "sheathe", g_kbdfx_h, S.mot ? S.mot->slot : -1, h, g_kbdfx_h < 0 ? " (fx.bin without keyblade_appear?)" : "");
 }
 #endif  // SORA_KBTOG_HOST

@@ -1,0 +1,9 @@
+# (s328 fxpack) per-kind effect packs (steps/heartless.py fxpack_hl_<kind>; OPT-IN config "hlpacks" with "heartless", off in today's
+# builds): each Heartless / boss kind's KH2 effects in its own 'SKFX' v1 file next to fx.bin (heartlessfx.py --pack). With hlpacks on,
+# fx/fx.bin has no hl_* rows (its sha256 changes too). Manifest entries: from a real build with hlpacks on (optin.py entries, once the
+# key is registered in optin.py OPTIN + melty-setup OPTIN_KEYS): the main session's call, as heartless/targets.txt.
+fx/fx_hl_shadow.bin heartless
+fx/fx_hl_soldier.bin heartless
+fx/fx_hl_lbody.bin heartless
+fx/fx_hl_dthorn.bin heartless
+fx/fx_hl_seph.bin heartless

@@ -429,8 +429,31 @@ int quicksave_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int
 
 static void guest_locked(Cpu *c);
 
+// (s328 savepic4, TESTS ONLY) TOTK_QUICKSAVE_PROBE=1: every 10 s of play, the AutoSaveMgr's wait (+0x150, the
+// seconds autosaves are held back for) and its request flags byte, so a test knows when a natural autosave (a shrine
+// door, a region) may come. Reads only; unset = nothing is called.
+static void probe_wait(Cpu *c) {
+    static int on = -1;
+    static uint64_t next;
+    if (on < 0) on = cfg_get("TOTK_QUICKSAVE_PROBE") && *cfg_get("TOTK_QUICKSAVE_PROBE") == '1';
+    if (!on || frame_step_world_us() < 0) return;
+    uint64_t now = plat_now_ms();
+    if (now < next || !plat_mutex_trylock(&qs_lock)) return;
+    next = now + 10000;
+    uint64_t mgr = autosave_mgr(c);
+    if (mgr) {
+        float timer;
+        memcpy(&timer, (const void *)(uintptr_t)(mgr + 0x150), 4);
+        uint64_t flags = LD64(mgr + REQ_FLAGS) + 5;
+        rt_log("quicksave probe: autosave wait %.1f s, request byte %#x, world %.1f s", timer,
+               readable(flags, 1) ? LD8(flags) : 0xffu, frame_step_world_us() / 1e6);
+    }
+    plat_mutex_unlock(&qs_lock);
+}
+
 // Once per game pad read (ov_input.c), with the reading thread's Cpu: quick save
 void quicksave_guest(Cpu *c) {
+    probe_wait(c);
     if (!saving && __atomic_load_n(&g_request, __ATOMIC_RELAXED) != REQ_SAVE) return;   // a plain read when idle
     if (!plat_mutex_trylock(&qs_lock)) return;
     guest_locked(c);

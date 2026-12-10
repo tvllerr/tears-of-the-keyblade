@@ -32,6 +32,13 @@ static struct {
     totk_hit_jobs_fn jobs;
     int said_off;
     unsigned sent, direct;
+    // (s327 flinchclass, TEST AID only, never for players) TOTK_SORA_TEST_HITCLASS="<type>:<intensity>[:<attrs>],...": each
+    // landed hit takes the next row in turn (type / intensity replace the picked ones; attrs = info +0x68 DamageAttributes
+    // bits, e.g. 0x2000 Stealth, 0x1000 Critical, 0x800 HeadshotPossible, through sora_totk_hit2). Unset = exactly as before.
+    int tc_n, tc_i;
+    int tc_type[8], tc_in[8];
+    uint64_t tc_attrs[8];
+    int (*hit2)(uint64_t, uint32_t, int, int, int, uint64_t, uint32_t, const float *, const float *);
 } g_flinch = {.on = -1};
 
 static void flinch_init(void) {
@@ -45,6 +52,19 @@ static void flinch_init(void) {
     if (g_flinch.on)
         LOG("flinch: ON (TOTK_SORA_FLINCH default): hits go through the game's damage path (exe %s)",
             g_flinch.hit && g_flinch.jobs ? "has sora_totk_hit" : "has NO sora_totk_hit: direct life writes instead");
+    if ((e = sora_totk_cfg("TOTK_SORA_TEST_HITCLASS")) && *e) {   // (s327 flinchclass TEST AID)
+        for (const char *q = e; *q && g_flinch.tc_n < 8;) {
+            int t = 0, in = 0;
+            unsigned long long a = 0;
+            if (sscanf(q, "%d:%d:%llx", &t, &in, &a) < 2) break;
+            g_flinch.tc_type[g_flinch.tc_n] = t, g_flinch.tc_in[g_flinch.tc_n] = in, g_flinch.tc_attrs[g_flinch.tc_n++] = a;
+            const char *c = strchr(q, ',');
+            if (!c) break;
+            q = c + 1;
+        }
+        g_flinch.hit2 = (int (*)(uint64_t, uint32_t, int, int, int, uint64_t, uint32_t, const float *, const float *))(void *)GetProcAddress(exe, "sora_totk_hit2");
+        LOG("flinch: TEST AID TOTK_SORA_TEST_HITCLASS: %d row(s) in turn per hit (sora_totk_hit2 %s)", g_flinch.tc_n, g_flinch.hit2 ? "found" : "MISSING: attrs dropped");
+    }
 }
 
 // The damage of one landed hit. Returns the enemy's life after it (expected, for the flinch route), or < 0 when the
@@ -69,7 +89,13 @@ static int totk_flinch_damage(const SoraTotkEnemy *e, int dmg, float hx, float h
     int type = 2, intensity = kind ? 3 : 1;
     if (hr_on()) hr_pick(e, kind, &type, &intensity);   // (s322 hitreact; off = the two lines above exactly)
     float d = sqrtf(hx * hx + hz * hz), dir[3] = {d > 1e-4f ? hx / d : 0, 0, d > 1e-4f ? hz / d : 0};
-    if (!g_flinch.hit(e->actor, e->id, dmg, type, intensity, e->pos, dir)) return -1;
+    uint64_t attrs = 0;
+    if (g_flinch.tc_n) {   // (s327 flinchclass TEST AID; unset = the call below exactly)
+        int k = g_flinch.tc_i++ % g_flinch.tc_n;
+        type = g_flinch.tc_type[k], intensity = g_flinch.tc_in[k], attrs = g_flinch.hit2 ? g_flinch.tc_attrs[k] : 0;
+        LOG("flinch: TEST AID hit class row %d on %s id %u: type %d intensity %d attrs %#llx", k, e->name, e->id, type, intensity, (unsigned long long)attrs);
+    }
+    if (!(attrs ? g_flinch.hit2(e->actor, e->id, dmg, type, intensity, attrs, 0, e->pos, dir) : g_flinch.hit(e->actor, e->id, dmg, type, intensity, e->pos, dir))) return -1;
     g_flinch.sent++;
     me_after_hit(e, elem);   // (s322 magicelem: Blizzard's freeze / Thunder's shock once this hit has landed; key off = returns)
     int after = e->life - dmg;

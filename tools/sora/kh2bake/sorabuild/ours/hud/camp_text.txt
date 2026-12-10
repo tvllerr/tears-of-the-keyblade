@@ -169,6 +169,8 @@
 455 lit "A Keyblade that blooms with a rare flower of Hyrule."   # Silent Princess desc (ours)
 456 lit "Calamity's Gaze"   # (s247 kb) the user's own Keyblade, KB_TAB row 28
 457 lit "A Keyblade that stares back with the Calamity's eye."   # Calamity's Gaze desc (ours)
+458 lit "Buster Sword"   # (s324 buster) Cloud's sword as a Keyblade, KB_TAB row 29 (kb_text_key: 450 + 2 * (28 - 24)); not KH2 text
+459 lit "Cloud's huge, bandaged sword, wielded as a Keyblade."   # Buster Sword desc (ours)
 
 # (s91 b5-abil) appended Abilities rows: key 500 + 2*(AB_TAB index - 25) name, +1 description (03system item names)
 500 id 0x066c    # ability 82 name

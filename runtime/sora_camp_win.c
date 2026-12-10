@@ -29,6 +29,7 @@
 #include "platform/platform.h"
 #include "vk.h"
 #include "sora_hud_quads.h"
+#include "sora_mm_tk.h"   // (s332 tminimap) the friends' minimap dots
 #include "sora_hud.h"   // (s320 abilcmd) sora_hud_menu_text / sora_hud_menu_xform
 #include "sora_camp_vs_spv.h"
 #include "sora_camp_fs_spv.h"
@@ -68,6 +69,24 @@ static struct SoraTkQuad g_nin[NQ_MAX];
 static int g_nn;
 static uint64_t g_nat;
 static volatile int32_t g_nfresh;
+// (s324 tcoop01, LoK sora_hud.c sora_hud_label_slot) the co-op friends' name plates (sora_hud_quads.h): per slot its quads
+// around 0, 0 + the anchor's world point, projected at the present; same stale rule. No caller = nothing here runs.
+#define LB_SLOTS 4
+#define LB_MAX 64
+static struct SoraTkQuad g_lb_in[LB_SLOTS][LB_MAX];
+static int g_lb_n[LB_SLOTS];
+static float g_lb_w[LB_SLOTS][3];
+static uint64_t g_lb_at[LB_SLOTS];
+static volatile int32_t g_lfresh;
+// (s332 tminimap, LoK sora_hud.c sora_hud_minimap, co-op plan row J4) the friends' dots on TotK's minimap (runtime/sora_mm_tk.h):
+// up to 4, offsets in metres already turned by the DLL; the same stale rule; hidden under the KH2 menu (the plates' rule).
+// No caller = nothing here runs (the DLL looks the export up by name; its keys 0 never call it).
+static struct SoraTkMapDot g_md_in[TMM_DOTS];
+static int g_md_n;
+static uint64_t g_md_at;
+static volatile int32_t g_mfresh;
+static float g_md_ppm;   // TOTK_SORA_MM_PPM (test only, cfg_once): px per metre at 1440p, 0 = TMM_PPM
+int sora_draw_project(const float w[3], const int to[4], float *x, float *y);   // (runtime/sora_draw.h, render thread)
 
 static void cfg_once(void) {
     if (g_cfg_done) return;
@@ -76,6 +95,7 @@ static void cfg_once(void) {
     if ((e = cfg_get("TOTK_SORA_QUADS_STALE")) && *e && atoi(e) > 0) g_stale = atoi(e);
     g_test = (e = cfg_get("TOTK_SORA_QUADTEST")) && *e && strcmp(e, "0");
     g_logall = (e = cfg_get("TOTK_SORA_CAMP_LOG")) && *e && strcmp(e, "0");
+    if ((e = cfg_get("TOTK_SORA_MM_PPM")) && *e && atof(e) > 0) g_md_ppm = (float)atof(e), LOG("[sora-camp] minimap dots: %.3f px per metre at 1440p (TOTK_SORA_MM_PPM, test only)\n", (double)g_md_ppm);
     if (g_test || g_stale != 3) LOG("[sora-camp] quads hide after %d presents without a call%s\n", g_stale, g_test ? "; TEST set on (TOTK_SORA_QUADTEST)" : "");
 }
 
@@ -116,6 +136,26 @@ SORA_HUD_API void sora_hud_notice(const struct SoraTkQuad *q, int n) {
     plat_mutex_lock(&g_lock);
     if (n) memcpy(g_nin, q, sizeof g_nin[0] * (size_t)n);
     g_nn = n, g_nat = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
+    plat_mutex_unlock(&g_lock);
+}
+
+SORA_HUD_API void sora_hud_label_slot(int slot, const float world[3], const struct SoraTkQuad *q, int n) {
+    if (slot < 0 || slot >= LB_SLOTS) return;
+    if (!q || !world || n < 0) n = 0;
+    if (n > LB_MAX) n = LB_MAX;
+    plat_mutex_lock(&g_lock);
+    if (n) memcpy(g_lb_in[slot], q, sizeof g_lb_in[slot][0] * (size_t)n), memcpy(g_lb_w[slot], world, sizeof g_lb_w[slot]);
+    g_lb_n[slot] = n, g_lb_at[slot] = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
+    plat_mutex_unlock(&g_lock);
+}
+SORA_HUD_API void sora_hud_label(const float world[3], const struct SoraTkQuad *q, int n) { sora_hud_label_slot(0, world, q, n); }
+
+SORA_HUD_API void sora_hud_minimap(const struct SoraTkMapDot *d, int n) {
+    if (!d || n < 0) n = 0;
+    if (n > TMM_DOTS) n = TMM_DOTS;
+    plat_mutex_lock(&g_lock);
+    if (n) memcpy(g_md_in, d, sizeof g_md_in[0] * (size_t)n);
+    g_md_n = n, g_md_at = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
     plat_mutex_unlock(&g_lock);
 }
 
@@ -256,13 +296,18 @@ int sora_camp_want(void) {
     int tfresh = g_tn > 0 && now - g_tat <= (uint64_t)g_stale;   // (s320 abilcmd: the menu's text, HUD stays)
     tfresh |= g_rn > 0 && now - g_rat <= (uint64_t)g_stale;       // (s320 world: the RC slot's name, the same way)
     int nfresh = g_nn > 0 && now - g_nat <= (uint64_t)g_stale;    // (s323 screens: the notice, LoK kairi-diag)
+    int lfresh = 0;                                                // (s324 tcoop01: a friend's name plate)
+    for (int k = 0; k < LB_SLOTS; k++) lfresh |= g_lb_n[k] > 0 && now - g_lb_at[k] <= (uint64_t)g_stale;
+    int mfresh = g_md_n > 0 && now - g_md_at <= (uint64_t)g_stale;   // (s332 tminimap: the friends' minimap dots)
     plat_mutex_unlock(&g_lock);
-    if ((fresh || tfresh || nfresh) && !__atomic_load_n(&g_cp_state, __ATOMIC_ACQUIRE)) art_load();   // (first quads: read the two files)
-    if (__atomic_load_n(&g_cp_state, __ATOMIC_ACQUIRE) != 1) fresh = tfresh = nfresh = 0;
+    if ((fresh || tfresh || nfresh || lfresh || mfresh) && !__atomic_load_n(&g_cp_state, __ATOMIC_ACQUIRE)) art_load();   // (first quads: read the two files)
+    if (__atomic_load_n(&g_cp_state, __ATOMIC_ACQUIRE) != 1) fresh = tfresh = nfresh = lfresh = mfresh = 0;
     __atomic_store_n(&g_fresh, fresh, __ATOMIC_RELAXED);
     __atomic_store_n(&g_tfresh, tfresh && !fresh, __ATOMIC_RELAXED);   // (a menu that owns the screen hides the HUD: no text)
     __atomic_store_n(&g_nfresh, nfresh, __ATOMIC_RELAXED);
-    return fresh || tfresh || nfresh;
+    __atomic_store_n(&g_lfresh, lfresh && !fresh, __ATOMIC_RELAXED);   // (s324 tcoop01: no plates under the menu, LoK)
+    __atomic_store_n(&g_mfresh, mfresh && !fresh, __ATOMIC_RELAXED);   // (s332 tminimap: no dots under the menu, the plates' rule)
+    return fresh || tfresh || nfresh || lfresh || mfresh;
 }
 
 // ------------------------------------------------------------------ the GPU side
@@ -544,13 +589,59 @@ VkImageView sora_camp_present_vk(VkCommandBuffer cb, unsigned slot, VkImage dst,
         }
     }
     const int nnote = n;   // (s323 screens) the notice's quads from here: plain camp-frame units, drawn last
+    if (__atomic_load_n(&g_mfresh, __ATOMIC_RELAXED) && to[2] > 0 && to[3] > 0) {   // (s332 tminimap: the friends' minimap dots)
+        // LoK sora_hud.c mm_draw: over TotK's minimap, under the notice and the name plates; plain camp units (built in picture
+        // px, converted per axis: round on screen); runtime/sora_mm_tk.h
+        uint64_t now = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
+        struct SoraTkMapDot md[TMM_DOTS];
+        plat_mutex_lock(&g_lock);
+        int m = g_md_n > 0 && now - g_md_at <= (uint64_t)g_stale ? g_md_n : 0;
+        if (m) memcpy(md, g_md_in, sizeof md[0] * (size_t)m);
+        plat_mutex_unlock(&g_lock);
+        TmmGeo geo = {0};
+        int k = m ? tmm_quads(md, m, to, g_md_ppm, g_snap + n, CQ_MAX - n, &geo) : 0;
+        static int said_dots, said_shape;
+        if (k < 0 && !said_shape) said_shape = 1, LOG("[sora-camp] minimap dots: the picture %dx%d is not 16:9: none (TotK's minimap moves with the screen shape)\n", to[2], to[3]);
+        if (k > 0) {
+            n += k;
+            if (!said_dots) said_dots = 1, LOG("[sora-camp] minimap dots shown (%d dots, %d quads; disc centre %.1f %.1f radius %.1f px, %.3f px/m; picture %d,%d %dx%d, sora_hud_minimap)\n",
+                                               m, k, (double)geo.cx, (double)geo.cy, (double)geo.r, (double)geo.ppm, to[0], to[1], to[2], to[3]);
+        }
+    }
+    const int ndots = n;   // (s332 tminimap) the notice after the dots
     if (__atomic_load_n(&g_nfresh, __ATOMIC_RELAXED)) {
         uint64_t now = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
         plat_mutex_lock(&g_lock);
         if (g_nn > 0 && now - g_nat <= (uint64_t)g_stale && n + g_nn <= CQ_MAX) memcpy(g_snap + n, g_nin, sizeof g_snap[0] * (size_t)g_nn), n += g_nn;
         plat_mutex_unlock(&g_lock);
         static int said;
-        if (n > nnote && !said) said = 1, LOG("[sora-camp] notice shown (%d quads, sora_hud_notice)\n", n - nnote);
+        if (n > ndots && !said) said = 1, LOG("[sora-camp] notice shown (%d quads, sora_hud_notice)\n", n - ndots);
+    }
+    if (__atomic_load_n(&g_lfresh, __ATOMIC_RELAXED) && to[2] > 0 && to[3] > 0) {   // (s324 tcoop01: the friends' name plates)
+        // LoK sora_hud.c label_draw + sora_hud_label.h hud_label_origin: the anchor's picture px -> the KH2 frame point the
+        // quads (built around 0, 0) move to; the frame as below (s_y = picture h / 416, s_x = s_y * 416 / 384, x 256 at the centre)
+        const float sy = (float)to[3] / 416.0f, sx = sy * 416.0f / 384.0f, cx = (float)to[0] + (float)to[2] * 0.5f, vy = (float)to[1];
+        uint64_t now = __atomic_load_n(&g_presents, __ATOMIC_RELAXED);
+        static struct SoraTkQuad lb[LB_MAX];
+        for (int k = 0; k < LB_SLOTS; k++) {
+            float w[3];
+            plat_mutex_lock(&g_lock);
+            int m = g_lb_n[k] > 0 && now - g_lb_at[k] <= (uint64_t)g_stale ? g_lb_n[k] : 0;
+            if (m) memcpy(lb, g_lb_in[k], sizeof lb[0] * (size_t)m), memcpy(w, g_lb_w[k], sizeof w);
+            plat_mutex_unlock(&g_lock);
+            float px, py;
+            if (!m || n + m > CQ_MAX || !sora_draw_project(w, to, &px, &py)) continue;   // (behind the camera / no camera: none)
+            const float ox = 256.0f + (px - cx) / sx, oy = (py - vy) / sy;
+            for (int i = 0; i < m; i++) {
+                struct SoraTkQuad *d = &g_snap[n + i];
+                *d = lb[i];
+                d->x += ox, d->y += oy;
+                for (int c = 0; c < 4; c++) d->cx[c] += ox, d->cy[c] += oy;
+            }
+            n += m;
+            static int said;
+            if (!said) said = 1, LOG("[sora-camp] name plate shown (slot %d, %d quads, sora_hud_label_slot)\n", k, m);
+        }
     }
     if (!n || G.failed || !ext.width || !ext.height || to[2] <= 0 || to[3] <= 0 || (!hdr && !dst_view)) {
         __atomic_store_n(&g_shown, 0, __ATOMIC_RELAXED);

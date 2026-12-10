@@ -762,6 +762,7 @@ void vk_exec_pass_begin(VkExec *ex) {
     resolve_rt(ex);
 #ifdef _WIN32
     sora_scene_pass(ex);   // Sora in TotK: the scene depth copied at the bloom chain's first pass (runtime/sora_scene_win.c)
+    sora_savepic_pass(ex);   // Sora in TotK: the save picture (runtime/sora_savepic_win.c)
 #endif
     vk_contact_pass_begin(ex);
     vk_dlaa_pass(ex);   // DLAA runs before the bloom chain's first pass (vk_dlaa.c)

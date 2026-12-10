@@ -14,8 +14,22 @@
 // opens the temples for the rule too. Derived each update, nothing saved.
 // TEST AIDS: TOTK_SORA_SOWN / _SOWNST / _SOWNGN / _SOWNPP = -1 (the rule) | 0 | 1 (Chicken Little / Stitch / Genie / Peter Pan).
 #pragma once
+#ifndef DU_CMD_REFUSED
+#define DU_CMD_REFUSED(what) false   // (s325 tcoop05b: the co-op duel refuses summons, sora_totk_netfx.h; single player: never)
+#endif
+// (s325 tcoop05c) the co-op duel's "Duel" in page 2's slot 2 (LoK s289 duelmenu, sora_duelmenu.h dum_row / dum_slot2 / the slot 2
+// pick; sora_totk_netfx.h -> sora_totk_netduelmenu.h). Single player: never (page 2 exactly as before)
+#ifndef DUM_ROW
+#define DUM_ROW() false
+#endif
+#ifndef DUM_SLOT2
+#define DUM_SLOT2() false
+#endif
+#ifndef DUM_PICK2
+#define DUM_PICK2() false
+#endif
 
-#define SMN_SUB 8   // M.sub of the Summon list (magic 1, abilcmd 2, drive 3, items 4, limit 5)
+#define SMN_SUB 8  // M.sub of the Summon list (magic 1, abilcmd 2, drive 3, items 4, limit 5)
 enum { SMN_L_SUMMON = 44, SMN_L_CHICKEN, SMN_L_FPS, SMN_L_BALLS, SMN_L_FIRECRACKER, SMN_L_END, SMN_L_DISMISS, SMN_L_LIMIT = 23,
        SMN_L_STITCH = 51, SMN_L_OHANA, SMN_L_PETER = 57, SMN_L_GENIE = 58 };
 static struct {
@@ -61,13 +75,13 @@ static int su_charms_(void) {
 static bool su_debug_(void) { return SMN.dbg || FM.fake >= 0; }
 
 static bool smn_summon_ok(void) { return SM.menu && SM.on && smn_owned(); }
-static bool smn_menu_ok(void) { return smn_summon_ok() && !fm_in_form(); }
+static bool smn_menu_ok(void) { return (smn_summon_ok() || DUM_ROW()) && !fm_in_form(); }   // (s325 tcoop05c, LoK s289: "Duel" opens page 2 too)
 static bool smn_page2(void) { return SMN.page2 && smn_menu_ok(); }
 // (job S2, LoK s139 genielim) slot 2 is KH2's Party slot: while Genie is out it is his version menu (cmd 605, exe FUN_1403f3860)
 static bool smn_gl_menu(void) { return g_sml.gl_menu && g_sml.gl_state && g_sml.gl_switch && g_sml.gl_menu(); }
 static int smn_gl_state(void) { return smn_gl_menu() ? g_sml.gl_state() : 5; }
 static bool smn_ac_row(void) { return g_ac_on && g_ac_left && g_mg_items_open; }   // (LoK: the Slate on page 2's slot 2)
-static bool smn_slate_row(void) { return smn_ac_row() || smn_gl_menu(); }
+static bool smn_slate_row(void) { return smn_ac_row() || smn_gl_menu() || DUM_ROW(); }   // (s325 tcoop05c, LoK s289 duelmenu: or "Duel")
 
 // KH2 entry states (FUN_140401d60): Summon greyed while one is out, Drive < Cost 3, a member missing / KO'd, airborne
 static int smn_state(void) {
@@ -90,7 +104,8 @@ static bool smn_toggle(void) {   // d-pad Left on page 1's top page
     SMN.page2 = true;
     if (M.cursor == 2 && !smn_slate_row()) M.cursor = 1;
     MG_SFX("page");
-    LOG("[summon] menu: page 2 (Attack / Summon%s / Limit)", smn_gl_menu() ? " / Genie" : smn_slate_row() ? " / abilities" : "");
+    if (DUM_SLOT2()) LOG("[summon] menu: page 2 (Attack / Summon%s / Duel / Limit)", smn_summon_ok() ? "" : " greyed");   // (s325 tcoop05c: LoK s289 duelmenu)
+    else LOG("[summon] menu: page 2 (Attack / Summon%s / Limit)", smn_gl_menu() ? " / Genie" : smn_slate_row() ? " / abilities" : "");
     return true;
 }
 static bool smn_left(uint64_t *press) {   // magic.h g_mg_left: page 1's Left / Right (LoK sora.c menu_tick's two lines)
@@ -108,6 +123,7 @@ static const char *smn_greyed_why(void) {   // (the log of a greyed Summon row: 
 }
 static void smn_cast_pick(int d) {   // LoK smn_cast CMD_SUMMON_CAST
     M.sub = -1, M.cursor = 0, M.dead = 8, M.sub_cursor = 0, SMN.list_open = false;
+    if (DU_CMD_REFUSED("a summon")) return;   // (s325 tcoop05b: LoK du_cast_gate, CMD_SUMMON_CAST in a duel)
     LOG("[summon] menu: %s cast", SM_DEF[d].name);
     sm_request_def(d, false);
 }
@@ -136,6 +152,7 @@ static bool smn_top_tick(uint64_t *press) {   // magic.h g_mg_top_tick: true = p
         else MG_SFX("error"), LOG("[summon] menu: Genie greyed (he is busy / a Limit runs)");
         return true;
     }
+    if (M.cursor == 2 && DUM_PICK2()) return true;   // (s325 tcoop05c, LoK s289 duelmenu: the Duel list, A or Right; its error SE inside)
     if (M.cursor == 2) {   // the abilcmd page (A or Right)
         if (!(g_mg_items_open && g_mg_items_open(true))) MG_SFX("error");
         return true;

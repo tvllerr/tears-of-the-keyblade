@@ -1,0 +1,10 @@
+# (s324 heartless2) the KH2 Heartless' effect sets (obj .a.us PAX): the Shadow's death puff = element id 2 (bdx dead act, re:0x2C6B30 by id)
+# (s324 heartless3) + the Soldier (M_EX010) and the Large Body (M_EX050): their mset "start effect" triggers + dead / leave / angry acts
+obj/M_EX020.a.us hl_shadow
+obj/M_EX010.a.us hl_soldier
+obj/M_EX050.a.us hl_lbody
+# (s324 boss1) Dark Thorn: its mset "start effect" triggers + call_dark_zako's orb puddle (1) and orb (2)
+obj/B_BB110.a.us hl_dthorn
+# (s324 seph2) KH2 FM Sephiroth: his mset "start effect" triggers + his script's effects (warp 1, flare orb 2, fire wall 4, Heartless
+# Angel 20-22, power_up 23-32, meteor 33-36)
+obj/N_HB630.a.us hl_seph

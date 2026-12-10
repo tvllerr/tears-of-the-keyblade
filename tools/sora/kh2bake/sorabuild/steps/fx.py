@@ -345,10 +345,12 @@ STEPS = [
     # (s249 kbswing: each KH2 Keyblade's own swing whooshes per hand + wall clank: its bank's cues 32, 35..60 + 10, appended last;
     # fx/kbswingse.py, reads SB_KH2's a.us + Sora's weapon msets)
     Step("sfx_kbswingse", _sfx_tool("kbswingse.py"), deps=["sfx_kbhitse"]),
-    Step("fx_final", fx_final, deps=["fxsfx_kbown2"], outputs=["fx/fx.bin"]),
+    # (s324 heartless2) fx_heartless / sfx_heartless (steps/heartless.py, opt-in "heartless": the KH2 Shadow's death puff + sounds,
+    # appended last); config without "heartless" = these deps are dropped (sorabuild.load_steps) and the chain is as before
+    Step("fx_final", fx_final, deps=["fxsfx_kbown2", "fx_heartless"], outputs=["fx/fx.bin"]),
     # (kh2steps) BotW's per-surface footstep sounds from the player's romfs, appended last (fx/botwsteps.py)
     Step("sfx_botwsteps", sfx_botwsteps, deps=["sfx_kbswingse"]),
-    Step("sfx_final", sfx_final, deps=["sfx_botwsteps"], outputs=["sfx/sfx.bin"]),
+    Step("sfx_final", sfx_final, deps=["sfx_botwsteps", "sfx_heartless"], outputs=["sfx/sfx.bin"]),
 ]
 
 # (s154 review M1/M2) the running packs make these steps ONE chain: if any of them has to run, sorabuild re-runs all of them
@@ -359,3 +361,39 @@ CHAIN = {"fx_base", "fx_prize", "fx_magic", "fx_limits", "sfx_base", "sfx_potion
 for _s in STEPS:
     if _s.name in CHAIN:
         _s.chain = "fxpacks"
+
+
+# (s328 fxpack) where the Heartless' effects are: "append" (config heartless: fx_heartless appends hl_* rows to fx.bin), "packs"
+# (config hlpacks too: steps/heartless.py fxpack_hl_<kind> writes fx/fx_hl_<kind>.bin, fx.bin has no hl_* rows), "none". fx_final
+# writes it into work/fxchain_hlmode.txt; another mode makes fx_final (so the whole fxpacks chain) run again. No marker = built
+# before s328: taken as the config's mode unless that is "packs" (turning hlpacks on rebuilds fx.bin once, without the hl rows).
+# Wraps whatever run / stale fx_final has (fxshare's share mode keeps working).
+HLMODE = "fxchain_hlmode.txt"
+
+
+def hl_mode(cfg):
+    return "packs" if cfg.get("heartless") and cfg.get("hlpacks") else "append" if cfg.get("heartless") else "none"
+
+
+def _hlmode_wrap(step):
+    run0, stale0 = step.run, getattr(step, "stale", None)
+
+    def run(ctx):
+        run0(ctx)
+        with open(ctx.workp(HLMODE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(hl_mode(ctx.cfg) + "\n")
+
+    def stale(ctx):
+        if stale0 and stale0(ctx):
+            return True
+        try:
+            was = open(ctx.workp(HLMODE), encoding="utf-8").read().strip()
+        except OSError:
+            return hl_mode(ctx.cfg) == "packs"
+        return was != hl_mode(ctx.cfg)
+    step.run, step.stale = run, stale
+
+
+for _s in STEPS:
+    if _s.name == "fx_final":
+        _hlmode_wrap(_s)

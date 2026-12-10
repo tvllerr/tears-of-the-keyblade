@@ -4,6 +4,10 @@
         --runtime-libs <dir with libtotkrt.a + libtotkrt-v2.a built from THIS tree>
         --kh2kit <Legend of Kairi's bake kit (its kit/mkkit.py output, e.g. D:/SoraBotW/sb/s310/rc/kit300)>
         [--zip <file.zip>] [--commit <hash>] [--readme <a .txt for the folder's top, e.g. templates/README - tester build.txt>]
+        [--multiplayer]   (s328 tmpzip, LoK twopkg) the MULTIPLAYER download (pkgkind.py): manifest.json "multiplayer": true; --dll must be
+                          the co-op driver (SORA_TOTK_NET=1 sh tools/sora/build_driver.sh: udpnet_markers kind udp); the zip is
+                          Tears-of-the-Keyblade-<v>-multiplayer.zip. Without it: the single-player download (a DLL with no UDP net,
+                          the old zip name, no "multiplayer" key). A DLL of the other kind stops the build before anything is written.
 
   The two runtime libraries (TotK Recomp's runtime + Sora's draw pass) are built from this tree the way TotK Recomp's own
   tools/make_release.py runtime_lib() builds them (one per CPU level, x86-64-v3 and v2):
@@ -42,9 +46,12 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brand  # noqa: E402
+import pkgkind  # noqa: E402  (s328 tmpzip: the single-player / multiplayer download names + manifest key)
+import udpnet_markers  # noqa: E402  (s328 tmpzip: the DLL of each download: no UDP net / the UDP room)
 
 REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
-DEV_ONLY = {"mkzip.py", "signrel.py", "make_icon.py", "fakes.py", "run_tests.py", "DESIGN.md", "templates"}
+DEV_ONLY = {"mkzip.py", "signrel.py", "make_icon.py", "fakes.py", "run_tests.py", "DESIGN.md", "templates",
+            "udpnet_markers.py"}      # (s328 tmpzip: dev check of the DLL kind; pkgkind.py ships, selfupdate + kgame import it)
 # the tools/ files gen.py + build_game.py need (a subset of make_release.TOOLS_FILES: the installer runs only those two)
 TOOLS_FILES = ["build_game.py", "build_shaders.py", "check_content.py", "check_isa.py", "hostmem.py", "romfs_index.py",
                # (s320 prompts) the install's prompts step: kbuild.PROMPT_TOOLS
@@ -163,7 +170,28 @@ def kh2_lint(out):
     return bad
 
 
-def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2src=KH2BAKE_SRC, readme=None):
+def kind_mismatch(multi, dll, version, zip_path=None, kind=None):
+    """(s328 tmpzip, LoK mkzip.kind_mismatch) -> [problems]: the DLL must be the one of the download being built (single player =
+    no UDP net, multiplayer = the SORA_TOTK_NET=1 driver with the UDP room) and the zip must have the name Update looks for
+    (pkgkind.win_asset). kind: tests (udpnet_markers.kind)"""
+    bad = []
+    want = "udp" if multi else "none"
+    try:
+        got = (kind or udpnet_markers.kind)(dll)
+    except OSError as e:
+        return ["cannot read the DLL %s (%s)" % (dll, e)]
+    if got != want:
+        bad.append("%s is %s, but this is the %s download (single player = SORA_TOTK_NET unset: build_driver.sh as is, multiplayer = "
+                   "SORA_TOTK_NET=1 build_driver.sh, with --multiplayer)" % (
+                       dll, "a multiplayer DLL" if got == "udp" else "a DLL without UDP net" if got == "none" else got,
+                       pkgkind.label(multi)))
+    if zip_path and os.path.basename(zip_path) != pkgkind.win_asset(version, multi):
+        bad.append("the zip is named %s, but Update Tears of the Keyblade looks for %s for the %s download of %s (the name is part "
+                   "of what is signed)" % (os.path.basename(zip_path), pkgkind.win_asset(version, multi), pkgkind.label(multi), version))
+    return bad
+
+
+def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2src=KH2BAKE_SRC, readme=None, multi=False):
     if os.path.exists(out) and os.listdir(out):
         raise SystemExit("mkzip: %s is not empty" % out)
     for n in ("libtotkrt.a", "libtotkrt-v2.a"):
@@ -171,6 +199,9 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
             raise SystemExit("mkzip: %s missing in %s" % (n, libs))
     if not os.path.isfile(dll):
         raise SystemExit("mkzip: no DLL %s" % dll)
+    wrong = kind_mismatch(multi, dll, version)       # (s328 tmpzip) before anything is written
+    if wrong:
+        raise SystemExit("mkzip: nothing was packed:\n  " + "\n  ".join(wrong))
     text = None
     if readme:              # (s320 tester) a plain-words note for the folder's top (in the manifest; check_content + kh2_lint see it)
         if not readme.lower().endswith(".txt") or not os.path.isfile(readme):
@@ -216,7 +247,9 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
         except OSError:
             commit = ""
     man = {"release": brand.APP_ID, "name": brand.NAME, "version": version, "upstream_release": brand.UPSTREAM_RELEASE,
-           "game_version": brand.GAME_VERSION, "channel": brand.CHANNEL, "commit": commit, "single_player": True, "files": files}
+           "game_version": brand.GAME_VERSION, "channel": brand.CHANNEL, "commit": commit, "single_player": not multi, "files": files}
+    if multi:               # (s328 tmpzip) no key = single player (pkgkind.is_multi): the single-player manifest stays as it was
+        man["multiplayer"] = True
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(man, f, indent=1)
     check(out, repo)
@@ -244,8 +277,8 @@ def check(out, repo=REPO):
     print("mkzip: check_content: no hit")
 
 
-def write_zip(out, zpath, version):
-    top = brand.asset_name(version)[:-4]
+def write_zip(out, zpath, version, multi=False):
+    top = pkgkind.zip_top(version, multi)
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for d, dirs, fs in os.walk(out):
             dirs.sort()
@@ -265,14 +298,17 @@ def main(argv=None):
     ap.add_argument("--zip")
     ap.add_argument("--commit", default="")
     ap.add_argument("--readme", help="a .txt copied to the release folder's top (s320: the tester build's README)")
+    ap.add_argument("--multiplayer", action="store_true",
+                    help="(s328 tmpzip) the multiplayer download: the SORA_TOTK_NET=1 DLL, manifest.json multiplayer: true, the zip "
+                         "name %s" % pkgkind.win_asset("<v>", True))
     a = ap.parse_args(argv)
-    if a.zip and os.path.basename(a.zip) != brand.asset_name(a.version):
-        raise SystemExit("mkzip: the zip must be named %s (the name is part of what is signed)" % brand.asset_name(a.version))
+    if a.zip and os.path.basename(a.zip) != pkgkind.win_asset(a.version, a.multiplayer):
+        raise SystemExit("mkzip: the zip must be named %s (the name is part of what is signed)" % pkgkind.win_asset(a.version, a.multiplayer))
     man = build_folder(os.path.abspath(a.out), a.version, a.dll, a.runtime_libs, commit=a.commit, kh2kit=a.kh2kit,
-                       readme=a.readme)
-    print("mkzip: %s %s, %d files" % (brand.NAME, a.version, len(man["files"])))
+                       readme=a.readme, multi=a.multiplayer)
+    print("mkzip: %s %s (%s), %d files" % (brand.NAME, a.version, pkgkind.label(a.multiplayer), len(man["files"])))
     if a.zip:
-        write_zip(os.path.abspath(a.out), a.zip, a.version)
+        write_zip(os.path.abspath(a.out), a.zip, a.version, a.multiplayer)
     return 0
 
 

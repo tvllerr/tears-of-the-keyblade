@@ -35,11 +35,11 @@ static SlCredit g_cr;
 static const SlCredit *sl_credit(const SoraTotkEnemy *e) { g_cr.actor = e->actor, g_cr.id = e->id; return &g_cr; }
 static double sora_totk_world_s(void) { return 0; }
 static int sora_totk_enemy_life(uint64_t a, uint32_t id, int32_t *life, int32_t *mx) { (void)a, (void)id, (void)life, (void)mx; return -1; }
-static const char *g_cfg_kb = "1", *g_cfg_kb_file, *g_cfg_test, *g_cfg_mile, *g_cfg_lvup = "0";
+static const char *g_cfg_kb = "1", *g_cfg_kb_file, *g_cfg_test, *g_cfg_mile, *g_cfg_lvup = "0", *g_cfg_buster;
 static const char *sora_totk_cfg(const char *n) {
     return !strcmp(n, "TOTK_SORA_KB") ? g_cfg_kb : !strcmp(n, "TOTK_SORA_KB_FILE") ? g_cfg_kb_file
          : !strcmp(n, "TOTK_SORA_KB_MILE_TEST") ? g_cfg_test : !strcmp(n, "TOTK_SORA_KB_MILE") ? g_cfg_mile
-         : !strcmp(n, "TOTK_SORA_LVUP_BIN") ? g_cfg_lvup : NULL;
+         : !strcmp(n, "TOTK_SORA_LVUP_BIN") ? g_cfg_lvup : !strcmp(n, "TOTK_SORA_KBBUSTER") ? g_cfg_buster : NULL;
 }
 
 #include "../driver/sora_totk_kh2data.h"
@@ -284,6 +284,50 @@ int main(int argc, char **argv) {
         run(2);
         CHECK(owned(27) && owned(22) && g_npan == 2 && g_kbm_panels >= 2, "the milestone's two Keyblades: two panels (%d)", g_npan);
         g_kbm_panel_fn = NULL, g_cfg_lvup = "0";
+    }
+
+    // 8. (s324 bustertears, LoK s324 buster) a bake with the Buster Sword as row 28 (alt 29, id 0x7e05): key off = the 28 rows of
+    // before (no unlock at any shrine count, the same 11 rest rows); key on = row 28 unlocks at 40 shrines Clear, not 39
+    {
+        char fx29[600];
+        snprintf(fx29, sizeof fx29, "%s/kb_fixture29.json", dir);
+        FILE *g = fopen(fx29, "wb");
+        if (!g) { printf("cannot write %s\n", fx29); return 1; }
+        fputs("{\"_meta\": {\"v\": 1}, \"keyblades\": [\n", g);
+        for (int i = 0; i < 28; i++)
+            fprintf(g, "  {\"alt\": %d, \"id\": %d, \"name\": \"Made Up %02d\", \"str\": %d, \"mag\": 1, \"ability\": 0, \"kh2\": true, \"reach\": [[1, 0, 40]]},\n",
+                    i + 1, 300 + i, i, 2 + i % 5);
+        fputs("  {\"alt\": 29, \"id\": 32261, \"name\": \"Made Up Cut\", \"str\": 6, \"mag\": 0, \"ability\": 0, \"kh2\": false, \"reach\": [[1, 0, 40]], \"tip\": 196}\n ]}\n", g);
+        fclose(g);
+        g_cfg_kb = "1", g_cfg_kb_file = fx29, g_cfg_buster = "0";  /* (s328: kbbuster default ON: the off case sets 0) */
+        gd_early();
+        shrines_clear(152);
+        fresh(NULL);
+        g_t = 300;
+        tl_load_slot("slot_09", "test load");
+        run(2);
+        CHECK(g_kb_n == 28 && KBT.buster_cut && KM.n_rest == 11 && !owned(28) && (own() >> 28) == 0 && kb_index(0x7e05) < 0,
+              "kbbuster 0: 28 rows, 11 rest rows, no row 28 at 152 shrines (n %d own 0x%x)", g_kb_n, own());
+        CHECK(own() == 0x20e650u, "kbbuster off: the other shrine unlocks as before (step 20: rows 4 6 9 10 13 14 15 + every shrine 21; own 0x%x)", own());
+        g_cfg_buster = "1";
+        gd_early();
+        shrines_clear(39);
+        fresh(NULL);
+        g_t = 400;
+        tl_load_slot("slot_09", "test load");
+        run(2);
+        CHECK(g_kb_n == 29 && !KBT.buster_cut && KM.n_rest == 11 && KM.rest[10] == 19 && !owned(28) && kb_index(0x7e05) == 28,
+              "kbbuster 1: 29 rows, the same 11 rest rows, 39 shrines: no Buster (n %d rest %d own 0x%x)", g_kb_n, KM.n_rest, own());
+        shrines_clear(40);
+        g_unlock_logs = 0;
+        run(6);
+        CHECK(owned(28) && g_unlock_logs >= 1, "kbbuster 1: 40 shrines Clear -> row 28 (own 0x%x)", own());
+        CHECK(kbt_set_v(KB_MAIN, 0x7e05, "test") == 1 && kbt_key_str() == 6 && kbt_tip_cm(0x7e05) == 196, "kbbuster 1: equip it (Str %d)", kbt_key_str());
+        fresh("shrines=40");
+        tl_load_slot("slot_09", "test load");
+        run(2);
+        CHECK(owned(28), "kbbuster 1: TEST shrines=40 unlocks it too (own 0x%x)", own());
+        g_cfg_buster = NULL;
     }
 
     printf("sora_kbmile_test: %d passed, %d failed\n", g_pass, g_fail);

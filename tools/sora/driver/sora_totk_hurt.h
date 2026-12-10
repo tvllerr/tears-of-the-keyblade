@@ -41,6 +41,12 @@
 // (once, at that world second: Link's life is set to his max through sora_totk_link_set_life, a heal with no food, to
 // prove a heal plays nothing; default off).
 #pragma once
+// (s325 tcoop05c) the co-op duel's Magnet pull on Sora holds KH2's air flinch (LoK s289 duelmagnet du_mag_pose, SP_DAMAGE held at
+// frame 8): true = the pose is the duel's this update (hurt_tick still takes the life drops, its own clock does not end it).
+// sora_totk_netfx.h -> sora_totk_netduel.h. Single player: never
+#ifndef HURT_HELD
+#define HURT_HELD() false
+#endif
 __declspec(dllimport) int sora_totk_link_set_life(int32_t life);
 #include "sora_totk_dot.h"   // (s321 zipfix: damage over time / a max-hearts drop = no flinch, LoK malnoflinch)
 #include "sora_totk_kbland.h"   // (s324 kbA300: the blow's landing waits for Link's body on the ground, LoK LINK_GROUND)
@@ -126,6 +132,9 @@ static bool hurt_up_verb(int v) {
 }
 
 // the side of the hit (sora.c: front unless the nearest enemy is behind Sora's facing)
+// (s324 hltears, sora_totk_heartless.h with TOTK_SORA_HEARTLESS=1; NULL = as before) LoK sora.c's hl_front: a fresh Heartless
+// hit (true) is a hit, never a damage-over-time tick, from its side (*front; who = the log's words)
+static bool (*g_hurt_ext)(const float feet[3], char *who, int n, bool *front);
 static bool hurt_front(const float feet[3], char *who, int n) {
     SoraTotkEnemy e[1];
     *who = 0;
@@ -175,7 +184,7 @@ static void hurt_finish(const char *why) {
 
 // Sora's free frames in a reaction (KH2: BLEND_TO_IDLE / GROUNDED / AIR bits): a swing may start, Link's move takes over
 static bool hurt_free(void) {
-    return HU.on && (mot_bits(S.mot, S.clock) & RB_FREE);
+    return HU.on && !HURT_HELD() && (mot_bits(S.mot, S.clock) & RB_FREE);   // (s325 tcoop05c: a duel Magnet hold is never free, LoK SP_DAMAGE)
 }
 // true while a reaction owns the motion and no swing may start (combo_tick)
 static bool hurt_owns(void) { return HU.on && !hurt_free(); }
@@ -215,7 +224,9 @@ static void hurt_tick(int verb, const float feet[3]) {
     bool big_verb = hurt_big_verb(verb), big_edge = big_verb && !hurt_big_verb(prev_verb);   // (the edge: once per knockdown)
     prev_verb = verb;
     if (have && HU.life >= 0 && mx == HU.max && life != HU.life) {
-        int dk = g_dot_on && life < HU.life ? dot_kind(HU.life, life, HU.max, mx, dot_reaction_verb(verb, verb_hurt(verb), big_verb)) : DOT_HIT;
+        char xwho[160];
+        bool xfront = true, xhit = life < HU.life && g_hurt_ext && g_hurt_ext(feet, xwho, (int)sizeof xwho, &xfront);   // (s324 hltears)
+        int dk = !xhit && g_dot_on && life < HU.life ? dot_kind(HU.life, life, HU.max, mx, dot_reaction_verb(verb, verb_hurt(verb), big_verb)) : DOT_HIT;
         if (dk != DOT_HIT) {   // (s321 zipfix, LoK malnoflinch: the life is gone, no reaction)
             if (dk == DOT_TICK) g_dot_n++;
             else g_dot_max_n++;
@@ -223,7 +234,8 @@ static void hurt_tick(int verb, const float feet[3]) {
                                : "max hearts drop", HU.life, life, mx, verb, verb_name(verb), dk == DOT_TICK ? ": TotK played no hit reaction" : "", t);
         } else if (life < HU.life) {
             char who[160];
-            HU.front = hurt_front(feet, who, sizeof who);
+            if (xhit) HU.front = xfront, snprintf(who, sizeof who, "%s", xwho);
+            else HU.front = hurt_front(feet, who, sizeof who);
             int32_t drop = HU.life - life;
             bool big = big_verb || (g_hurt_big > 0 && drop >= g_hurt_big);
             int m = big ? (HU.front ? MOT_BLOW_FRONT : MOT_BLOW_BACK)
@@ -252,6 +264,7 @@ static void hurt_tick(int verb, const float feet[3]) {
             hurt_start(m, HU.on ? "knockdown verb after the hit" : "knockdown verb (no life drop)", HU.life, HU.life, verb, back ? "behind" : "front");
         }
     }
+    if (HURT_HELD()) return;   // (s325 tcoop05c: a duel Magnet pull holds the pose, LoK du_mag_pose; single player: never)
     int cct = kbl_cct_mode();   // (s324 kbA300: Link's Cct step mode, 1 = his body in the air)
     kbl_trace(verb, feet, cct, HU.on, HU.blow, HU.landing, S.motion, S.clock, A.special != SP_NONE);
     if (!HU.on) return;

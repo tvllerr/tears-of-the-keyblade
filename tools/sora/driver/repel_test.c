@@ -86,6 +86,15 @@ static int fake_ray(const float *a, const float *b, float *h, float *n) {
     n[0] = -1, n[1] = 0, n[2] = 0;
     return 1;
 }
+// (s324 t013) sora_totk_world.h's LoK logchop_at (not included here): stubbed; g_chop_at = what it answers (a trunk at the contact)
+static int g_chop_at, g_chop_calls;
+static float g_chop_pos[3];
+static bool wo_logchop_at(const SoraTotkHit *c, const float cp[3], const float now[6]) {
+    (void)c, (void)now;
+    g_chop_calls++, memcpy(g_chop_pos, cp, 12);
+    if (g_chop_at) A.hit = true;   // (as the real one: LoK S.hit)
+    return g_chop_at != 0;
+}
 #include "sora_totk_repel.h"
 #include "sora_totk_kbspan.h"
 
@@ -155,6 +164,15 @@ int main(void) {
     snprintf(H.e[0].name, 48, "Enemy_Bokoblin");
     CHECK(repel_try(&c, prev, now), "a small enemy there: the wall still repels (LoK)");
     H.n = 0;
+    // (s324 t013) LoK logchop_at: asked with the contact after the enemy-shell test; a chop = no repel, else the repel as before
+    A.special = SP_ATTACK, A.swing = 20, A.hit = false;
+    c = hit_at(126, 20, 0);
+    int ch0 = g_chop_calls, wc0 = g_wall_calls;
+    g_chop_at = 1;
+    CHECK(!repel_try(&c, prev, now) && g_chop_calls == ch0 + 1 && fabsf(g_chop_pos[0] - 1.0f) < 1e-4f, "a trunk at the contact: chopped, no repel (LoK :1559)");
+    CHECK(A.special == SP_ATTACK && g_wall_calls == wc0 && RP.swing != A.swing + 1 && A.hit, "no repel motion / clank, the swing connected");
+    g_chop_at = 0, A.hit = false;
+    CHECK(repel_try(&c, prev, now) && g_chop_calls == ch0 + 2 && g_wall_calls == wc0 + 1, "no trunk there: the repel exactly as before");
     // air: motion 43; not baked: the swing drops, the push still runs
     A.special = SP_ATTACK, A.swing = 13, A.hit = false, A.air = true;
     c = hit_at(131, 13, 0);

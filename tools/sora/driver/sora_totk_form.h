@@ -76,6 +76,9 @@ __declspec(dllimport) void sora_draw_set_body(int id);
 #define FM_NB (FORM_ANTI + 1)    // (s321 forms2) the forms with a body: Valor .. Final (s321 anti: + Anti, TOTK_SORA_ANTI)
 #define SP_LIMIT 6               // (s321 forms2) A.special: a Limit command's step plays (sora_totk_limit.h; kbthrow 5)
 int sora_sfx_hit(int atkp_row, float gain, const float pos[3]);   // (sora_totk_sfx.c = BotW's sora_sfx.c)
+#ifndef DU_CMD_REFUSED
+#define DU_CMD_REFUSED(what) false   // (s325 tcoop05b: the co-op duel refuses Drive / Limits / summons, sora_totk_netfx.h; single player: never)
+#endif
 
 typedef struct { const char *name, *file; int label; bool no_menu, built; } FmForm;
 // (LoK FM_FORMS; label = the HUD's cmd.bin label of its Drive page row; no_magic comes from cmd.json, below)
@@ -1123,7 +1126,7 @@ static void drive_tick(int verb, unsigned wf, float clock_old, const float feet[
     if (FM.pending >= 0) {   // (the Drive page's A, LoK CMD_FORM)
         int f = FM.pending;
         FM.pending = -1;
-        if (driven && !(wf & 7)) fm_drive(f, false, "Drive command");
+        if (driven && !(wf & 7) && !DU_CMD_REFUSED("a Drive Form")) fm_drive(f, false, "Drive command");   // (s325 tcoop05b: LoK du_cast_gate)
     }
     if (FM.revert_cmd) {
         FM.revert_cmd = false;

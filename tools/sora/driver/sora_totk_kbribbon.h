@@ -39,6 +39,7 @@ static const KrRow KR_TAB[] = {
     {0x1f0, "h0", ""}, {0x1f1, "j0", ""}, {0x1f2, "k0", ""}, {0x1f3, "m0", ""}, {0x1f4, "n0", ""}, {0x21f, "p0", ""},
     {0x220, "r0", ""}, {0x180, "w0", ""}, {0x1f5, "v0", ""}, {0x1f6, "u0", ""}, {0x02c, "y0", ""}, {0x02d, "z0", ""},
     {0x7e01, "s1", "m0"}, {0x7e02, "g1", "90"}, {0x7e03, "p1", "m0"}, {0x7e04, "c1", "20"},
+    {0x7e05, "", ""},   // (s324 bustertears, LoK s324 buster: the Buster Sword = the Kingdom Key's set; its length = kbspan "tip")
 };
 #define KR_N ((int)(sizeof KR_TAB / sizeof KR_TAB[0]))
 #define KR_LATER (-3)   // kr_trail: fx.bin not loaded yet (ask again next update)

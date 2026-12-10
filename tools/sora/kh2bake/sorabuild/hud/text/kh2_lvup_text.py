@@ -76,7 +76,8 @@ add('name', 1, raw(0x51f), 'sys.bar 0x51f')
 for f, mid in FORM_NAMES: add(f'fn{f}', 1, raw(mid).split(b'')[0], f'sys.bar {mid} first word (the name slot fits "Sora"-sized text)')
 for L in range(1, 100):
     s = f'{L:2d}'; add(f'lv{L:02d}', 1, [0x01 if c == " " else 0x21 + int(c) for c in s], "re:0x5B2660 \"%2d\" -> re:0x3ADCC0 (digit d = code 0x21 + d)")
-for key, mid in (('str', 0xade), ('mag', 0xadf), ('def', 0xae0), ('ap', 0xae1)):
+# (s324 seph2) + drv = sys.bar 0xae4 "Drive Gauge Powered Up!" (KH2's own line for a Drive gauge up: the boss reward panel, SORA_LVUP_DRIVE)
+for key, mid in (('str', 0xade), ('mag', 0xadf), ('def', 0xae0), ('ap', 0xae1), ('drv', 0xae4)):
     add(key, 0, raw(mid), f'sys.bar {mid:#x}')
 tpl = raw(0xae8)
 assert tpl[0] == 0x0d, tpl
@@ -92,7 +93,8 @@ for iid in ab_ids:
 # (s214 kb) our own two Keyblades (runtime/sora_kb.h rows 25 / 26, not KH2 items): the same "<icon><name>!" line with the
 # Kingdom Key's item icon and OUR name, spelled in the sys font codes (kh2_dream_text.table: A-Z 0x2e.., a-z 0x9a.., space 0x01)
 OURS = ((0x7e01, 'Sealing Blade'), (0x7e02, 'Guardian Core'),
-        (0x7e03, 'Silent Princess'), (0x7e04, "Calamity's Gaze"))   # (s247) rows 27 / 28
+        (0x7e03, 'Silent Princess'), (0x7e04, "Calamity's Gaze"),   # (s247) rows 27 / 28
+        (0x7e05, 'Buster Sword'))   # (s324 buster) row 29: Cloud's sword (sora_kb.h KB_BUSTER), the same Kingdom Key icon line
 if os.environ.get('LVUP_KB', '1') != '0':
     inv = {chr(65 + i): 0x2e + i for i in range(26)}
     inv.update({chr(97 + i): 0x9a + i for i in range(26)})

@@ -62,7 +62,14 @@ typedef struct {
     bool munny_ok;          // ... false = not read: "--" (as before)
 } TcIn;
 
+// (s332 tnopause, co-op "menus don't pause", sora_totk_netnopause.h) g_camp_np_tick: camp_present runs from a player update
+// whose body the paused tick replaced (the world runs behind TotK's menu): no late edge then (review332d S1: the update count
+// moves, so "once per pause" would be every tick). g_camp_np_held: the pad's held buttons camp_present read this tick (the
+// pouch rule's buttons under the camp's handover). camp_np_pad_owner: LoK's NP_PAD_CAMP 0 / NP_PAD_BOTW 1 / NP_PAD_HANDOVER 2.
+static bool g_camp_np_tick;
+static uint64_t g_camp_np_held;
 #ifdef SORA_TOTK_NO_CAMP   // (build_driver.sh: the Sora in BotW tree has no s320 camp hooks) no menu, + stays TotK's
+__attribute__((unused)) static int camp_np_pad_owner(void) { return 1; }
 static bool camp_on(void) { return false; }
 static bool camp_busy(void) { return false; }
 static void camp_init(void) { LOG("camp: not in this driver (built against a Sora in BotW tree without the s320 camp hooks)"); }
@@ -80,6 +87,10 @@ static int tc_db_be_(int shown);   // shown Debug row -> backend row, hidden row
 static int tc_db_nshown_(void);
 #define CP_DB_BE(i) tc_db_be_(i)
 #define CP_DB_NSHOWN tc_db_nshown_()
+#ifndef SORA_NO_COOPDBG   // (s325 tcoop06, co-op build only: build_driver.sh drops -DSORA_NO_COOPDBG when LoK's tree has the hook)
+static int tc_db_nbase_(void);   // the Debug page's own rows shown = the SHOWN row of the first Co-op Tests row (R1's jump, the title)
+#define CP_DB_COOP_ROW tc_db_nbase_()
+#endif
 #ifndef TC_HOST_TEST
 // the exe's calls not declared by sora_totk.c yet (runtime/sora_world.h, its dllexport side renamed away there)
 __declspec(dllimport) int sora_totk_since_update_ms(void);
@@ -113,6 +124,16 @@ static bool (*g_tc_gear_out)(CpOut *out);
 // picker lists; set = the page's pick (LoK sc_set: 1 changed, 0 same, -1 refused), kept in the levels sidecar
 static void (*g_tc_cust_vals)(CpVals *v);
 static int (*g_tc_cust_set)(int slot, int spell, const char *why);
+#if SORA_COOPDBG
+// (s325 tcoop06, plan row M1) LoK's Debug page "Co-op Tests" rows (sw-a41 sora_dbgcoop.h; the pure rows + texts: its
+// sora_dbgcoop_core.h through the page). Tears shows the STATUS rows only (Room, Friends, Ping, Packet loss, Same release,
+// Encrypted): LoK's toggles are BotW Magnesis / horse / lift keys and its actions BotW warps (no Tears answer: hidden).
+// The co-op driver's sora_totk_netdbg.h sets these (NULL = no co-op rows). vals = LoK dbc_menu_vals, set = dbc_menu_set (i =
+// DBC_ROWS index; returns what is in force), tick = dbc_menu_tick (an open Debug page: the status rows read again twice a second)
+static void (*g_tc_dbc_vals)(CpVals *v);
+static int (*g_tc_dbc_set)(int i, int val, const char *why);
+static void (*g_tc_dbc_tick)(CampPage *pg, CpVals *v);
+#endif
 
 // the exe's quad (menua1 runtime/sora_hud_quads.h struct SoraTkQuad; LoK's SoraHudQuad is the page headers' type)
 typedef struct {
@@ -182,7 +203,12 @@ static unsigned tc_row_hooks(void) {
     for (int i = 0; i < CP_DB_BASE_ROWS && i < 32; i++) m |= g_tc_row_state[i] && g_tc_row_set[i] ? 1u << i : 0u;
     return m;
 }
-#define TC_DB_SHOW ((1u << 5) | (kbt_on() ? 1u << 1 : 0u) | (abt_on() ? 1u << 4 : 0u) | (g_tc_drive_on && g_tc_drive_on() ? TC_DRIVE_ROWS : 0u) | tc_row_hooks())
+#ifdef CP_DB_R_COST   // (s328 costmeter) LoK's read-only "Mod Cost" row (sora_totk_cost.h fills it); a LoK tree without it: not shown
+#define TC_DB_COST_ROW (1u << CP_DB_R_COST)
+#else
+#define TC_DB_COST_ROW 0u
+#endif
+#define TC_DB_SHOW ((1u << 5) | (kbt_on() ? 1u << 1 : 0u) | (abt_on() ? 1u << 4 : 0u) | (g_tc_drive_on && g_tc_drive_on() ? TC_DRIVE_ROWS : 0u) | tc_row_hooks() | TC_DB_COST_ROW)
 #define TC_ENV "SORA_TOTK_DBGMENU"
 static struct {
     int on, pages, log, inject_reads, repulse_ms;
@@ -207,16 +233,49 @@ static struct {
 static TcQuad g_tc_q[TC_QUADS];
 static SoraHudQuad g_tc_lok[TC_QUADS];
 static int g_tc_god;   // Debug Menu: God Mode
+#ifndef TC_GOD_WAITS
+#define TC_GOD_WAITS(life, max) false   // (s325 tcoop05b: God Mode's refill waits in a co-op duel, LoK duelgod, sora_totk_netfx.h; single player: never)
+#endif
 
 // ---- the Debug page's hide mask (shown row s = the s-th LoK row in CP_DB_ORD whose backend row TotK can do)
+#if SORA_COOPDBG
+static int tc_db_nbase_(void) {   // (s325 tcoop06) the Debug page's own rows shown (tc_db_nshown_ without the co-op rows)
+    int n = 0;
+    for (int i = 0; i < CP_DB_BASE_ROWS; i++) n += (TC_DB_SHOW >> CP_DB_ORD[i]) & 1;
+    return n;
+}
+// (s325 tcoop06) the Co-op Tests rows Tears shows: LoK's status rows (DBC_K_STATUS), in DBC_ROWS order, after the Debug page's
+// own shown rows (LoK: backend row = shown row; here shown nbase + k = the k-th shown row). None without the driver's hooks.
+// (s327 hpscale2) + LoK's "Enemy HP scaling" list row (key hpscale: Tears has LoK's enemy HP scaling through sora_totk_nethps.h;
+// a LoK tree without that row = the status rows only, as before)
+// (s328 twarp) + LoK's "Warp to Friend" row while the co-op driver's warp key is on (TOTK_SORA_NET_WARP, default 1 since s334,
+// sets g_tc_dbc_warp, sora_totk_netwarp.h); 0 = hidden, as before
+static bool g_tc_dbc_warp;
+static bool tc_dbc_row_on_(int i) {
+    const DbcRow *r = &DBC_ROWS[i];
+    return r->kind == DBC_K_STATUS || (r->kind == DBC_K_LIST && r->key && !strcmp(r->key, "hpscale")) || (r->kind == DBC_K_FRIEND && g_tc_dbc_warp);
+}
+static int tc_dbc_nshown_(void) {
+    int n = 0;
+    for (int i = 0; g_tc_dbc_vals && g_tc_dbc_set && i < DBC_N; i++) n += tc_dbc_row_on_(i);
+    return n;
+}
+#endif
 static int tc_db_nshown_(void) {
     int n = 0;
     for (int i = 0; i < CP_DB_BASE_ROWS; i++) n += (TC_DB_SHOW >> CP_DB_ORD[i]) & 1;
+#if SORA_COOPDBG
+    n += tc_dbc_nshown_();   // (s325 tcoop06)
+#endif
     return n;
 }
 static int tc_db_be_(int shown) {
     for (int i = 0, k = 0; i < CP_DB_BASE_ROWS; i++)
         if ((TC_DB_SHOW >> CP_DB_ORD[i]) & 1 && k++ == shown) return CP_DB_ORD[i];
+#if SORA_COOPDBG
+    for (int i = 0, k = tc_db_nbase_(); g_tc_dbc_vals && g_tc_dbc_set && i < DBC_N; i++)
+        if (tc_dbc_row_on_(i) && k++ == shown) return CP_DB_BASE_ROWS + i;   // (s327 hpscale2: + the hpscale row)
+#endif
     return 5;   // (never: the page keeps shown < CP_DB_NSHOWN)
 }
 // LoK dbm_state / dbm_set for the rows TotK has (0 / refused for the rest: hidden anyway)
@@ -290,6 +349,9 @@ static void tc_vals(CpVals *v, const TcIn *s) {
     if (g_tc_cust_vals) g_tc_cust_vals(v);   // (s322 cust: Sora's shortcuts, LoK camp_vals)
     v->db_real_lv = lv;
     for (int r = 0; r < CP_DB_BASE_ROWS; r++) v->db_v[r] = tc_dbm_state(r);
+#if SORA_COOPDBG
+    if (g_tc_dbc_vals) g_tc_dbc_vals(v);   // (s325 tcoop06: LoK camp_vals' dbc_menu_vals, rows CP_DB_BASE_ROWS..)
+#endif
     if (g_tc_party_have) v->db_party_have = g_tc_party_have(), v->db_party_none = 1;   // (s321 p1, LoK camp_vals: + "None" last)
     v->sh_cur = -1;
     if (g_tc_gear_vals) g_tc_gear_vals(v);   // (s321 gear: the Armor / Shield rows, the TotK Weapons tab, Def + armour + shield)
@@ -382,6 +444,9 @@ static void tc_tick(uint32_t pause, uint64_t press, uint64_t held, float stick_y
     }
     CsOut o = {.q = g_tc_lok, .n = 0, .cap = TC_QUADS};
     CpOut out;
+#if SORA_COOPDBG
+    if (TC.page.state == CP_OPEN && g_tc_dbc_tick) g_tc_dbc_tick(&TC.page, &TC.v);   // (s325 tcoop06: LoK camp_frame, before cp_tick)
+#endif
     cp_tick(&TC.page, &TC.seq, &o, pause, press, stick_y, &TC.v, &out);
     if (refuse) out.se = CP_SE_ERROR, out.log = row0 == CP_ROW_EQUIP ? "Equipment: not in Tears of the Keyblade yet"
                                                : row0 == CP_ROW_ABIL ? "Abilities: not in Tears of the Keyblade yet" : "Customize: not in Tears of the Keyblade yet";
@@ -406,6 +471,18 @@ static void tc_tick(uint32_t pause, uint64_t press, uint64_t held, float stick_y
     if (out.ab_set || out.sc_set || out.kb_set || out.wpn_set || out.sh_set || out.ar_set)   // (TOTK_SORA_CAMP_PAGES=1 test only)
         LOG("camp: %s change NOT kept (no %s in Tears of the Keyblade yet)", out.ab_set ? "ability" : out.sc_set ? "shortcut" : "equipment",
             out.ab_set ? "abilities" : out.sc_set ? "magic" : "Keyblades");
+#if SORA_COOPDBG
+    if (out.db_set && out.db_set - 1 >= CP_DB_BASE_ROWS) {   // (s325 tcoop06, LoK camp_frame) a Co-op Tests row: its own handler, nothing saved
+        int row = out.db_set - 1, got = g_tc_dbc_set ? g_tc_dbc_set(row - CP_DB_BASE_ROWS, out.db_val, "camp Co-op Tests") : -1;
+        memcpy(TC.v.db_v + CP_DB_BASE_ROWS, TC.page.db_v + CP_DB_BASE_ROWS, sizeof(int) * DBC_N);
+        if (g_tc_dbc_vals) g_tc_dbc_vals(&TC.v);   // (the status rows / names read again too)
+        memcpy(TC.page.db_v + CP_DB_BASE_ROWS, TC.v.db_v + CP_DB_BASE_ROWS, sizeof(int) * DBC_N);
+        memcpy(TC.page.db_fname, TC.v.db_fname, sizeof TC.page.db_fname);
+        TC.page.db_rebuild = 1;
+        if (got != out.db_val) out.se = CP_SE_ERROR;
+        out.db_set = 0;
+    }
+#endif
     if (out.db_set) {   // (LoK: apply, then show what is really in force)
         int row = out.db_set - 1, got = tc_dbm_set(row, out.db_val, "camp Debug Menu");
         if (row >= 0 && row < CP_DB_ROWS) TC.page.db_v[row] = TC.v.db_v[row] = got;
@@ -495,6 +572,7 @@ static void camp_init(void) {
 }
 static bool camp_on(void) { return TC.on && TC.bound; }
 static bool camp_busy(void) { return camp_on() && TC.page.state != CP_CLOSED; }
+__attribute__((unused)) static int camp_np_pad_owner(void) { return !camp_on() || TC.page.state == CP_CLOSED ? 1 : TC.page.state == CP_HANDOVER ? 2 : 0; }
 // (s320 fixrev, review #20) the update's snapshot needs the page values (the Munny row's game read): the menu is open, or
 // this update's + may open it (camp_update takes the snapshot the paused present then draws from)
 static bool camp_needs_vals(const TcIn *in) { return camp_busy() || (in && (in->pressed & CP_BTN_PLUS)); }
@@ -512,7 +590,7 @@ static void camp_update(const TcIn *in) {
     const char *why = tc_world_why(in);
     TC.snap_ok = why == NULL;
     // Debug Menu: God Mode (LoK dbm_god_tick: here the life refill only; Link dead = left alone)
-    if (g_tc_god && in->life > 0 && in->max > 0 && in->life < in->max && !(in->wflags & 2) && TCX.set_life) {
+    if (g_tc_god && !TC_GOD_WAITS(in->life, in->max) && in->life > 0 && in->max > 0 && in->life < in->max && !(in->wflags & 2) && TCX.set_life) {
         if (TCX.set_life(in->max) >= 0 && !TC.god_refills++) LOG("dbgmenu: God Mode refilled Link's life %d -> %d (first refill)", in->life, in->max);
     }
     if (TC.page.state == CP_CLOSED) {
@@ -542,6 +620,7 @@ static void camp_present(void) {
     memset(&pad, 0, sizeof pad);
     pad.size = sizeof pad;
     if (TC.page.state == CP_CLOSED) {
+        if (g_camp_np_tick) return;   // (s332 tnopause S1: the world runs behind TotK's menu: no late edge, the pad left alone)
         // the late edge: once per pause, the + the last update did not latch (TotK paused on that very read)
         unsigned u = TCX.updates ? TCX.updates() : 0;
         if (u == TC.upd_seen) return;
@@ -552,6 +631,7 @@ static void camp_present(void) {
         if (TC.page.state == CP_CLOSED) return;
         TC.late_opens++;
     } else TCX.pad(&pad);
+    g_camp_np_held = pad.held;   // (s332 tnopause: the pouch rule's buttons under the handover)
     tc_tick(tc_pause_state(true), pad.pressed, pad.held, (float)pad.ly / 32767.0f);
 }
 

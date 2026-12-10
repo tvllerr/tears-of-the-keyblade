@@ -22,6 +22,12 @@ that file; everything else is read from KH2:
                 our own Keyblades have none: no "tip", the ribbon keeps the baked length)
 Our own Keyblades ("ours:" rows: modelled by us, not KH2 items) take their rows from OURS below (our ids, our names, our
 GUESS stats, no ability) and the Kingdom Key's spheres (no KH2 model exists for them), as in Legend of Kairi.
+(s324 bustertears) A "kh2cut:<obj>:<root bone>:<axes>:<scale>" row (Legend of Kairi s324 buster: a weapon CUT out of a KH2 body
+model by the kit's sorabake at bake time, Cloud's Buster Sword = N_HB550_BTL bone 239) takes its row from CUTS below (Legend of
+Kairi runtime/sora_kb.h KB_TAB row 0x7e05: our id, name, GUESS stats, no ability), its "tip" from `sorabake kbcutinfo <entry>`
+on the player's KH2 (the mesh is only read by sorabake; bake(..., cutinfo=) runs it), and the Kingdom Key's spheres with
+groups 1 / 2 stretched along its blade (cm x its tip / the Kingdom Key's tip; radii and the other groups as they are) =
+Legend of Kairi tools/kbreach_gen.py table() for a kh2cut row; tip = round(kbcutinfo tip) = tools/kbspan_gen.py.
 The output has no paths and no time: the same KH2 gives the same bytes (pinned in expect.json).
 Checks (exit 1, nothing written): a model with no item, a stat row missing, a name missing, a model / its spheres missing,
 fewer than 2 rows, Kingdom Key not row 0.
@@ -29,6 +35,7 @@ fewer than 2 rows, Kingdom Key not row 0.
 import argparse
 import json
 import os
+import re
 import struct
 import sys
 
@@ -47,6 +54,12 @@ OURS = {
     "silent_princess.skkb": (0x7e03, "Silent Princess", 3, 5),
     "calamitys_gaze.skkb": (0x7e04, "Calamity's Gaze", 6, 2),
 }
+# (s324 bustertears) kh2cut Keyblades (Legend of Kairi s324 buster, KB_TAB's 0x7e05 row: NOT a KH2 item, stats GUESS): "<obj>:<root
+# bone>" of the alt entry -> id, name, Str, Mag (no ability)
+CUTS = {
+    "N_HB550_BTL:239": (0x7e05, "Buster Sword", 6, 0),
+}
+KH2CUT = "kh2cut:"
 
 
 def die(m):
@@ -119,8 +132,22 @@ def tip_cm(d, name):
     return tips[0]
 
 
+def cut_key(spec):
+    """'kh2cut:N_HB550_BTL:239:-x-z-y:1' -> 'N_HB550_BTL:239' (the CUTS key)"""
+    return ":".join(spec[len(KH2CUT):].split(":")[:2])
+
+
+def cut_tip(line, spec):
+    """sorabake kbcutinfo's line -> the tip in cm (Legend of Kairi tools/kbspan_gen.py / kbreach_gen.py cut_rows: ' tip <n> cm')"""
+    m = re.search(r" tip ([0-9.]+) cm", line or "")
+    if not m:
+        die("sorabake kbcutinfo %s: no tip in %r" % (spec, (line or "").strip()[:200]))
+    return float(m.group(1))
+
+
 def alts(path):
-    """alt_main.txt -> [(alt, model or None, ours file or None)], alt 1 = W_EX010 (the bake's own Keyblade)"""
+    """alt_main.txt -> [(alt, model or None, ours file / kh2cut entry or None)], alt 1 = W_EX010 (the bake's own Keyblade);
+    (s324) a kh2cut entry comes as (alt, None, "kh2cut:...")"""
     rows = [(1, "W_EX010", None)]
     with open(path, encoding="utf-8") as f:
         for part in f.read().replace("\n", ",").split(","):
@@ -129,7 +156,7 @@ def alts(path):
                 continue
             a, _, v = part.partition("=")
             a = int(a)
-            rows.append((a, None, v[5:]) if v.startswith("ours:") else (a, v, None))
+            rows.append((a, None, v[5:]) if v.startswith("ours:") else (a, None, v) if v.startswith(KH2CUT) else (a, v, None))
     rows.sort()
     if [r[0] for r in rows] != list(range(1, len(rows) + 1)):
         die("%s: the alts are not 1..%d" % (path, len(rows)))
@@ -174,10 +201,43 @@ def kh2_tables(kh2):
     return items, stats, model, text
 
 
-def bake(kh2, alt_path):
+def sorabake_cutinfo(exe, kh2, dotnet_root=None):
+    """(s324) cutinfo for bake(): runs `<sorabake> kbcutinfo <entry>` (SORABAKE_KH2 = the KH2 files; the kit's tools need
+    DOTNET_ROOT = its .NET runtime) and returns its stdout; a failed run stops the bake"""
+    import subprocess
+
+    def run(spec):
+        env = dict(os.environ, SORABAKE_KH2=kh2)
+        if dotnet_root:
+            env["DOTNET_ROOT"] = dotnet_root
+        if not os.path.isfile(exe):
+            die("no sorabake at %s (for %s)" % (exe, spec))
+        r = subprocess.run([exe, "kbcutinfo", spec], env=env, capture_output=True, text=True)
+        if r.returncode:
+            die("sorabake kbcutinfo %s failed (%d): %s %s" % (spec, r.returncode, r.stdout.strip()[-300:], r.stderr.strip()[-300:]))
+        print("[kb_bake] %s" % r.stdout.strip(), flush=True)
+        return r.stdout
+    return run
+
+
+def bake(kh2, alt_path, cutinfo=None):
+    """cutinfo(spec) -> sorabake kbcutinfo's output line for a kh2cut entry (needed only when alt_main.txt has one)"""
     items, stats, model, text = kh2_tables(kh2)
-    rows, kk_sph = [], None
+    rows, kk_sph, kk_tip, cuts = [], None, None, []
     for alt, mdl, ours in alts(alt_path):
+        if ours and ours.startswith(KH2CUT):
+            if cut_key(ours) not in CUTS:
+                die("alt %d: the kh2cut Keyblade %s has no CUTS row" % (alt, ours))
+            if cutinfo is None:
+                die("alt %d (%s): a kh2cut Keyblade needs sorabake kbcutinfo (its tip)" % (alt, ours))
+            iid, name, s, mg = CUTS[cut_key(ours)]
+            tip = cut_tip(cutinfo(ours), ours)
+            if not 0 < round(tip) < 256:
+                die("alt %d (%s): tip %.1f cm out of range" % (alt, ours, tip))
+            rows.append({"alt": alt, "id": iid, "name": name, "str": s, "mag": mg, "ability": 0, "kh2": False,
+                         "model": ours, "reach": None, "tip": int(round(tip))})
+            cuts.append((rows[-1], tip))
+            continue
         if ours:
             if ours not in OURS:
                 die("alt %d: our Keyblade %s has no OURS row" % (alt, ours))
@@ -198,13 +258,16 @@ def bake(kh2, alt_path):
         md = read(kh2, "obj/%s.mdlx" % mdl)
         sph = spheres(md, mdl)
         if alt == 1:
-            kk_sph = sph
+            kk_sph, kk_tip = sph, tip_cm(md, mdl)
         rows.append({"alt": alt, "id": iid, "name": name, "str": atk, "mag": mag, "ability": ab, "kh2": True, "model": mdl,
                      "reach": sph, "tip": tip_cm(md, mdl)})
     if len(rows) < 2 or rows[0]["model"] != "W_EX010" or kk_sph is None:
         die("the Kingdom Key (W_EX010) must be row 0 and at least 2 rows")
     if len(rows) > 32:
         die("%d rows: the owned mask is 32 bits" % len(rows))
+    for r, tip in cuts:   # (s324: Legend of Kairi kbreach_gen.py, a kh2cut row: groups 1 / 2 x its tip / the Kingdom Key's)
+        f = tip / kk_tip
+        r["reach"] = [[g, int(round(cm * f)) if g in (1, 2) else cm, rad] for g, cm, rad in kk_sph]
     for r in rows:
         if r["reach"] is None:
             r["reach"] = kk_sph   # (ours: no KH2 model, the Kingdom Key's spheres)
@@ -229,8 +292,10 @@ def main(argv=None):
     ap.add_argument("--kh2", required=True, help="KH2 extract root (kh2_first..kh2_sixth/original)")
     ap.add_argument("--alts", default=os.path.join(HERE, "sorabuild", "ours", "kb", "alt_main.txt"))
     ap.add_argument("--out", required=True)
+    ap.add_argument("--sorabake", help="(s324) sorabake.exe for a kh2cut row's tip (kbcutinfo); a kit's needs --dotnet-root")
+    ap.add_argument("--dotnet-root", help="the .NET runtime folder for a kit's sorabake (DOTNET_ROOT)")
     a = ap.parse_args(argv)
-    doc = bake(a.kh2, a.alts)
+    doc = bake(a.kh2, a.alts, sorabake_cutinfo(a.sorabake, a.kh2, a.dotnet_root) if a.sorabake else None)
     write(doc, a.out)
     for r in doc["keyblades"]:
         g1 = [s for s in r["reach"] if s[0] == 1]

@@ -39,13 +39,26 @@ AB_D=-DSORA_AB_RUNTIME
 grep -q SORA_AB_RUNTIME "$BOTW/runtime/sora_abil.h" 2>/dev/null || { AB_D=-DSORA_TOTK_NO_ABIL; echo "== (no s320 menuc hook in that tree: no abilities in this driver)"; }
 # (s321 share) LoK's pure cores the driver compiles from that tree (no copy here; recon/s321/S321_HELPER_SHARE.md): a tree
 # without one is too old for this driver (stop: the feature has no Tears-side copy to fall back to)
-for c in sora_orbs_core.h sora_chestabil_core.h sora_kbgyro_core.h sora_levels_core.h sora_mp_core.h sora_items_core.h sora_retarget_core.h sora_limit_core.h sora_kbthrow_core.h sora_combo_core.h sora_target_core.h; do
-  [ -f "$BOTW/runtime/$c" ] || { echo "== $BOTW has no runtime/$c (sw-a41 s321 share + share2 + share3 + share4 + share5 + share6 + share7 or newer): merge sora-a41 there or set SORA_BOTW_SRC"; exit 1; }
+for c in sora_orbs_core.h sora_chestabil_core.h sora_kbgyro_core.h sora_levels_core.h sora_mp_core.h sora_items_core.h sora_retarget_core.h sora_limit_core.h sora_kbthrow_core.h sora_combo_core.h sora_target_core.h sora_heartless_core.h sora_ready_core.h; do
+  [ -f "$BOTW/runtime/$c" ] || { echo "== $BOTW has no runtime/$c (sw-a41 s321 share + share2 + share3 + share4 + share5 + share6 + share7 + s328 readystate or newer): merge sora-a41 there or set SORA_BOTW_SRC"; exit 1; }
 done
-"$KIT/llvm/bin/clang.exe" -O2 -Wall -Wextra -shared -fuse-ld=lld -DSORA_TOTK -DSORA_NO_COOPDBG $CAMP_D $KB_D $AB_D -DDRIVER_LABEL="\"$LABEL\"" \
+# (s324 tcoop01) SORA_TOTK_NET=1 = the CO-OP driver: Legend of Kairi's net core (sora_net.h: UDP, room key, peers, SNAP) +
+# tools/sora/driver/sora_totk_net.h, linked with Winsock. Unset / 0 (default) = the single-player driver exactly as before
+# (no net source compiled, no Winsock); in the co-op driver net still stays off until TOTK_SORA_NET=1.
+NET_D=; NET_L=
+# (s325 tcoop06) -DSORA_CLOCK_NO_EXE: LoK's room clock takes Tears' exe calls from sora_totk_netclock.h, not BotW's export names
+[ "${SORA_TOTK_NET:-0}" = 1 ] && { NET_D="-DSORA_TOTK_NET -DSORA_CLOCK_NO_EXE"; NET_L=-lws2_32; echo "== CO-OP driver (SORA_TOTK_NET=1): net core + Winsock"; }
+# (s325 tcoop06, plan row M1) the co-op driver gets LoK's Debug page "Co-op Tests" status rows (sora_totk_netdbg.h) when LoK's
+# tree has the page hook CP_DB_COOP_ROW (sw-a41 b325-tcoop06); the single-player driver keeps -DSORA_NO_COOPDBG as before
+COOPDBG_D=-DSORA_NO_COOPDBG
+if [ -n "$NET_D" ]; then
+  if grep -q CP_DB_COOP_ROW "$BOTW/runtime/sora_camp_page.h" 2>/dev/null; then COOPDBG_D=; echo "== CO-OP driver: the Debug page's Co-op Tests rows";
+  else echo "== (no s325 CP_DB_COOP_ROW hook in that tree: no Co-op Tests rows in this co-op driver)"; fi
+fi
+"$KIT/llvm/bin/clang.exe" -O2 -Wall -Wextra -shared -fuse-ld=lld -DSORA_TOTK $COOPDBG_D $CAMP_D $KB_D $AB_D $NET_D -DDRIVER_LABEL="\"$LABEL\"" \
   -DSORA_BOTW_COMMIT="\"$BOTW_C ($BOTW_B)\"" \
   -I "$DRV/sfx_shim" -I "$TMPD" -I "$BOTW/runtime" -I "$REPO/runtime" -I "$KIT/runtime/deps/include" \
   -o "$OUT/sora_mod.tmp.dll" "$DRV/sora_totk.c" "$DRV/sora_totk_sfx.c" "$REPO/build/v143/totk.dll.a" \
-  "$KIT/runtime/deps/lib/libSDL3.dll.a"
+  "$KIT/runtime/deps/lib/libSDL3.dll.a" $NET_L
 mv -f "$OUT/sora_mod.tmp.dll" "$OUT/sora_mod.dll"
 echo "== $OUT/sora_mod.dll ($LABEL)"

@@ -47,6 +47,11 @@
 //
 // Host test: tools/sora/driver/plimit_test.c (SORA_TOTK_PLIMIT_HOST: only the pure part below, no game calls).
 #pragma once
+// (s325 tcoop05c) the co-op duel's "Duel" text over page 2's slot 2 while a one-row text page leaves it in view (LoK s289 duelmenu,
+// sora_meals.h sub_text_rows -> dum_top_text; sora_totk_netfx.h -> sora_totk_netduelmenu.h). Single player: nothing added
+#ifndef DUM_TOP_TEXT
+#define DUM_TOP_TEXT(q, n, cap, ns) (n)
+#endif
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -334,7 +339,7 @@ static struct {
 static uint64_t PL_EA[PT_EN_MAX];
 static float PL_EP[PT_EN_MAX][3];
 static int32_t PL_EL[PT_EN_MAX];
-// (LoK psfx_voice: the members' voices are NOT in Tears yet; job partysfx may set this hook: member 0 Donald / 1 Goofy, KH2 vtbl)
+// (LoK psfx_voice: member 0 Donald / 1 Goofy, KH2 vtbl; set by sora_totk.c to plimit_pvoice = partysfx's psfx_voice since s322; NULL = skipped)
 static void (*g_pl_pvoice)(int member, int vtbl, const float at[3]);
 
 static int pl_rand(int n) { PLM.rnd = PLM.rnd * 214013u + 2531011u; return n > 0 ? (int)((PLM.rnd >> 16) & 0x7fff) % n : 0; }
@@ -827,7 +832,7 @@ static void pl_dive_tick(float to_u, const uint64_t *ea, float (*ep)[3], const i
     for (int c = 0; c < 3; c++) PLM.mpos[1][c] += PLM.dv.dir[c] * st;
     PLM.mface[1] = atan2f(PLM.dv.dir[0], PLM.dv.dir[2]);
 }
-// a member's voice (LoK psfx_voice): not in Tears yet (job partysfx); one log line, then nothing
+// a member's voice (LoK psfx_voice) through g_pl_pvoice (s322: partysfx); a driver without the hook: one log line, then nothing
 static void pl_member_voice(int member, int vtbl, const float at[3]) {
     if (g_pl_pvoice) { g_pl_pvoice(member, vtbl, at); return; }
     if (!PLX.voice_said) PLX.voice_said = true, PLOG("[plimit] %s voice vtbl %d skipped: the party voices are not in Tears yet (job partysfx; LoK psfx_voice)", member ? "Goofy's" : "Donald's", vtbl);
@@ -970,7 +975,8 @@ static const char *pl_gate(int k) {
         }
     return NULL;
 }
-static int pl_state(int k) { return k >= 0 && k < PL_NLIM && !pl_gate(k) ? 0 : 5; }
+static unsigned (*g_pl_grey)(void);   // (s328 lwtears2, sora_totk_cmdlock.h: KH2's command group 1 locked; NULL = never, as before)
+static int pl_state(int k) { return k >= 0 && k < PL_NLIM && !pl_gate(k) && !(g_pl_grey && g_pl_grey()) ? 0 : 5; }
 
 static void pl_play_step(const Target *tg, int ntg, const float p[3], float to_u) {
     const PlDef *d = pl_def();
@@ -1692,10 +1698,16 @@ static void pl_draw(float to_u) {
     for (int i = 0; i < 2; i++) {
         if (!PLM.held[i] || g_party_id[i] <= 0 || !PD.pose) continue;
         int a = i + 1, slot = st->slot[a];
-        if (!slot) continue;  // no motion this step: the last pose stays (not drawn: GUESS)
+        if (!slot) {  // no motion this step: the last pose stays (not drawn: GUESS)
+#ifdef SORA_TOTK_NET   // (s324 tcoop02, co-op driver only: LoK mp3 review M2, the friend keeps him too)
+            if (PCAP.stamp[i] && PCAP.stamp[i] + 1 == PCAP.frame) PCAP.stamp[i] = PCAP.frame;
+#endif
+            continue;
+        }
         if (pl_def()->custom) PD.shadow(g_party_id[i], DF.floor_y, DF.attached ? 0.0f : 0.55f);   // (LoK blob_str(0.55): party.h's GUESS base strength)
         else PD.shadow(g_party_id[i], PLM.mpos[i][1], 0.55f);
         PD.pose(g_party_id[i], slot, PLM.clk[a], PLM.mpos[i], PLM.mface[i], to_u);
+        PT_PCAP_COMMIT(i, g_pchar[i], PLM.mpos[i], PLM.mface[i], slot, PLM.clk[a], pl_def()->custom ? DF.floor_y : PLM.mpos[i][1], false, false, 0, 0, 0, NULL);   // (s324 tcoop02: LoK slice 3, the SNAP's party block; co-op driver only)
     }
 }
 
@@ -1796,6 +1808,7 @@ static int pl_rows_text(SoraHudPage *pg, const int *vis, int nv) {   // (LoK sub
         uint32_t col = pg->sub_state[i] >= 4 ? 0x80787878u : sel ? 0x80E6E6E6u : 0x80B4B4B4u;
         for (int q = q0; q < o.n; q++) for (int c = 0; c < 4; c++) PLX.lok[q].col[c] = col;
     }
+    o.n = DUM_TOP_TEXT(PLX.lok, o.n, 256, nv);   // (s325 tcoop05c, LoK sub_text_rows' dum_top_text: page 2's "Duel" while one row leaves slot 2 in view)
     for (int i = 0; i < o.n; i++) tc_quad_from_lok(&PLX.q[i], &PLX.lok[i]);
     return o.n;
 }

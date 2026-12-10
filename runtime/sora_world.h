@@ -51,6 +51,11 @@ __declspec(dllexport) int sora_totk_objects(SoraTotkEnemy *out, int max, float r
 // far actors' Life update does not run). Works on Soldier Construct I too (15 -> 14 kept, healed back to 15).
 // No hit reaction (flinch) and no hit-stop: those are not found yet.
 __declspec(dllexport) int sora_totk_damage(uint64_t actor, uint32_t id, int32_t amount);
+// (s326 hpscale) Writes the actor's life holder: life (>= 1), only while it still holds cur (an interlocked compare and
+// swap; no clamp here). max >= 0 writes the max holder first (put back when the life was not cur): TotK's Life update
+// clamps life to max (s326 lab), so the co-op HP scaling raises both; -1 = the max untouched. 1 = written, 0 = its life was not cur (changed under us), -1 = refused (no actor / no Life
+// component / life < 1). Read by the co-op driver by name (tools/sora/driver/sora_totk_nethps.h; an older exe lacks it).
+__declspec(dllexport) int sora_totk_enemy_life_write(uint64_t actor, uint32_t id, int32_t cur, int32_t life, int32_t max);
 // Sets the actor's life through the game's own "set life" message (Life component vt+0x90), applied at its next Life
 // update. 1 = the game took it, 0 = it said no, -1 = refused (no actor, no Life component, or not on a guest thread).
 // LIMIT (s319 live): it set a Keese to 0, but on a Soldier Construct I it returned 1 and changed nothing, neither
@@ -132,4 +137,11 @@ __declspec(dllexport) int sora_totk_pouch_unequip(int type, int hand);
 // off (main+0x20aa9d4 / 0x20aaae4 / 0x20aabf4, LoK's pouch types 4..6). The pouch's types the bridge takes: bit t = the equip
 // takes type t, bit 8 + t = the unequip takes type t (an exe without this export: equip 0 / 3 (+ 1 since s323 bow), unequip 3 only).
 __declspec(dllexport) int sora_totk_pouch_caps(void);
+// (s328 twarp) TotK's own fast travel to a spot (runtime/sora_warp_win.c: the map's Travel call main+0x1fd1470 on the
+// scene's WarpMgr; event DmF_SY_WarpIn, NextBanc "MainField"). For the co-op "warp to a friend" (Legend of Kairi sora_warp.h).
+// sora_totk_warp_to: game thread only; 1 = the EventMgr took it, 2 = asked (not known), 0 = refused, -1 = not now (not the
+// game thread), -2 = no WarpMgr / EventMgr refusing (nothing called), -3 = another version / bad numbers. yaw = radians (GUESS).
+// sora_totk_warp_ready: any thread (reads only); 1 = both managers there and the EventMgr takes requests, 0 = not now.
+__declspec(dllexport) int sora_totk_warp_ready(void);
+__declspec(dllexport) int sora_totk_warp_to(const float pos[3], float yaw);
 #endif
