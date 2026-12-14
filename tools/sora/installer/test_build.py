@@ -364,6 +364,8 @@ def test_need_update(base):
             fakes.write(os.path.join(d, *rel.split("/")))
     assert kbuild.need_gb(c) == first, "sora-data without the kept work folder: the whole bake"
     os.makedirs(os.path.join(root, brand.BUILD_CACHE, "kh2bake", "work"))
+    assert kbuild.need_gb(c) == first, "(s335 hotfix) a kept work folder with no release tag bakes every step again"
+    fakes.write(os.path.join(root, brand.BUILD_CACHE, "kh2bake", "work", "made-for.txt"), kbuild.made_for_tag(c) + "\n")
     share = round(max(1.0, kbuild.NEED_GB_BAKE * pins[big]["size"] / total), 1)
     assert kbuild.need_gb(c) == kbuild.NEED_GB + share < first, (kbuild.need_gb(c), share)
     # the bake2 case (s320 review #14): an older zip's install has 18 of 194 pins (3.20 GB, the new 176 = ~0.87 GB missing)

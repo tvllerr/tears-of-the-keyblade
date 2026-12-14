@@ -418,9 +418,30 @@ def need_gb(ctx):
     """GB the install still needs on the folder's drive: the check step's limit and (s320 tester) the number the page shows,
     so the page never says 6.5 GB while the check step asks for 15.5 GB on a first install that still has to bake"""
     need = NEED_GB - (1.0 if os.path.isdir(os.path.join(ctx.root, brand.BUILD_CACHE, "gen")) else 0.0)
-    if not ctx.sora_path and not baked(ctx):
+    if not ctx.sora_path and (not baked(ctx) or made_for_stale(ctx)):
         need += bake_need_gb(ctx)
     return need
+
+
+def made_for_tag(ctx):
+    """(s335 hotfix 0.1.3-alpha.1) the release a bake is made for: "<version> <commit>" from the release's manifest.json;
+    "" without a manifest version (a developer run: kh2bake then keeps every marker, as before)"""
+    m = getattr(ctx, "manifest", None) or {}
+    v = str(m.get("version") or "").strip()
+    return ("%s %s" % (v, str(m.get("commit") or "").strip())).strip() if v else ""
+
+
+def made_for_stale(ctx):
+    """(s335 hotfix) True when the kept work folder was made for another release (or carries no tag): the bake then runs
+    every step again (kh2bake.made_for_guard), so the disk check counts the whole bake"""
+    tag = made_for_tag(ctx)
+    if not tag:
+        return False
+    try:
+        with open(os.path.join(ctx.root, brand.BUILD_CACHE, "kh2bake", "work", "made-for.txt"), encoding="utf-8") as f:
+            return f.read().strip() != tag
+    except OSError:
+        return True
 
 
 def bake_need_gb(ctx):
@@ -434,6 +455,8 @@ def bake_need_gb(ctx):
     d = os.path.join(ctx.root, brand.SORA_DATA)
     if not exp or not os.path.isdir(work):
         return NEED_GB_BAKE
+    if made_for_stale(ctx):
+        return NEED_GB_BAKE       # (s335 hotfix) another release's work folder: every step bakes again
     size = {rel: max(0, int((m or {}).get("size", 0) or 0)) for rel, m in exp.items()}
     have = [rel for rel in exp if os.path.isfile(os.path.join(d, *rel.split("/")))]
     total = sum(size.values())
@@ -593,6 +616,9 @@ def run_bake(ctx):
     os.makedirs(dst, exist_ok=True)
     cfg = dict(BAKE_CFG, kit=os.path.join(ctx.release, *KH2KIT).replace("\\", "/"), kh2img=ctx.kh2["img"],
                kh2exe=ctx.kh2["exe"], out=dst.replace("\\", "/"), work=work.replace("\\", "/"))
+    tag = made_for_tag(ctx)
+    if tag:
+        cfg["made_for"] = tag    # (s335 hotfix) kh2bake.made_for_guard: another release's work folder bakes every step again
     cfgp = ctx.guard.check(os.path.join(bdir, "config.json"))
     with open(cfgp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(cfg, f, indent=1)
@@ -602,8 +628,9 @@ def run_bake(ctx):
     def parse(line):
         if not bp.line(line) and "kh2pick: extracting" in line:
             ctx.progress("sora", 0.01, "unpacking your KINGDOM HEARTS files")
-        if line.startswith("[sorabuild]") and BAKE_ERR.search(line) and not err[0]:
-            err[0] = line.replace("[sorabuild] ", "", 1)
+        # (s336, D3 item 9) kh2bake's own "refused" line (made_for_guard could not reset the work folder) shows like sorabuild's
+        if line.startswith(("[sorabuild]", "[kh2bake]")) and BAKE_ERR.search(line) and not err[0]:
+            err[0] = line.replace("[sorabuild] ", "", 1).replace("[kh2bake] ", "", 1)
     stop = threading.Event()
 
     def ticker():

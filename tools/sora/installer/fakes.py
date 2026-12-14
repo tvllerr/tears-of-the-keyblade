@@ -209,6 +209,8 @@ class FakeRunner:
                 parse("[progress] 2/2 fx_final 1.0 s")
             fake_bake(cfg["out"])
             write(os.path.join(cfg["work"], "done", "fx_final"), "{}")
+            if cfg.get("made_for"):         # (s335 hotfix) as kh2bake.made_for_guard: the work folder's release tag
+                write(os.path.join(cfg["work"], "made-for.txt"), cfg["made_for"] + "\n")
             for rel in self.bad:            # still loads (same header), but not the release's bytes
                 q = os.path.join(cfg["out"], *rel.split("/"))
                 write(q, open(q, "rb").read() + b"another PC's bytes")

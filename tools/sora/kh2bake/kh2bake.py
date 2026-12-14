@@ -299,6 +299,70 @@ def bake_params(cfg):
     print("[kh2bake] params_bake: %d files -> %s" % (len(docs), os.path.join(cfg["out"], "params")), flush=True)
 
 
+# (s335 hotfix 0.1.3-alpha.1, Duet J1/J11) An update keeps build-cache/kh2bake/work, and sorabuild skips any step whose done
+# marker + outputs exist, even when the new release changed that step's inputs (0.1.2-alpha.2 -> 0.1.3-alpha: old cs_build
+# tools, then kbcut_pics fails; camp_text / hud_text keep old results). kbuild.run_bake puts the release in config
+# "made_for"; a full bake whose work folder was made for another release (or none) drops the step markers first, so every
+# step runs again. The two KH2 pick markers stay: each stores its file list's hash and re-picks by itself on a change.
+MADE_FOR = "made-for.txt"
+KEEP_MARKS = ("_kh2pick", "_kh2pick_tears")
+
+
+def made_for_guard(cfg, full):
+    """-> "skip" (not a full bake, or no tag), "same" (made for this release: nothing touched) or "wiped". Order: tag file
+    out, markers out, new tag in (temp + rename), so a run stopped half way finishes the wipe next time.
+    (s336, Duet D3 item 9) A marker or tag file that cannot be removed / written (antivirus, a program holding it open) ends
+    the run with ONE plain line (SystemExit, no traceback). The tag file is already out (or still the old one) by then, so
+    the next run wipes again."""
+    tag = cfg.get("made_for")
+    if not full or not tag:
+        return "skip"
+    work = cfg["work"]
+    p = os.path.join(work, MADE_FOR)
+    try:
+        with open(p, encoding="utf-8") as f:
+            old = f.read().strip()
+    except (OSError, ValueError):
+        old = None
+    if old == tag:
+        return "same"
+    n = 0
+    try:
+        if os.path.lexists(p):
+            os.remove(p)
+        d = os.path.join(work, "done")
+        if os.path.isdir(d):
+            for name in sorted(os.listdir(d)):
+                fp = os.path.join(d, name)
+                if name not in KEEP_MARKS and os.path.isfile(fp):
+                    os.remove(fp)
+                    n += 1
+        os.makedirs(work, exist_ok=True)
+        with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write(tag + "\n")
+        os.replace(p + ".tmp", p)
+    except OSError as e:
+        raise SystemExit("[kh2bake] refused: could not reset the bake's work folder %s for this release (%s). Close anything "
+                         "that has files open there, then try again." % (work, e))
+    print("[kh2bake] work folder made for %s, this release is %s: %d step markers dropped, every step bakes again"
+          % (old or "an older release", tag, n), flush=True)
+    return "wiped"
+
+
+def lock_before_guard(cfg, full):
+    """(s336, Duet D3 item 3) A full bake with a release tag takes sorabuild's one-run-per-work-folder lock BEFORE
+    made_for_guard touches the folder (a second setup on the same folder is refused before it drops anything), and
+    sorabuild.main then must not take it a second time (a 2nd lock on the same file from this process would be refused on
+    Windows). -> the previous sorabuild.hold_run_lock to put back after sorabuild.main, or None (nothing changed: no tag,
+    not a full bake = exactly the old order: sorabuild.main takes the lock itself)."""
+    if not full or not cfg.get("made_for"):
+        return None
+    orig = sorabuild.hold_run_lock
+    orig(cfg["work"])                          # refused = SystemExit("[sorabuild] refused: ...") before any wipe
+    sorabuild.hold_run_lock = lambda work: None
+    return orig
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--config" not in argv:
@@ -309,16 +373,23 @@ def main(argv=None):
     named = [a for i, a in enumerate(argv) if not a.startswith("-") and (i == 0 or argv[i - 1] != "--config")]
     patch(cfg, tears_only=not named)
     selftest = os.environ.get(SELFTEST_ENV) == "1" and not named and "--list" not in argv
-    if "--list" not in argv and not named:
-        argv += ["--list"] if selftest else ["all"]   # all = every step Tears needs (patch) that is not done yet
-    print("[kh2bake] sorabuild %s (copy of Legend of Kairi's), steps: %s" % (SBDIR, " ".join(named or TEARS_STEPS)), flush=True)
-    if cfg.get("heartless") and "--list" not in argv:
-        # (s324 hlfx) sorabuild's opt-in Heartless fx / sfx steps (fxrec_heartless, sfx_heartless: config "heartless", kbuild.BAKE_CFG)
-        # read KH2 files that only tears_kh2_files.json picks (B_BB110.a.us, se200 / se201 / se241): pick them BEFORE sorabuild
-        # runs, not only in bake_own (which then finds them done). Without "heartless" nothing changes here.
-        pick_tears(cfg, kh2_root(cfg))
-    sys.argv = [os.path.join(SBDIR, "sorabuild.py")] + argv
-    sorabuild.main()
+    full = not named and "--list" not in argv and not selftest
+    held = lock_before_guard(cfg, full)          # (s336, D3 item 3) the run lock first, then the wipe
+    try:
+        made_for_guard(cfg, full)                # (s335 hotfix) before any pick / step
+        if "--list" not in argv and not named:
+            argv += ["--list"] if selftest else ["all"]   # all = every step Tears needs (patch) that is not done yet
+        print("[kh2bake] sorabuild %s (copy of Legend of Kairi's), steps: %s" % (SBDIR, " ".join(named or TEARS_STEPS)), flush=True)
+        if cfg.get("heartless") and "--list" not in argv:
+            # (s324 hlfx) sorabuild's opt-in Heartless fx / sfx steps (fxrec_heartless, sfx_heartless: config "heartless", kbuild.BAKE_CFG)
+            # read KH2 files that only tears_kh2_files.json picks (B_BB110.a.us, se200 / se201 / se241): pick them BEFORE sorabuild
+            # runs, not only in bake_own (which then finds them done). Without "heartless" nothing changes here.
+            pick_tears(cfg, kh2_root(cfg))
+        sys.argv = [os.path.join(SBDIR, "sorabuild.py")] + argv
+        sorabuild.main()
+    finally:
+        if held is not None:
+            sorabuild.hold_run_lock = held       # the lock itself stays held until this process ends (sorabuild._RUN_LOCK)
     if selftest:
         lost = sorted(set(TEARS_STEPS) - set(sorabuild.load_steps(cfg)))
         if lost:
