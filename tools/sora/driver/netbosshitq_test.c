@@ -48,7 +48,8 @@ int main(void) {
     in = base(), in.owner = false;   CHECK(!tnbq_drain_now(&in), "a puppet: never (its hits go to the owner)");
     in = base(), in.used = false;    CHECK(!tnbq_drain_now(&in), "no live object: never");
     in = base(), in.nhq = 0;         CHECK(!tnbq_drain_now(&in), "nothing waiting: nothing to do");
-    CHECK(TNB_MENUHITS_DEFAULT == 0, "compiled default stays OFF until main's lab flips it (got %d)", TNB_MENUHITS_DEFAULT);
+    in = base(), in.loading = true;  CHECK(!tnbq_drain_now(&in), "a load (s334 tbossbrain, review334m B3): never: the load removes the Heartless");
+    CHECK(TNB_MENUHITS_DEFAULT == 1, "compiled default ON since the s336 after-merge lab (r1 PASS) (got %d)", TNB_MENUHITS_DEFAULT);
     // every combination: true only for the one row
     int trues = 0;
     for (int m = 0; m < 256; m++) {

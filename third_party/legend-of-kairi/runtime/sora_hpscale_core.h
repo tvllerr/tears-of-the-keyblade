@@ -30,7 +30,8 @@
 #define HPS_STEP 0.5f         // the user's shape: +50 % per extra player at 100 %
 #define HPS_RADIUS_M 60.0f    // GUESS (user s325 brief: "~60 m"): players this near the enemy at the decision count
 #define HPS_PCT_MAX 100
-#define HPS_MAX 64            // records kept (an enemy that leaves the table is decided again only if its record was evicted)
+#define HPS_MAX 64            // records kept (an enemy that leaves the table is decided again only if its record was evicted;
+                              //  (s336 hpskeep) never the record of an enemy loaded here while another is left: hps_here)
 #define HPS_PEERS 8
 #define HPS_SEND_MS 1000      // the owner's records + our hello, once a second
 #define HPS_PEER_MS 5000      // a hello older than this = that peer is not heard
@@ -108,6 +109,7 @@ typedef struct {
     int32_t base, max;     // the decision (max == base: decided, no scaling)
     uint8_t n, pct, from;  // players counted, the room's pct, who decided / sent it (player id)
     uint64_t at;           // when decided / last heard (LRU)
+    bool here;             // (s336 hpskeep) this copy: its enemy was in the game's list at the last look (hps_here)
     uint64_t actor;        // this copy: the actor the extra was added to (0 = none yet)
     int32_t applied;       //   the extra added to it
     int32_t last;          //   its life after our write / as last seen (a rise = a new actor: BotW reloads it full)
@@ -130,12 +132,26 @@ static inline HpsRec *hps_get(HpsTab *t, uint32_t hid, uint64_t now) {
     if (f) return f;
     for (int i = 0; i < HPS_MAX && !f; i++) if (!t->r[i].used) f = &t->r[i];
     if (!f) {  // full: the oldest goes
-        for (int i = 0; i < HPS_MAX; i++) if (!f || t->r[i].at < f->at) f = &t->r[i];
+        // (s336 hpskeep, review J2 #3) ... the oldest of the enemies NOT loaded here. One that is loaded has the extra in its
+        // life: without its record the owner decided it again from that life (the extra twice, on every copy), and a copy that
+        // got the record anew added the extra again to a hurt one. Every record loaded here (64 listed at once): the oldest
+        for (int i = 0; i < HPS_MAX; i++) if (!t->r[i].here && (!f || t->r[i].at < f->at)) f = &t->r[i];
+        if (!f) for (int i = 0; i < HPS_MAX; i++) if (!f || t->r[i].at < f->at) f = &t->r[i];
         t->st.evicted++;
     }
     memset(f, 0, sizeof *f);
     f->used = true, f->hid = hid, f->at = now;
     return f;
+}
+// (s336 hpskeep, review J2 #3) the glue's look at the game's list (hid[0..n), 0 = spawned: no record): the records of the enemies
+// loaded here now are marked, every other one is not (unloaded / dead and gone: its record is the LRU's again). hps_get never
+// throws a marked one out while an unmarked one is left
+static inline void hps_here(HpsTab *t, const uint32_t *hid, int n) {
+    for (int i = 0; i < HPS_MAX; i++) {
+        int j = 0;
+        while (j < n && hid[j] != t->r[i].hid) j++;
+        t->r[i].here = t->r[i].used && j < n;
+    }
 }
 // what Sora's damage formula should read as this enemy's life: its life minus the extra this copy added (never below 1 while
 // alive). An actor we never added to (or hpscale off: nothing added) = life as is.
@@ -190,6 +206,7 @@ static inline HpsRec *hps_decide(HpsTab *t, uint32_t hid, int32_t base, int pct,
     if (!hid || base < 1) return NULL;
     HpsRec *r = hps_get(t, hid, now);
     r->base = base, r->max = hps_scaled(base, pct, n), r->n = (uint8_t)(n < 0 ? 0 : n > 255 ? 255 : n), r->pct = (uint8_t)pct, r->from = me, r->at = now;
+    r->here = true;  // (s336 hpskeep: the owner decides an enemy it has loaded; the glue's next look says so again)
     t->st.decided++;
     if (r->max > r->base) t->st.scaled++;
     else t->st.unscaled++;

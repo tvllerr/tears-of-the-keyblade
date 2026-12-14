@@ -31,8 +31,11 @@
 //           game's own attack does; so there is no separate sensor event to send (take_events: 0) and LoK's forced
 //           "all sensors off" (hand-over, brain back on) is the brain's own (the counted stub). GUESS for other enemies
 //           (Bokoblin weapons): checked on the Construct only.
+//   guard   (s336 esguard, security review J3 #1) a puppet closer than TES_GUARD_IN_M to OUR player (this game's own two
+//           positions: the TE row's and g_tnet_body) is no puppet here: its own brain runs, nothing of its owner's is applied
+//           (tes_guard, sora_totk_netesync_core.h). TOTK_SORA_NET_ESGUARD=0 = off.
 #pragma once
-#include "sora_totk_netesync_core.h"   // (tes_servo / tes_yaw / tes_pack / tes_verb_due / tes_rest: host-tested by tnet_test.c)
+#include "sora_totk_netesync_core.h"   // (tes_servo / tes_yaw / tes_pack / tes_verb_due / tes_rest / tes_guard: host-tested by tnet_test.c)
 
 typedef struct {
     uint64_t actor;
@@ -47,9 +50,11 @@ typedef struct {
     unsigned verbs, faced;   //   verbs started / facing calls taken
     bool rest;               //   standing on the owner's spot: the velocity is the game's own (tes_rest)
     bool used, off;          // off = we told the exe its brain is off (and it said yes)
+    bool guard;              // (s336 esguard) next to our own player: its own brain runs here (tes_guard); never with off
     unsigned applied;        // puppet frames applied
     float err;               // last distance to the target
     float at[3], tgt[3];     // last own position / target (the 1 s line)
+    unsigned short miss;     // (s336 esleak) looks in a row with its enemy away / dead (tes_row_free_due)
 } TesRow;
 
 static struct {
@@ -67,11 +72,15 @@ static struct {
     int (*noreact)(int, uint32_t *);   //   (s325 tcoop03f) sora_totk_ai_noreact, NULL = older exe / key off
     bool noreact_on;         //   TOTK_SORA_NET_ESNOREACT (default 0): a puppet plays no hit reaction of its own (LoK brain off)
     int (*noelem)(int, uint32_t *);   //   (s327 flinchclass) sora_totk_ai_noelem, NULL = older exe / key off
+    bool guard_on;           //   (s336 esguard) TOTK_SORA_NET_ESGUARD (default 1): a puppet next to our own player keeps its own brain
     bool inited, said_off;
+    bool said_full;          // (s336 esleak) the "no free row" line was written (again after a row is freed)
     TesRow r[48];
     struct { uint32_t enums, reads, read_fail, brain_off, brain_on, brain_refused, pup, pup_notoff, pup_nolift, pup_snap, sensor, renew;
              uint32_t verb, verb_again, verb_refused, face, face_refused, rest;
-             uint32_t vc_ok, vc_retry, vc_lost; } st;   // (s325 tcoop03e) asked verbs read back on the puppet / asked again / given up
+             uint32_t vc_ok, vc_retry, vc_lost;         // (s325 tcoop03e) asked verbs read back on the puppet / asked again / given up
+             uint32_t guard, guard_refused, pup_guard;
+             uint32_t freed, full; } st;                // (s336 esleak) rows freed / a new enemy refused: all 48 in use   // (s336 esguard) holds started / brain-off asks refused / puppet frames skipped
 } TES;
 
 static TesRow *tes_row(uint32_t hid, bool make) {
@@ -80,7 +89,12 @@ static TesRow *tes_row(uint32_t hid, bool make) {
         if (TES.r[i].used && TES.r[i].hid == hid) return &TES.r[i];
         if (!TES.r[i].used && !f) f = &TES.r[i];
     }
-    if (!make || !f) return NULL;
+    if (!make) return NULL;
+    if (!f) {   // (s336 esleak: was silent)
+        TES.st.full++;
+        if (!TES.said_full && (TES.said_full = true)) LOG("[esync] all 48 rows in use: hid=%08x is not synced here until a row frees (an enemy that unloads or dies)", hid);
+        return NULL;
+    }
     memset(f, 0, sizeof *f);
     f->used = true, f->hid = hid;
     return f;
@@ -95,6 +109,20 @@ static uint32_t tes_verb(uint64_t actor, int layer, float *t) {
         return 0;
     if (!TE.rd(h + 0x60, t, 4)) *t = NAN;
     return tes_pack(v28, v4c);
+}
+// (s336 esguard, J3 #1) w = hid's loaded row. 1 = it is next to our own player (tes_guard: this game's own positions, our
+// player alive and not DOWNED): its own brain runs here (given back if it was off) and nothing of its owner's is applied.
+// Asked before its brain goes off (tes_brain) and every update while it is off (tes_tick); it is a puppet again at LoK's
+// next brain(0) re-tell (ES_BRAIN_REFRESH_MS) after it left the circle.
+static int tes_guard_hold(TesRow *r, const TeRow *w) {
+    bool was = r->guard;
+    r->guard = tes_guard(was, w->pos, g_tnet_body, TES.guard_on && !NET.dead && !NET.downed) != 0;
+    if (!r->guard) return 0;
+    if (r->off) TES.ai_set(w->actor, w->id, 0), TES.vel(w->actor, w->id, 0, 0, 0, 0), r->off = false;
+    if (was) return 1;
+    TES.st.guard++;
+    if (g_net_esynclog) LOG("[esync] hid=%08x %s is next to you (closer than %.0f m): its own brain runs here until it is %.0f m away", r->hid, w->name, TES_GUARD_IN_M, TES_GUARD_OUT_M);
+    return 1;
 }
 
 // ---- the six (LoK linkpos_esync_* names)
@@ -140,10 +168,11 @@ static void tes_brain(uint32_t hid, int on) {
         else if (r->off) TES.ai_set(r->actor, r->id, 0);
         if (r->off && g_net_esynclog) LOG("[esync] hid=%08x brain back on here", hid);
         if (r->off) TES.st.brain_on++;
-        r->off = false;
+        r->off = r->guard = false;
         return;
     }
     if (!w) { TES.st.brain_refused++; return; }   // (not loaded: LoK tells brain(0) again when it is)
+    if (tes_guard_hold(r, w)) { TES.st.guard_refused++; return; }   // (s336 esguard: next to our player; LoK tells brain(0) again)
     int k = TES.ai_set(w->actor, w->id, TES.mode);
     bool was = r->off && r->actor == w->actor;
     if (!was) r->ahash[0] = r->ahash[1] = 0xffffffffu;   // (s324 tcoop03d: a new puppet starts the owner's verbs at once)
@@ -156,6 +185,7 @@ static void tes_brain(uint32_t hid, int on) {
 static void tes_puppet(uint32_t hid, const EsState *t, int snap) {
     TesRow *r = tes_row(hid, false);
     TeRow *w = te_row_by_hid(hid);
+    if (r && r->guard) { TES.st.pup_guard++; return; }   // (s336 esguard: next to our player, its own brain runs: counted apart)
     if (!r || !r->off || !w || w->actor != r->actor) { TES.st.pup_notoff++; return; }   // (never move an enemy whose brain runs)
     float pos[3], v[3];
     if (!TE.rd(w->actor + 0x2b4, pos, 12)) return;
@@ -275,6 +305,11 @@ static void tes_init(void) {
             : k == 0 ? "OFF: the soraai sites are off (TOTK_SORA_AI=0 at start)" : "OFF: this totk.exe has no sora_totk_ai_noelem");
         if (k != 1) TES.noelem = NULL;
     }
+    // (s336 esguard, J3 #1) TOTK_SORA_NET_ESGUARD: a puppet next to our own player keeps its own brain (tes_guard). 0 = off.
+    const char *eg = sora_totk_cfg("TOTK_SORA_NET_ESGUARD");
+    TES.guard_on = eg && *eg ? *eg == '1' : TES_GUARD_DEFAULT;   // (the start key wins: 0 = off, 1 = on)
+    LOG("[tnet] stage 3c: a puppet closer than %.0f m to you keeps its own brain, until %.0f m (TOTK_SORA_NET_ESGUARD, compiled default %d): %s", TES_GUARD_IN_M,
+        TES_GUARD_OUT_M, TES_GUARD_DEFAULT, TES.guard_on ? "on" : "off");
     const char *e = sora_totk_cfg("TOTK_SORA_NET_AIMODE");
     TES.mode = e && *e ? atoi(e) : 3;
     if (TES.mode < 1 || TES.mode > 4) TES.mode = 3;
@@ -289,7 +324,21 @@ static void tes_init(void) {
         !TES.face_on ? "off (TOTK_SORA_NET_ESFACE=0)" : TES.face ? "on (sora_totk_enemy_face)" : "OFF (this totk.exe has no sora_totk_enemy_face)");
 }
 // every world update after te_tick: renew the brain-off of the puppets still loaded (the exe lapses them after 90 updates)
+// (s336 esleak) free the rows of enemies that left (tes_row_free_due); every update with the world up, before the brain renewal
+static void tes_sweep(void) {
+    for (int i = 0; i < 48; i++) {
+        TesRow *r = &TES.r[i];
+        if (!r->used) continue;
+        TeRow *w = te_row_by_hid(r->hid);
+        int here = w != NULL, dead = w && w->life_ok && w->life <= 0;
+        if (!tes_row_free_due(here, dead, r->off, &r->miss)) continue;
+        if (g_net_esynclog) LOG("[esync] hid=%08x row freed (%s for %d looks%s)", r->hid, here ? "dead here" : "not loaded here", TES_FREE_MISS, r->off ? ", was a puppet" : "");
+        memset(r, 0, sizeof *r);
+        TES.st.freed++, TES.said_full = false;
+    }
+}
 static void tes_tick(void) {
+    tes_sweep();   // (s336 esleak)
     if (!TES.sites) return;
     for (int i = 0; i < 48; i++) {
         TesRow *r = &TES.r[i];
@@ -301,15 +350,17 @@ static void tes_tick(void) {
             if (g_net_esynclog) LOG("[esync] hid=%08x %s died here: its brain is back on for its death", r->hid, w->name);
             continue;
         }
+        if (tes_guard_hold(r, w)) continue;   // (s336 esguard: it came next to our player as a puppet: its brain is back on)
         if (TES.ai_set(w->actor, w->id, TES.mode) == 1) TES.st.renew++;
     }
 }
 static void tes_stats_line(void) {
     uint32_t a[7] = {0};
     if (TES.ai_stats) TES.ai_stats(a);
-    int off = 0;
+    int off = 0, used = 0;
     float err = 0;
     const TesRow *m = NULL;
+    for (int i = 0; i < 48; i++) used += TES.r[i].used;   // (s336 esleak)
     for (int i = 0; i < 48; i++)
         if (TES.r[i].used && TES.r[i].off) {
             off++, err = fmaxf(err, TES.r[i].err);
@@ -346,7 +397,7 @@ static void tes_stats_line(void) {
             }
         }
     }
-    uint32_t vs[4] = {0}, nr[3] = {0}, ne[3] = {0};
+    uint32_t vs[4] = {0}, nr[3] = {0}, ne[3] = {0}, gd[3] = {TES.st.guard, TES.st.guard_refused, TES.st.pup_guard};   // (s336 esguard)
     if (TES.verb_stats) TES.verb_stats(vs);
     if (TES.noreact) TES.noreact(-1, nr);   // (s325 tcoop03f, TOTK_SORA_NET_ESNOREACT=1 only)
     if (TES.noelem) TES.noelem(-1, ne);     // (s327 flinchclass, TOTK_SORA_NET_ESNOELEM=1 only)
@@ -357,4 +408,10 @@ static void tes_stats_line(void) {
         TES.st.pup, TES.st.pup_snap, TES.st.pup_notoff, TES.st.pup_nolift, err, TES.st.reads, TES.st.read_fail, a[1], a[2], a[3], a[4], a[6], TES.st.sensor,
         TES.st.verb, TES.st.verb_again, TES.st.verb_refused, vs[0], vs[1], vs[2], TES.st.vc_ok, TES.st.vc_retry, TES.st.vc_lost, TES.st.face, TES.st.face_refused, TES.st.rest, tes_noreact_txt(TES.noreact != NULL, nr),
         tes_noelem_txt(TES.noelem != NULL, ne));
+    // (s336 lab j8r1: the guard part at the end of the line above was cut by LOG's 512-byte line: its own line now)
+    const char *gt = tes_guard_txt(TES.guard_on, gd);
+    if (*gt) LOG("[tnet] 1 s stage 3c guard: %s", gt + 2);
+    // (s336 esleak) the row table's counts, on their own line too (only once a row was freed or refused)
+    const char *rt = tes_rows_txt(used, TES.st.freed, TES.st.full);
+    if (*rt) LOG("[tnet] 1 s stage 3c rows: %s", rt + 2);
 }

@@ -37,13 +37,17 @@
 // (sora_totk_netbatch_core.h; 3 Heartless: 60 -> 20 packets/s per friend), split only past one LoK packet. The records are the
 // same bytes; the receiver takes them in order exactly as single packets (nb_take per record). Key TOTK_SORA_NETBATCH (read
 // once; default 1 = batched, since Tears co-op is unreleased; 0 = one packet per record as before s328). A receiver takes both.
+// s336 tpasslost (review J2 #1): LEAVE's PASS goes to one friend, who may have no copy of it (no free place, his key off). A puppet
+// whose owner is still live but sends no STATE of it (1 s while his world loads, else 3 s) is now taken over in the TAKE turn by
+// the copies that draw it, instead of being removed after 3 s on every copy (sora_totk_netboss_core.h tnb_owner_gone).
 #pragma once
 #ifdef SORA_TOTK_NET
 
 enum { NBR_NONE = 0, NBR_OWNER, NBR_PUPPET };
 #define NB_HITQ 8
 #define NB_OWNER_GONE_MS 1000    // GUESS: the owner's slot not live this long = he left (LoK's 10 s quiet already dropped him)
-#define NB_STATE_LOST_MS 3000    // GUESS: no STATE this long while he is still live = his copy lost it: the puppet goes
+#define NB_STATE_LOST_MS 3000    // GUESS: no STATE this long while he is still live = his copy lost it: our take-over turn starts
+                                 // (s336 tpasslost; before: the puppet went). While his world loads: NB_OWNER_GONE_MS
 #define NB_REMOTE_MS 2000        // a friend's STATE within this long = "his boss is out" (one boss a room)
 #define NB_ROOM_LOST_MS 500      // (s327) GUESS: no ROOM this long = the puppet's orbs go off (the chandelier holds)
 #define NB_GONE_KEEP_MS 3000     // (s327) a boss gone here: a late STATE of it (unreliable samples) makes no new puppet
@@ -72,6 +76,7 @@ typedef struct {
     bool hl;                     // (s327 hlcoop) a common Heartless (sora_totk_nethl.h: ops 7..11, no boss rules)
     uint8_t kind;                // (s327 hlcoop) its kind when it became ours / our puppet (a place reused by another kind = gone)
     float shock_age;             // (s327 hlcoop) puppet: the owner's last shockwave age taken (sora_totk_nethl.h nh_puppet_state)
+    uint16_t hits;               // (s336 tkillpay) puppet: the HITs this copy sent to its owner (its KILL pays where we took part)
 } NbObj;
 
 static struct {
@@ -387,6 +392,17 @@ static void nb_promote(int i, const float tg[3]) {
     if (nb_ev(n)) LOG("[netboss] %s's %s (boss %04x) runs HERE now (puppet #%d -> owner): act %s, HP %d / %d", nb_who(was), hl_kind(o)->name, n->id, i,
         hl_act_name(o), o->hp, o->hp_max);
 }
+// (s336 tkillpay, review J3 #2) the puppet's KILL: did this copy take part in the fight (netboss_core tnb_kill_part: a HIT of
+// ours went to its owner, or our Sora stands near the puppet now)? < 0 = no: no reward here. dist = m to it (-1 = not known)
+static int nb_kill_part(int i, float *dist) {
+    const NbObj *n = &NB.o[i];
+    TnbKillIn k;
+    memset(&k, 0, sizeof k);
+    k.hit = n->hits > 0, k.have_me = NET.have_feet, k.r = n->hl ? (float)g_sharexp_r : TNB_KILL_NEAR_M;
+    memcpy(k.me, NET.feet, sizeof k.me);
+    for (int c = 0; c < 3; c++) k.at[c] = HL.o[i].pos[c] * KH_SCALE;
+    return tnb_kill_part(&k, dist);
+}
 static int nb_tick_hook(int i, float kh, float tg[3]) {
     NbObj *n = &NB.o[i];
     if (n->role == NBR_OWNER) { nb_apply_hits(i); nb_target(i, tg); return 0; }
@@ -394,7 +410,15 @@ static int nb_tick_hook(int i, float kh, float tg[3]) {
     if (n->promote) { nb_promote(i, tg); nb_target(i, tg); return 0; }
     if (n->kill && !n->paid) {   // (the owner's KILL: our own kill pay, the boss reward in OUR save)
         n->paid = true;
-        if (n->hl) nh_kill_pay(i, n->killer);   // (s327 hlcoop: a Heartless: LoK's shared-EXP rule)
+        float d;
+        if (nb_kill_part(i, &d) < 0) {   // (s336 tkillpay: we sent no HIT of it and are not near it: its death effect only)
+            const HlObj *o = &HL.o[i];
+            float at[3] = {o->pos[0] * KH_SCALE, o->pos[1] * KH_SCALE + 0.3f, o->pos[2] * KH_SCALE};
+            hl_death_fx(i, at, KH_SCALE);
+            if (nb_ev(n)) LOG("[netboss] KILL of %s's %s (%s %04x, landed by %s): NO reward here (no HIT of ours went to it and it is %.0f m "
+                              "from us, -1 = not known; within %.0f m pays), its death effect only", nb_who(n->owner), hl_kind(o)->name, nb_what(n), n->id,
+                              nb_who(n->killer), (double)d, (double)(n->hl ? (float)g_sharexp_r : TNB_KILL_NEAR_M));
+        } else if (n->hl) nh_kill_pay(i, n->killer);   // (s327 hlcoop: a Heartless: LoK's shared-EXP rule)
         else {
             LOG("[netboss] KILL of %s's %s (boss %04x, landed by %s): paid here too", nb_who(n->owner), hl_kind(&HL.o[i])->name, n->id, nb_who(n->killer));
             hl_pay(&HL.o[i], i, KH_SCALE);
@@ -417,6 +441,7 @@ static bool nb_hit_hook(int i, int dmg, int react, int element, int atkp, const 
     int len = tnb_pack_hit(body, sizeof body, &h);
     nb_send(k, TNB_NET_BOSS, body, n->hl ? tnh_mark(body, len) : len);   // (s327 hlcoop: a Heartless's = op 8)
     NB.st.hit_tx++;
+    if (n->hits < 0xffff) n->hits++;   // (s336 tkillpay: this copy fights it: its KILL pays here, nb_kill_part)
     if (nb_ev(n)) LOG("[netboss] HIT #%u on %s's %s #%d sent to its owner: KH %d (%s, atkp %d, reaction %d, element %d%s); its HP here %d / %d", h.hseq, nb_who(n->owner),
         hl_kind(o)->name, i, h.dmg, h.src ? "spell" : "blade", atkp, react, element, h.flags ? ", finisher" : "", o->hp, o->hp_max);
     return true;
@@ -494,13 +519,14 @@ static void nb_take(int k, uint8_t player, const uint8_t *b, int n, uint64_t now
         NB.st.st_rx++;
         if (!hl) NB.remote_id = s.id, NB.remote_ms = now;   // (s327 hlcoop: "one boss a room" counts the bosses only)
         int mo = nb_find(s.id, NBR_OWNER);
-        if (mo >= 0 && NB.o[mo].hl != hl) return;   // (an id of the other machinery: never ours)
+        if (mo >= 0 && !tnb_same_one(NB.o[mo].hl, NB.o[mo].kind, hl, s.kind)) return;   // (an id of the other machinery: never ours; s336
+                                                                                         //  tbossid: nor another kind's = an id used again: we keep running ours)
         if (mo >= 0) {   // (we run it: we took it over / it was passed to us)
             if (!tnb_taker_yields(NET.me, player, s.id)) return;   // (s327: we keep it: ours is the spawner's / the smaller id; he yields on ours)
             nb_demote(mo, player, (s.id >> 8) == player ? "its spawner is back: it runs there again" : "two took it over: the smaller player id keeps it");
         }
         int i = nb_find(s.id, NBR_PUPPET);
-        if (i >= 0 && (NB.o[i].hl != hl || NB.o[i].kind != s.kind)) return;   // (s327 hlcoop: not the one we draw)
+        if (i >= 0 && !tnb_same_one(NB.o[i].hl, NB.o[i].kind, hl, s.kind)) return;   // (s327 hlcoop: not the one we draw)
         if (i >= 0 && NB.o[i].have && NB.o[i].owner == player && !tnb_cnt_newer(s.cnt, NB.o[i].st.cnt)) { NB.st.st_old++; return; }   // (s327: late / twice)
         if (i < 0 && nb_gone_recent(s.id, now)) { NB.st.st_gone++; return; }   // (s327: a late sample of a boss gone here)
         if (i < 0) {
@@ -538,7 +564,7 @@ static void nb_take(int k, uint8_t player, const uint8_t *b, int n, uint64_t now
         if (i >= 0 && NB.o[i].hl != hl) i = -1;
         if (m.op == TNB_KILL) {
             NB.st.kill_rx++;
-            if (i >= 0) NB.o[i].kill = true, NB.o[i].killer = m.b;
+            if (i >= 0) NB.o[i].kill = true, NB.o[i].killer = tnb_kill_by(m.b, NET.me, player, NB.o[i].hits > 0);   // (s336 tkillpay: "our kill" = we sent a HIT)
             else if (!hl || NH.log) LOG("[netboss] KILL of %s's boss %04x: it was not on screen here: no reward here", nb_who(player), m.id);
         } else if (m.op == TNB_GONE) {
             NB.st.gone_rx++;
@@ -629,6 +655,7 @@ static void nb_hpscale_spawn(int i, HlObj *o, uint16_t id) {
 }
 
 #include "sora_totk_netbosshitq.h"   // (s334 tbosshitq: a friend's hits land behind our menu, TOTK_SORA_NETBOSS_MENUHITS; off = nothing)
+#include "sora_totk_netbossbrain.h"  // (s334 tbossbrain: the boss keeps fighting behind our menu, same key; off = nothing)
 
 // ---- after each net step (tnet_frame; the paused tick: drain + states only): packets in, ownership, timeouts, states out
 static void nb_frame(uint64_t now, bool paused) {
@@ -648,23 +675,34 @@ static void nb_frame(uint64_t now, bool paused) {
         } else if (n->role == NBR_PUPPET && !o->used) n->role = NBR_NONE;
         else if (n->role == NBR_NONE && o->used && nb_synced(o->kind)) {   // (spawned here this update: ours; s327 hlcoop: + the common Heartless)
             memset(n, 0, sizeof *n);
-            n->role = NBR_OWNER, n->owner = n->killer = NET.me, n->id = tnb_id(NET.me, ++NB.serial), n->target = NET.me, n->sent_slot = -1;
+            uint16_t ids[HL_MAX];   // (s336 tbossid: an id on our table, ours or a puppet's, is not given again: tnb_serial_next)
+            int m = 0;
+            for (int j = 0; j < HL_MAX; j++) if (NB.o[j].role != NBR_NONE) ids[m++] = NB.o[j].id;
+            NB.serial = tnb_serial_next(NET.me, NB.serial, ids, m);
+            n->role = NBR_OWNER, n->owner = n->killer = NET.me, n->id = tnb_id(NET.me, NB.serial), n->target = NET.me, n->sent_slot = -1;
             n->hl = !hl_boss_of(o->kind), n->kind = (uint8_t)o->kind, NH.st.owned += n->hl;
             if (nb_ev(n)) LOG("[netboss] our %s #%d = %s %04x: its brain runs here, 20 Hz STATE to the friends, their hits come here", hl_kind(o)->name, i, nb_what(n), n->id);
             nb_hpscale_spawn(i, o, n->id);   // (s327 hpscale2: co-op HP scaling, once, before its first STATE)
         } else if (n->role == NBR_PUPPET && !n->promote) {
             int k = nb_live_slot(n->owner);
-            if (k < 0 && !n->gone_ms) {   // (s327: our turn to take it: the smallest live player id first, tnb_take_rank)
+            // (s336 tpasslost) live, but no STATE of it for 1 s while his world loads / 3 s else = his copy lost it and nobody runs
+            // it (his PASS went to a friend with no copy of it): gone as if he left = our turn. Before s336: removed here after 3 s.
+            bool loading = k >= 0 && NET.slot[k].p.n > 0 && (NET.slot[k].p.ring[NET.slot[k].p.n - 1].flags & NF_LOADING);
+            bool gone = tnb_owner_gone(k >= 0, n->have, now - n->st_ms, loading ? NB_OWNER_GONE_MS : NB_STATE_LOST_MS);
+            if (gone && !n->gone_ms) {   // (s327: our turn to take it: the smallest live player id first, tnb_take_rank)
                 n->gone_ms = now, n->take_wait = tnb_take_wait_ms(nb_take_rank(n->owner));
-                if (n->take_wait > NB_OWNER_GONE_MS && nb_ev(n))
+                if (k >= 0 && nb_ev(n))
+                    LOG("[netboss] %s (the owner of %s %04x) is live but sent no STATE of it for %u ms%s: nobody runs it; ours in %u ms if no STATE comes",
+                        nb_who(n->owner), nb_what(n), n->id, (unsigned)(now - n->st_ms), loading ? " (his world loads)" : "", n->take_wait);
+                else if (n->take_wait > NB_OWNER_GONE_MS && nb_ev(n))
                     LOG("[netboss] %s (the owner of %s %04x) is gone: a friend with a smaller player id takes it first; ours in %u ms if no STATE comes",
                         nb_who(n->owner), nb_what(n), n->id, n->take_wait);
             }
-            if (k >= 0) n->gone_ms = 0;
+            if (!gone) n->gone_ms = 0;
             if (n->gone_ms && now - n->gone_ms > n->take_wait) {
-                if (o->hp > 0) { n->promote = true; if (nb_ev(n)) LOG("[netboss] %s (the owner of %s %04x) left: it will run here", nb_who(n->owner), nb_what(n), n->id); }
-                else nb_drop_local(i, "its owner left after its kill");
-            } else if (k >= 0 && n->have && now - n->st_ms > NB_STATE_LOST_MS) nb_drop_local(i, "no STATE from its owner for 3 s");
+                if (o->hp > 0) { n->promote = true; if (nb_ev(n)) LOG("[netboss] %s (the owner of %s %04x) %s: it will run here", nb_who(n->owner), nb_what(n), n->id, k >= 0 ? "lost it" : "left"); }
+                else nb_drop_local(i, k >= 0 ? "its owner sent no STATE after its kill" : "its owner left after its kill");
+            }
         }
     }
     nbq_frame(paused);   // (s334 tbosshitq: before the STATE, so it carries the HP; key off = returns at once)
@@ -707,12 +745,13 @@ static void nb_init(void) {
     NB.batch = !(e && *e && atoi(e) == 0);
     nh_init();   // (s327 hlcoop: TOTK_SORA_NETHL, the common Heartless on the same hooks)
     nbq_init();   // (s334 tbosshitq: TOTK_SORA_NETBOSS_MENUHITS, read once)
+    hlb_init();   // (s334 tbossbrain: TOTK_SORA_NETBOSS_MENUDRAW + the pay hook, only with MENUHITS 1)
     if (NB.on || NH.on) g_hl_nb_spawn_ok = nb_spawn_ok, g_hl_nb_tick = nb_tick_hook, g_hl_nb_hit = nb_hit_hook, g_hl_nb_killed = nb_killed_hook;
     LOG("[netboss] co-op bosses (TOTK_SORA_NETBOSS) %s%s; netbosslog %d; samples %s (TOTK_SORA_NETBATCH %d)", NB.on ? "ON: Dark Thorn in co-op (owner runs it, friends see it, shared HP)" : "off: the Heartless + bosses stay single player",
         NB.on && !g_boss ? " (TOTK_SORA_BOSS is 0 here: a friend's boss is not shown)" : "", NB.log,
         NB.batch ? "one BATCH packet a tick for every owned one" : "one packet per Heartless / boss (before s328)", NB.batch);
 }
 static void nb_unload(void) {
-    g_hl_nb_spawn_ok = NULL, g_hl_nb_tick = NULL, g_hl_nb_hit = NULL, g_hl_nb_killed = NULL, g_hl_nb_common = false;
+    g_hl_nb_spawn_ok = NULL, g_hl_nb_tick = NULL, g_hl_nb_hit = NULL, g_hl_nb_killed = NULL, g_hl_nb_common = false, g_hl_pay_waits = NULL;   // (s334 tbossbrain: + the pay hook)
 }
 #endif

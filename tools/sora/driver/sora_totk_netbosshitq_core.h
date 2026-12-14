@@ -11,15 +11,16 @@
 // enemy's own update applies: it lands while the owner sits in a menu. LoK has no co-op Heartless (sora_heartless.h removes
 // them while a friend is connected), so this is LoK's enemy rule on the Tears boss: the hits land on the net step (the same
 // game-thread update, sora_mod_frame -> tnet_frame -> nb_frame), with the boss's own reaction, shared HP and kill.
-// NOT done here (a question for the report): the boss's brain still waits behind the owner's menu (LoK's enemies keep moving).
+// (s334 tbossbrain) the boss's brain now runs behind the owner's menu too (sora_totk_netbossbrain.h, the same key).
 //
-// Key TOTK_SORA_NETBOSS_MENUHITS (read once; compiled default TNB_MENUHITS_DEFAULT = 0: off = exactly as before, the hits wait
-// in the queue for the body's tick and the 9th on is dropped).
+// Key TOTK_SORA_NETBOSS_MENUHITS (read once; compiled default TNB_MENUHITS_DEFAULT = 1 since s336 bb: after-merge lab r1 PASS
+// on t336-bb; 0 = exactly as before, the hits wait in the queue for the body's tick and the 9th on is dropped). Only acts
+// while netnopause is 1 (the owner's menu does not pause the world).
 #pragma once
 #include <stdbool.h>
 
 #ifndef TNB_MENUHITS_DEFAULT
-#define TNB_MENUHITS_DEFAULT 0
+#define TNB_MENUHITS_DEFAULT 1
 #endif
 
 typedef struct {
@@ -31,9 +32,10 @@ typedef struct {
     bool owner;      // the object is ours (NBR_OWNER)
     bool used;       // its Heartless object is live (HlObj.used)
     int nhq;         // friend hits waiting
+    bool loading;    // (s334 tbossbrain, review334m B3) NET.loading: a load is about to remove the Heartless: never
 } TnbqIn;
 
 // true = apply this object's waiting friend hits now, on the net step
 static inline bool tnbq_drain_now(const TnbqIn *in) {
-    return in->key && in->on && in->net_on && !in->paused && in->body_off && in->owner && in->used && in->nhq > 0;
+    return in->key && in->on && in->net_on && !in->paused && in->body_off && in->owner && in->used && in->nhq > 0 && !in->loading;
 }

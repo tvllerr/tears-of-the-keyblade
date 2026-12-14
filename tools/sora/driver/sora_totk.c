@@ -561,6 +561,7 @@ __declspec(dllimport) void sora_draw_actor_pose(int id, int slot, float clock, c
 #include "sora_totk_mickey.h"  // (s321 m1: KH2's Mickey rescue, LoK sora_mickey.h + sora_mkchoice.h; TOTK_SORA_MICKEY; LAST: it chains the hooks above)
 #include "sora_totk_aircombo.h" // (s322 aircombo: LoK's air combo on the servo: jump starts, ground -> air entries, the land cut; TOTK_SORA_AIRCOMBO)
 #include "sora_totk_ghost.h"   // (s321 ghost: LoK's water ghost, Sora + the party; TOTK_SORA_GHOST default 35 = LoK's)
+#include "sora_totk_skate.h"   // (s337 tskate: LoK's KH2 skateboard at the Great Sky Island shrines, LoK sora_skate.h; TOTK_SORA_SKATE default SKATE_DEFAULT)
 #ifdef SORA_TOTK_NET   // (s324 tcoop01: a shown co-op friend's ribbons win the party's 2 / 3, LoK av_ribbon_busy; sora_totk_netav.h)
 static bool av_ribbon_busy(int r);
 #define PFX_RIBBON_BUSY(r) av_ribbon_busy(r)
@@ -702,10 +703,11 @@ static void sora_mod_frame_body(void) {
     // (s320 fixrev, review #1: orbs_init in the chain, after levels (TL.on) + drive (g_orb_drive_gain): its "munny" sidecar
     // hook exists before the first world update reads the slot's sidecar; orbs_tick's lazy start stays as a guard)
     // (fixrev #8: g_combo_kb_hook = the Keyblade's own Combo Plus / Air Combo Plus, always, LoK ab_combo_lim)
-    if (!g_calls++) init_once(), combo_init(), hits_init(), hurt_init(), tgt_init(), levels_init(), wv_init(), magic_init(), kbt_init(), g_combo_kb_hook = kbt_combo_lim, kbm_init(), abt_init(), cht_init(), guard_init(), moves_init(), mimic_init(), camp_init(), abilcmd_init(), items_init(), drive_init(), orbs_init(), seek_init(), kbthrow_init(), kbthrow_chain(), kbbeam_init(), nofall_init(), move_init(), gear_init(), kbtog_init(), bstance_init(), outfit_init(), bdodge_init(), airhold_init(), ribbon_init(), kbribbon_init(), kbfx_init(), dream_init(), light_init(), invsora_init(), padhip_init(), mickey_init(), party_init(), summon_init(), plimit_init(), g_pl_pvoice = plimit_pvoice, sumlimit_init(), abilfx_init(), aircombo_init(), def_init(), cust_init(), t0_init(), magic2_init(), growth_init(), fire_init(), repel_init(), kbspan_init(), bow_init(), bow_chain(), holdshow_init(), heartless_init();
+    if (!g_calls++) init_once(), combo_init(), hits_init(), hurt_init(), tgt_init(), levels_init(), wv_init(), magic_init(), kbt_init(), g_combo_kb_hook = kbt_combo_lim, kbm_init(), abt_init(), cht_init(), guard_init(), moves_init(), mimic_init(), camp_init(), abilcmd_init(), items_init(), drive_init(), orbs_init(), seek_init(), kbthrow_init(), kbthrow_chain(), kbbeam_init(), nofall_init(), move_init(), gear_init(), kbtog_init(), bstance_init(), outfit_init(), bdodge_init(), airhold_init(), ribbon_init(), kbribbon_init(), kbfx_init(), dream_init(), light_init(), invsora_init(), padhip_init(), mickey_init(), party_init(), summon_init(), plimit_init(), g_pl_pvoice = plimit_pvoice, sumlimit_init(), abilfx_init(), aircombo_init(), def_init(), cust_init(), t0_init(), magic2_init(), growth_init(), fire_init(), repel_init(), kbspan_init(), bow_init(), bow_chain(), holdshow_init(), skate_init(), heartless_init();
     diag_tick();   // (s323 screens: LoK dg_tick on the last update's flags; key off = nothing)
     diag_playing();   // (s323 screens: LoK g_dg_playing, before any return: no idle motion = E1 after 30 s)
     if (!g_ready) return;
+    hlb_body_top();   // (s334 tbossbrain: what waited behind our menu: drops (no world / load / Game Over) first, then the pay with the camp closed + the hurt baseline; nothing waiting = nothing)
     heartless_gameover();   // (s328 hlgo: TotK's Game Over -> Continue = LoK's load after BotW's Continue: the Heartless / bosses go; TOTK_SORA_HLGO 0 / none out = nothing)
     if (gameover_frame()) { cl_paused(); return; }   // (s323 screens: KH2's Game Over owns the draw while TotK's GameOver_00 is up, LoK's not-driving branch; key off = nothing) (s328 tclhole: no holder tick here, the lock's lease kept; no lock = nothing)
     float p[3];
@@ -746,6 +748,7 @@ static void sora_mod_frame_body(void) {
         g_dg_nolink = t >= 0 && !(sora_totk_world_flags() & 6);   // (s323 screens: LoK E2, a world but no Link)
         wtint_rest();                           // (s323 feet: no glow left over across a load)
         heartless_rest();                       // (s324 hltears: the Heartless go across a load, LoK hl_frame)
+        skate_rest();                           // (s337 tskate: off the board across a load, LoK skt_tick's "dead / loading")
         return;
     }
     double dt = g_last_t >= 0 ? t - g_last_t : 0;
@@ -826,7 +829,13 @@ static void sora_mod_frame_body(void) {
         plimit_tick(p, kh);             // (s321 l1: a party Limit's members, effects, hits; invulnerable = the guard's drop, LoK pl_invuln)
     }
     if (!kt_free) kbthrow_rest(), plimit_other(camp_had);
+    bool sk_ground = SKATE.on && verb_phase(v) == PH_GROUND && swing_ok(v) && MX.mode && MX.mode() == 0;   // (s337 tskate: LoK st == LINK_GROUND; key off = no call)
+    if (SKATE.on) {
+        int32_t sl = -1, sx = -1;
+        skate_tick(p, wf, sk_ground, sora_totk_link_life(&sl, &sx) == 1 && sl <= 0);   // (s337 tskate: LoK skt_tick: auto get-off, the boards, the reach; key off = nothing)
+    }
     move_tick(p, kh, v, wf, kt_free, t);   // (s320 move: LoK's KH2 movement on Link's Cct, TOTK_SORA_MOVE=1; off = nothing)
+    skate_post(p, sk_ground);              // (s337 tskate: the servo let go of a rider = LoK's "Link's own state" / "hit" get-off)
 #ifdef SORA_TOTK_NET
     du_mag_drive(p, kh, v, kt_free);   // (s325 tcoop05c: LoK du_mag_drive after the driving tick's velocity out: a duel Magnet pull on us; none = nothing)
 #endif
@@ -887,6 +896,9 @@ static void sora_mod_frame_body(void) {
     padhip_tick(g_sora_shown, (wf & 1) != 0, p);   // (s321 menus: the Purah Pad on Sora's hip, LoK sh_tick; attach slot 1)
     gear_hand(g_sora_shown && MI.cls == MC_NONE);   // (s321 gear2: Link's weapon in Sora's hand, LoK wpn_tick; not in a mimic: hands busy)
     if (gear_hand_shown()) sora_draw_actor_weapon(g_fm_body, false);
+#ifdef SORA_TOTK_NET
+    tng_local();   // (s337 tgear: LoK net_gear_local right after wpn_tick: our TotK weapon for the friends; key 0 = not called)
+#endif
     if (pl_kb_hidden()) sora_draw_actor_weapon(g_fm_body, false);   // (s321 l1: Duck Flare, Donald rides Sora's hand, LoK df_kb)   // (LoK sora_draw.c: linkpos_weapon_shown hides the Keyblade)
     kbt_tick();   // (s320 menub: the equipped Keyblade in the hand, TOTK_SORA_KB=1)
     cxp_tick(wf, p);   // (s320 world: a chest opening starts KH2's chest motion, drawn inside mimic_tick; TOTK_SORA_CHESTANIM=1)
@@ -895,7 +907,8 @@ static void sora_mod_frame_body(void) {
     bow_tick();   // (s323 bow: Link's bow / torch / thrown weapon on Sora, after the mimic read Link's bones; keys off = nothing)
     holdshow_tick(v, g_sora_shown, (wf & 2) || MK.body, p);   // (s328 holdshow: the held items on Sora, LoK hold_tick's gear show; key off = nothing)
     kbtog_fx(kb_hid, kt_free && !mim && (A.special || swing_ok(v) || verb_hurt(v)), p);   // (s321 kbtog: LoK kbdrawfx, Sora driving + his own pose)
-    if (!mim && !sm_call_draw(kh) && !fm_swap_draw(kh, FM.log)) fik_pose_draw(kh);   // (s320 mimic: Link's pose instead, TOTK_SORA_MIMIC; off = pose_draw; s321 s1: Sora's summon call on its own actor; s324 mickey2: LoK's Drive swap blend, TOTK_SORA_FMBLEND)
+    if (skate_draw(kh, p)) {}   // (s337 tskate: KH2's skate rider + board, one actor, in place of the body, LoK; not riding / key off = the line below)
+    else if (!mim && !sm_call_draw(kh) && !fm_swap_draw(kh, FM.log)) fik_pose_draw(kh);   // (s320 mimic: Link's pose instead, TOTK_SORA_MIMIC; off = pose_draw; s321 s1: Sora's summon call on its own actor; s324 mickey2: LoK's Drive swap blend, TOTK_SORA_FMBLEND)
     cxp_post(mim);
     kbribbon_tick();        // (s321 kbribbon: each ribbon's look = its Keyblade's, LoK kbfx_trail; key off = nothing)
     if (!ribbon_swing(p) && !kbspan_swing(p))   // (s321 polish: in a Drive Form its own blades + windows, LoK; s323 wall: kbspan's stretched ribbon; else / keys off = the s319 call)
@@ -951,16 +964,19 @@ static void sora_mod_frame_body(void) {
 #endif
 // the paused tick's own steps: sora_mod_present's, and (s332 tnopause) a player update's while the world runs behind a menu
 static void paused_tick(void) {
+    skt_quiet();   // (s337 tskate: LoK skt_quiet, no roll loop under a menu)
     cl_paused();   // (s328 review L2: a pause longer than the lease must not open the command lock; no lock = nothing)
     camp_present(), savept_present(), invsora_present(INV_CAMP_COVERS()), fire_present(), gameover_present(), ready_present();   // (s320 world: the save point tab jump runs on while paused; s321 menus: Sora in TotK inventory; s328 readystate: the paused tick's READY state)
 }
 __declspec(dllexport) void sora_mod_present(void) {
 #ifdef SORA_TOTK_NET
+    g_tnop_in_present = true;   // (s334 tfollow334, review334m T1: g_tnop_body_off is a player update's; the verb note must not trust it here)
     tnop_tick(GetTickCount64());   // (s332 tnopause F1b: an orphaned put-back healed; nothing but one ledger read unless one is out)
 #endif
     if (g_calls) paused_tick();
 #ifdef SORA_TOTK_NET
     if (g_calls) tnet_present();   // (s324 tcoop01: the net's keepalive while TotK is paused)
+    g_tnop_in_present = false;
 #endif
 }
 __declspec(dllexport) void sora_mod_frame(void) {
@@ -972,7 +988,7 @@ __declspec(dllexport) void sora_mod_frame(void) {
     pcap_begin();   // (s324 tcoop02: LoK, a party draw record is only good for the update it was drawn in)
     tnop_tick(GetTickCount64());   // (s332 tnopause F1b: the heal, every update too)
     g_tnop_body_off = g_calls && tnop_body_off();   // (s332 tnopause: the world runs behind TotK's menu (a friend in the room): the paused tick, not the body)
-    if (g_tnop_body_off) g_camp_np_tick = true, paused_tick(), g_camp_np_tick = false;
+    if (g_tnop_body_off) g_camp_np_tick = true, paused_tick(), g_camp_np_tick = false, hlb_behind_tick();   // (s334 tbossbrain: the boss keeps fighting, TOTK_SORA_NETBOSS_MENUHITS; key 0 = returns at once)
     else
 #endif
     sora_mod_frame_body();
@@ -995,6 +1011,7 @@ __declspec(dllexport) void sora_mod_unload(void) {
     tnet_unload();   // (s324 tcoop01: the friends hidden, BYE, the port free for the new copy)
 #endif
     camp_unload();
+    skate_unload();   // (s337 tskate: its actors off, the summary line)
     heartless_unload();   // (s324 hltears: their actors off, the summary line)
     kbthrow_unload(), kbbeam_unload();   // (s320 kbthrow: the blade back in his hand, the crescents off)
     bow_unload();   // (s323 bow: the slots let go, the summary line)

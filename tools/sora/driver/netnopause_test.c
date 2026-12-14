@@ -40,6 +40,7 @@ static struct {
     // (s334 tnopause3) the freeze types + test knobs
     int edc, edcc;               // EDC / EDCC counts (ours + an event's)
     bool old_exe;                // an exe before s334: ops 6..8 = -1 without filling *o
+    bool refuse_edc_unhold;      // (s334 tfollow334) EDC's UNHOLD = -1 (its count read above 8 / entry not found)
     bool refuse_edcc;            // EDCC's HOLD = -1 (a check failed)
     int cas_lose_edcc;           // EDCC's next n compare-exchanges lose (the count moved)
     int verb;
@@ -57,6 +58,7 @@ static int fake_pause(uint32_t hash, int op, SoraTotkPause *o) {
         return 1;
     }
     if (op < SORA_PAUSE_READ || op > SORA_PAUSE_HOLDS || (F.old_exe && op > SORA_PAUSE_HEAL)) return -1;   // (before s334: no fill)
+    if (op == SORA_PAUSE_UNHOLD && hash == SORA_PAUSE_EDC && F.refuse_edc_unhold) return -1;
     F.calls_pm++;
     if (op == SORA_PAUSE_HOLD || op == SORA_PAUSE_UNHOLD) F.ops_frz++;
     if (op == SORA_PAUSE_READ && F.read_fail) { r.ledger = F.ledger, *o = r; return -1; }   // (the exe fills the ledger on every return)
@@ -118,6 +120,7 @@ static void fresh_game(void) {
     F.screens = S_PLAY, F.room = F.link = true, F.hour = 12, F.owner = NP_PAD_BOTW;
 }
 static uint64_t g_now = 1000;
+static int g_key_at_start = -1;   // (s336 tnop5) g_tnop_key's compiled start value
 static bool tick(void) {   // one mod tick: the heal, then LoK net_frame's np_frame
     g_now += 16;
     tnop_always(g_now);
@@ -130,6 +133,7 @@ static void close_release(void) { if (F.count > 0) F.count--; F.others++; }
 static void close_done(void) { F.others--, F.screens = S_PLAY, F.flags = 0; }
 
 int main(void) {
+    g_key_at_start = g_tnop_key;   // (s336 tnop5: before any section changes it)
     // ---- core: screens, TotK's state -> LoK's value
     CHECK(tnop_scr_kind(S_PAUSE) == TNOP_SCR_MENU, "pause menu");
     CHECK(tnop_scr_kind(S_MAP) == TNOP_SCR_MENU, "map");
@@ -581,8 +585,104 @@ int main(void) {
     CHECK(sora_pause_release_holds(NULL, 8, &ops) == 0 && ops == 0, "30: no op function: nothing");
     F.old_exe = true;
     left = sora_pause_release_holds(fake_pause, 8, &ops);
-    CHECK(left == SORA_PAUSE_HELD && ops == 1 && F.edc == 1, "30: a refusing exe (-1): stops at the first call (left %u, ops %d)", left, ops);
+    CHECK(left == SORA_PAUSE_HELD && ops == 2 && F.edc == 1, "30: a refusing exe (-1 on both types): both tried once, then stops (left %u, ops %d)", left, ops);
     F.old_exe = false;
+    // ---- 31. (s334 tfollow334, review334m T2) -1 on the controller type: the camera type is still tried that round
+    F.edc = F.edcc = 1, F.ledger = SORA_PAUSE_HELD, F.refuse_edc_unhold = true;
+    left = sora_pause_release_holds(fake_pause, 8, &ops);
+    CHECK(left == SORA_PAUSE_HELD_CTRL && F.edcc == 0 && F.edc == 1 && ops == 2, "31: EDC refuses: EDCC released anyway, one round (left %u, edcc %d, ops %d)", left, F.edcc, ops);
+    F.refuse_edc_unhold = false;
+
+    // ---- 32. (s334 tfollow334, review334m T1) the verb note never runs inside sora_mod_present (g_tnop_body_off is stale there)
+    fresh_game(), new_copy(), g_tnop_log = 1, F.verb = 7;
+    open_menu(S_PAUSE, 4);
+    CHECK(tick() && TNOP.nverbs == 0, "32: warm-up tick (body not off): no note");   // (the first tick starts the run)
+    g_tnop_body_off = true, g_tnop_in_present = true;
+    CHECK(tick() && TNOP.nverbs == 0, "32: in the present with a stale body-off: no verb read (nverbs %d)", TNOP.nverbs);
+    g_tnop_in_present = false;
+    CHECK(tick() && TNOP.nverbs == 1 && TNOP.verbs[0] == 7, "32: a player update (body off): the verb is noted (nverbs %d)", TNOP.nverbs);
+    g_tnop_body_off = false, g_tnop_log = 0;
+
+    // ---- 33. (s334 tfollow334, review334m T3) key 0 -> 1 live on an exe without the clamp: the MISSING line
+    fresh_game(), new_copy(), g_tnop_key = 0;
+    TNOP.io.surv_set = NULL, TNOP.io.surv_count = NULL;
+    g_last_log[0] = 0;
+    tnop_live_set("netnopause", 1);
+    CHECK(strstr(g_last_log, "survive clamp MISSING") != NULL, "33: live 0 -> 1: the MISSING line follows the key line");
+    g_last_log[0] = 0, g_tnop_key = 0;
+    tnop_clamp_note();
+    CHECK(g_last_log[0] == 0, "33: key 0: no clamp line");
+    g_tnop_key = 1;
+    tnop_clamp_note();
+    CHECK(strstr(g_last_log, "survive clamp MISSING") != NULL, "33: key 1, no clamp: the MISSING line");
+
+    // ---- 31. (s336 tnop5, Duet D5 feature 4) the default-ON cases: the compiled default is the key's start value; with the
+    // key on and NO friend in the room nothing is ever written (every menu kind, A in the pouch, midnight, the camp's pad)
+    CHECK(g_key_at_start == TNOP_KEY_DEFAULT, "31: g_tnop_key starts at TNOP_KEY_DEFAULT (%d / %d)", g_key_at_start, TNOP_KEY_DEFAULT);
+    CHECK(TNOP_KEY_DEFAULT == 1, "31: shipped ON like LoK (s336 tnop5 lab PASS); TOTK_SORA_NET_NOPAUSE=0 is the way back");
+    const char *k31[] = {S_PAUSE, S_MAP, S_QUICK};
+    for (int m = 0; m < 3; m++) {
+        fresh_game(), new_copy(), F.room = false;
+        int c31 = F.calls_any;
+        open_menu(k31[m], m == 2 ? 0 : 4);
+        for (int i = 0; i < 30; i++) {
+            if (i == 10) F.held = 1;          // (A in the pouch)
+            if (i == 15) F.hour = 23.99f;     // (midnight)
+            if (i == 20) F.owner = NP_PAD_CAMP;
+            CHECK(!tick(), "31: no friend, menu %d: never runs (tick %d)", m, i);
+        }
+        CHECK(F.count == 1 && F.edc == 0 && F.edcc == 0 && F.ledger == 0 && F.seq[0] == 0, "31: no friend, menu %d: nothing written (count %d, edc %d, ledger %u, ops '%s')",
+              m, F.count, F.edc, F.ledger, F.seq);
+        CHECK(F.move_offs == 0 && F.surv_sets == 0 && TNOP.heals == 0, "31: no friend, menu %d: no move-off, no clamp, no heal", m);
+        F.count = 0, F.screens = S_PLAY, F.flags = 0;
+        for (int i = 0; i < 40; i++) tick();
+        CHECK(F.count == 0 && F.ledger == 0 && F.seq[0] == 0 && F.calls_any - c31 > 0, "31: no friend, menu %d: closed as ever (reads only)", m);
+    }
+
+    // ---- 32. a friend JOINS while the pause menu is up: it starts then (LoK np_frame decides every frame); he leaves in the same
+    // menu: put back + released, stopped; he comes back in the same menu: taken again (LoK: NP_NOROOM is not sticky); the
+    // menu's close settles all of it, no heal
+    fresh_game(), new_copy(), F.room = false;
+    open_menu(S_PAUSE, 4);
+    for (int i = 0; i < 5; i++) CHECK(!tick() && F.count == 1, "32: alone behind the menu: stopped (tick %d)", i);
+    F.room = true;
+    CHECK(tick() && F.count == 0 && (F.ledger & SORA_PAUSE_TAKEN) && F.edc == 1 && F.edcc == 1, "32: the friend joins: runs + Link held (count %d, edc %d)", F.count, F.edc);
+    for (int i = 0; i < 5; i++) CHECK(tick(), "32: keeps running (tick %d)", i);
+    F.room = false;
+    CHECK(!tick() && F.count == 1 && (F.ledger & SORA_PAUSE_PUT_OUT) && F.edc == 0 && F.edcc == 0, "32: the friend leaves: put back + released (count %d, edc %d, ledger %u)",
+          F.count, F.edc, F.ledger);
+    CHECK(!tick() && F.count == 1, "32: stays stopped while alone");
+    F.room = true;
+    CHECK(tick() && F.count == 0 && F.edc == 1, "32: the friend comes back in the same menu: runs again (count %d, edc %d)", F.count, F.edc);
+    close_release(), tick(), close_done();
+    for (int i = 0; i < 60; i++) tick();
+    CHECK(F.count == 0 && F.edc == 0 && F.edcc == 0 && !(F.ledger & (SORA_PAUSE_PUT_OUT | SORA_PAUSE_TAKEN | SORA_PAUSE_HELD)) && TNOP.heals == 0,
+          "32: closed: settled, released, no heal (count %d, edc %d, ledger %u, heals %u)", F.count, F.edc, F.ledger, TNOP.heals);
+    // the friend leaves during the close's own window (release + close type done, screen still up): never a put-back (F1a)
+    fresh_game(), new_copy();
+    open_menu(S_PAUSE, 4);
+    tick(), tick();
+    close_release();
+    F.room = false;
+    tick(), close_done();
+    for (int i = 0; i < 60; i++) tick();
+    CHECK(F.count == 0 && F.edc == 0 && !(F.ledger & (SORA_PAUSE_PUT_OUT | SORA_PAUSE_TAKEN | SORA_PAUSE_HELD)) && TNOP.heals == 0,
+          "32: the friend leaves in the close's window: nothing left (count %d, ledger %u, heals %u)", F.count, F.ledger, TNOP.heals);
+
+    // ---- 33. an old exe (no sora_totk_pause) with the key on: a friend there or joining, two menus: menus pause as ever, one line
+    fresh_game(), new_copy(), F.room = false;
+    TNOP.io.pause = NULL;
+    int l33 = g_logs;
+    for (int round = 0; round < 2; round++) {
+        open_menu(round ? S_MAP : S_PAUSE, 4);
+        for (int i = 0; i < 10; i++) {
+            if (i == 3) F.room = true;
+            CHECK(!tick() && F.count == 1, "33: old exe, menu %d: stopped as ever (tick %d)", round, i);
+        }
+        F.count = 0, F.screens = S_PLAY, F.flags = 0, tick();
+    }
+    CHECK(TNOP.said_refused && g_logs - l33 == 1 && F.calls_pm == 0 && F.edc == 0 && F.move_offs == 0,
+          "33: old exe: refused once (%d lines), no op, no hold", g_logs - l33);
 
     printf("netnopause_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail != 0;

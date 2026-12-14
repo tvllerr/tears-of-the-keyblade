@@ -32,6 +32,14 @@ rates x1000 as integers (TotK's DamageRates: 1.0 = 1000, 100.0 = 100000), -1 = t
 nullify = 1 when the actor's rule NullifyDamageOutsideSettings stands (trees, trunks, wooden signs: only Sharp + Sweep low
 hits, TreeCut, bombs, EnviromentDestruction hurt it), else 0. The driver matches the actor name cut at 47 characters.
 Exit code 0 = written (prints "[worldobj] ... -> <out>"); 1 = failed (nothing written).
+
+(s336 tobjs A1) The co-op id report, NOT part of the install (it reads every Banc map unit, minutes):
+  python worldobj.py --romfs <TotK install>/romfs --collisions
+The co-op driver (tools/sora/driver/sora_totk_netobjs.h) sends a broken object's u64 placement Hash folded to Legend of Kairi's
+u32 wire id (lo ^ hi). This counts, among the placed objects it shares (kinds b / t / k), the ids two DIFFERENT Hashes fold to
+(the wrong-object risk) and how many of those stand within 5 m of each other (the driver's place check cannot tell those apart).
+TotK 1.4.3 (s336, the user's romfs): 0 and 0. Exit 0 = no shared id held by two objects within 5 m; 3 = some (the driver then
+needs the full Hash on the wire); 1 = failed.
 Runs on the TotK build kit's python 3.14 and on the dev venv's 3.12 (shrines.py's romfs + BYML readers).
 """
 import argparse
@@ -139,6 +147,89 @@ def find(romfs, log=print):
     return rows
 
 
+SHARED = "btk"          # the kinds the co-op driver shares (sora_totk_netobjs_core.h tob_wire_kind): breakables, trees, trunks
+BANC = "Banc/"
+UNIT_SUFFIX = ".bcett.byml.zs"
+NEAR_M = 5.0           # the co-op driver's TOB_POS_M (LoK NO_POS_M): one id that far apart is never taken for the other
+
+
+def fold(h):
+    """TotK's u64 placement Hash -> the co-op wire's u32 id: lo ^ hi, 0 -> 1, 0 = none (sora_totk_netobjs_core.h tob_fold =
+    sora_totk_netedmg_core.h te_fold)"""
+    h &= (1 << 64) - 1
+    if not h or h == (1 << 64) - 1:   # (all-ones = a spawned object's "none", s336 lab)
+        return 0
+    return ((h ^ (h >> 32)) & 0xFFFFFFFF) or 1
+
+
+def placements(romfs, log=print):
+    """(s336 tobjs A1) every placed actor of every Banc/** map unit -> list of (hash, actor, (x, y, z), unit). Reads every unit
+    (TotK 1.4.3: 137,444 units, 2,006,045 actors, 2-6 min at low priority): the --collisions report only, never the install step."""
+    rom = shrines.Romfs(romfs)
+    out, units = [], 0
+    try:
+        for p in sorted(p for p in rom.files if p.startswith(BANC) and p.endswith(UNIT_SUFFIX)):
+            units += 1
+            for a in shrines.Byml(rom.get(p)).root.get("Actors") or []:
+                if not isinstance(a, dict) or not isinstance(a.get("Hash"), int):
+                    continue
+                t = a.get("Translate") or [0, 0, 0]
+                try:
+                    pos = tuple(float(x) for x in list(t)[:3])
+                except (TypeError, ValueError):
+                    pos = (0.0, 0.0, 0.0)
+                out.append((a["Hash"] & ((1 << 64) - 1), str(a.get("Gyaml", "")), pos, p))
+    finally:
+        rom.close()
+    log("[worldobj] %d map units read: %d placed actors" % (units, len(out)))
+    return out
+
+
+def collisions(placed, kinds):
+    """(s336 tobjs A1) the co-op wire's u32 ids (fold) of the placed objects the co-op driver shares. placed = placements(),
+    kinds = {actor: kind letter} (find()'s rows; the driver matches names cut at 47). -> dict:
+      shared       placed objects of the SHARED kinds, by kind
+      ids          folded ids held by 2+ DIFFERENT Hashes among them (the wrong-object risk; TotK 1.4.3: 0)
+      near         of those, pairs within NEAR_M (the driver's place check would not tell them apart)
+      twice        one Hash placed 2+ times among them (other scenes' copies; the place check keeps them apart)
+      others       folded ids they share with a placed actor of another / no kind (the driver never matches those: info)
+      examples     up to 5 (id, actor, unit, actor, unit) of ids"""
+    by_id, all_ids = {}, {}
+    kinds = {n[:47]: k for n, k in kinds.items()}   # (both sides cut at 47, as the driver's names)
+    cnt = {k: 0 for k in SHARED}
+    for h, actor, pos, unit in placed:
+        f = fold(h)
+        k = kinds.get(actor[:47])
+        if k in cnt:
+            cnt[k] += 1
+            by_id.setdefault(f, []).append((h, actor, pos, unit))
+        all_ids.setdefault(f, set()).add((h, k in cnt))
+    ids = near = twice = others = 0
+    ex = []
+    for f, objs in by_id.items():
+        hashes = {o[0] for o in objs}
+        if len(objs) > len(hashes):
+            twice += 1
+        if len(hashes) > 1:
+            ids += 1
+            for i in range(len(objs)):
+                for j in range(i + 1, len(objs)):
+                    a, b = objs[i], objs[j]
+                    if a[0] != b[0] and sum((x - y) ** 2 for x, y in zip(a[2], b[2])) < NEAR_M * NEAR_M:
+                        near += 1
+            if len(ex) < 5:
+                ex.append(("%08x" % f, objs[0][1], objs[0][3], objs[1][1], objs[1][3]))
+        if any(not shared for _h, shared in all_ids[f]):
+            others += 1
+    return {"shared": cnt, "ids": ids, "near": near, "twice": twice, "others": others, "examples": ex}
+
+
+def collision_text(r):
+    return ("[worldobj] co-op ids: %d placed breakables, %d trees, %d trunks; %d u32 ids held by 2+ different Hashes (%d pairs "
+            "within %.0f m), %d Hashes placed twice, %d ids also held by an actor the co-op never matches"
+            % (r["shared"]["b"], r["shared"]["t"], r["shared"]["k"], r["ids"], r["near"], NEAR_M, r["twice"], r["others"]))
+
+
 def write(out, rows):
     tmp = out + ".tmp"
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
@@ -154,10 +245,25 @@ def write(out, rows):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--romfs", required=True, help="the TotK install's romfs folder (romfs.bin + index.json), only read")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", help="the table to write (needed unless --collisions)")
+    ap.add_argument("--collisions", action="store_true", help="(s336) the co-op id report instead: reads every Banc unit, writes nothing")
     ap.add_argument("--min", type=int, default=None, help=argparse.SUPPRESS)   # (tests)
     a = ap.parse_args(argv)
     t0 = time.time()
+    if a.collisions:
+        try:
+            rows = find(a.romfs, lambda s: print(s, flush=True))
+            r = collisions(placements(a.romfs, lambda s: print(s, flush=True)), {x[0]: x[1] for x in rows})
+        except Exception as e:
+            print("[worldobj] FAILED reading %s: %s" % (a.romfs, e), flush=True)
+            return 1
+        print(collision_text(r), flush=True)
+        for e in r["examples"]:
+            print("[worldobj]   id %s: %s (%s) / %s (%s)" % e, flush=True)
+        print("[worldobj] co-op id report in %.1f s" % (time.time() - t0), flush=True)
+        return 3 if r["near"] else 0
+    if not a.out:
+        ap.error("--out is required")
     try:
         rows = find(a.romfs, lambda s: print(s, flush=True))
     except Exception as e:

@@ -25,7 +25,9 @@
 //            Keyblade's own look (sora_totk_kbribbon.h kr_trail of the SNAP's kb ids), on 8 exe ribbons (s324 tcoop02 exe):
 //            friend k on 2 + 2k / 3 + 2k, so friends 2 + 3 get ribbons too; the party's give way (LoK av_ribbon_busy).
 //          - his sounds with LoK's listener (sora_totk_sfx.c g_tnet_sfx_listener: pan by the camera, 1 / d past 2 m).
-//   left   skate rider (no skate in Tears), netgear / shots (stage 6), Melty's notes (stage 8), Roxas (body 7: not in Tears =
+//   (s337 tskate) his skate rider (LoK s172 netskate, NF_SKATE): his own copy of the rider actor (sora_totk_skate.h's file pair with
+//          the slot's "/./") plays the SNAP's board slot / clock; no rider actor here / LoK "netskate 0" = his idle pose (bone, no block).
+//   left   netgear / shots (stage 6), Melty's notes (stage 8), Roxas (body 7: not in Tears =
 //          base Sora), his water ghost NF_GHOST when TOTK_SORA_NET_GHOSTFADE=0 (default 1 since s324 tcoop03: LoK).
 // Included by sora_totk_net.h (after sora_net.h and net_fill).
 #pragma once
@@ -77,6 +79,7 @@ static struct {
     uint64_t ofail_at[OF_N][AV_OBODIES];
     int last_slot, last_body;   // (tnet) his slot / body drawn last ([tnet] line), -1 none
     unsigned swings, bones_drawn, bones_fb;   // (tnet) his slot turned into an attack while shown; bone poses drawn / fallen back
+    int skact, skfails; uint64_t skfail_at;   // (s337 tskate, LoK s172) his skate rider actor: 0 untried, > 0 loaded, -1 given up
 } AVS[NET_MAX_PEERS] = {[0 ... NET_MAX_PEERS - 1] = {.last_body = -1}};
 _Static_assert(OF_N == NET_OUTFITS, "mp4: sora_totk_outfit.h OF_N must match the wire's NET_OUTFITS");
 // (s324 tcoop02) a body's motion table when this game did not load it itself (Drive / Mickey off here): read once
@@ -135,6 +138,36 @@ static bool av_body_files(int body, char *mp, char *pp, char *tp, size_t n) {
 }
 static const char *av_body_name(int body) {
     return body == 0 ? "Sora" : body >= 1 && body <= FM_NB ? FM_FORMS[body - 1].name : body == 8 ? "Mickey" : body == 7 ? "Roxas" : "?";
+}
+
+// (s337 tskate, LoK s172 avatar_skate_actor) slot k's skate rider actor (Sora's; Tears has no Roxas): the local rider's file pair
+// (sora_totk_skate.h skt_actor) with the slot's "/./"; 0 = not now (retried after 10 s), -1 = given up after 3 refusals
+static int avatar_skate_actor(int k) {
+    if (k < 0 || k >= NET_MAX_PEERS || !av_init() || !AV.cap) return 0;
+    int *id = &AVS[k].skact;
+    if (*id) return *id;
+    uint64_t now = GetTickCount64();
+    if (AVS[k].skfail_at && now - AVS[k].skfail_at < 10000) return 0;
+    int cap = AV.cap(), used = av_used();
+    if (cap - used <= AV_RESERVE) {
+        AVS[k].skfail_at = now;
+        if (++AVS[k].skfails >= 3) *id = -1;
+        LOG("[net] slot %d Sora's skate rider: %d of %d draw actors in use, idle pose instead%s", k + 1, used, cap, *id < 0 ? " (given up)" : "");
+        return *id;
+    }
+    char f[700], mp[720], pp[720];
+    snprintf(f, sizeof f, "%s/skate_sora_model.bin", SKATE.forms[0] ? SKATE.forms : AV.forms), av_dot_pathn(f, mp, sizeof mp, k + 1);
+    snprintf(f, sizeof f, "%s/skate_sora_pose.bin", SKATE.forms[0] ? SKATE.forms : AV.forms), av_dot_pathn(f, pp, sizeof pp, k + 1);
+    int got = sora_draw_actor_load(mp, pp);
+    if (got > 0) {
+        *id = got;
+        LOG("[net] slot %d Sora's skate rider loaded: actor %d (%s)", k + 1, got, mp);
+    } else {
+        AVS[k].skfail_at = now;
+        if (++AVS[k].skfails >= 3) *id = -1;
+        LOG("[net] slot %d Sora's skate rider: load failed (%s), idle pose instead%s", k + 1, mp, *id < 0 ? " (given up)" : "");
+    }
+    return *id > 0 ? *id : *id;
 }
 
 // slot k's remote draw actor for body <body> (LoK avatar_actor_for_body; lazy load, cached for the session); -1 = failed / refused
@@ -501,6 +534,13 @@ static void av_slot_tick(int k, uint64_t now) {
         int oa = avatar_outfit_actor(k, AVS[k].outfit, body);
         if (oa > 0) id = oa, AVS[k].oact = oa;
     }
+    // (s337 tskate, LoK s172) riding: his own copy of the rider actor (rider + board) plays the SNAP's board slot; no rider actor = the idle pose
+    bool skflag = (q.flags & NF_SKATE) != 0, skate = false;
+    if (skflag && g_net_skate) {
+        int sa = avatar_skate_actor(k);
+        if (sa > 0) id = sa, skate = true;
+    }
+    if (skflag) { if (skate) g_net_skate_drawn++; else g_net_skate_fb++; }
     if (body != AVS[k].last_body)
         LOG("[tnet] slot %d \"%s\" body %d (%s)%s%s drawn (actor %d)", k + 1, sl->p.name, body, av_body_name(body), AVS[k].oact ? ", outfit " : "",
             AVS[k].oact ? OF_NAME[AVS[k].outfit] : "", id);
@@ -515,9 +555,13 @@ static void av_slot_tick(int k, uint64_t now) {
     // slot + clock: his own, wrapped by his body's motion; a bone pose = the body's fall (air) or idle, looping on our clock
     int slot = q.slot;
     float clock = q.clock;
-    bool bone = (q.flags & NF_BONEPOSE) != 0;
+    bool bone = (q.flags & NF_BONEPOSE) != 0 || (skflag && !skate);   // (s337 tskate, LoK s172: a rider not drawn as one = the idle pose too)
     const Mot *m;
-    if (bone) {
+    if (skate) {   // (LoK: his board slot, wrapped by the rider's own table)
+        int fr = 0, lp = -1;
+        m = NULL;
+        if (skc_slot_info(slot, &fr, &lp)) clock = peer_clock_wrap(clock, fr, lp, lp >= 0);
+    } else if (bone) {
         m = av_mot_id(body, id, (q.flags & NF_AIR) ? MOT_FALL : MOT_IDLE);
         if (m) slot = m->slot, clock = m->frames ? fmodf((float)(now % 600000) * 0.06f, (float)m->frames) : 0;
     } else m = av_mot(body, id, slot);
@@ -530,9 +574,13 @@ static void av_slot_tick(int k, uint64_t now) {
     }
     float gh = g_tnet_ghostfade && q.alpha < 1 ? q.alpha : 0;   // (LoK: + his water ghost NF_GHOST: not drawn in Tears, see the top)
     if (gh != AVS[k].gh) sora_draw_actor_ghost(id, gh), AVS[k].gh = gh;
-    int w = (q.flags & NF_WEAPON) != 0;
-    if (w != AVS[k].w) sora_draw_actor_weapon(id, w != 0), AVS[k].w = w;
-    if ((q.kb_chain != AVS[k].kb0 || q.kb_alt != AVS[k].kb1) && q.kb_chain > 0) {   // (0 = his driver has no Keyblade table)
+    // (review337c B2) a rider's id / slot are the board's: no TotK weapon on it (not posed = hidden, deleted after the 1.5 s grace = LoK,
+    // the rider has no weapon)
+    bool tg = !skate && tng_pose(k, body, id, bone, slot, clock, feet, q.yaw, now);   // (s337 tgear: his TotK weapon on his grip; LoK ngd_pick: then no Keyblade)
+    int w = (q.flags & NF_WEAPON) != 0 && !tg;
+    if (skate) {}   // (s337 tskate, LoK s172: the rider actor has no Keyblade; the local rider never sets one either)
+    else if (w != AVS[k].w) sora_draw_actor_weapon(id, w != 0), AVS[k].w = w;
+    if (!skate && (q.kb_chain != AVS[k].kb0 || q.kb_alt != AVS[k].kb1) && q.kb_chain > 0) {   // (0 = his driver has no Keyblade table)
         sora_draw_actor_blade(id, 0, q.kb_chain), sora_draw_actor_blade(id, 1, q.kb_alt > 0 ? q.kb_alt : 1);
         AVS[k].kb0 = q.kb_chain, AVS[k].kb1 = q.kb_alt;
     }
@@ -542,12 +590,12 @@ static void av_slot_tick(int k, uint64_t now) {
         if (bdrawn) g_net_bone_drawn++, AVS[k].bones_drawn++;
         else g_net_bone_fb++, AVS[k].bones_fb++;
     }
-    if (!bdrawn && m) sora_draw_actor_pose(id, slot, clock, feet, q.yaw, KH_SCALE);
-    avrib_tick(k, !bone, body, slot, clock, feet, q.yaw, KH_SCALE, q.kb_chain, q.kb_alt, now);
+    if (!bdrawn && (m || skate)) sora_draw_actor_pose(id, slot, clock, feet, q.yaw, KH_SCALE);
+    avrib_tick(k, !bone && !skate, body, slot, clock, feet, q.yaw, KH_SCALE, q.kb_chain, q.kb_alt, now);
     AVS[k].shown = true;
     {   // (tnet) his swing seen: the drawn slot turned into one of base Sora's attacks (LoK sora_net_act.h, as Melty's PLAYED)
         int motion = -1;
-        if (!bone && slot != AVS[k].last_slot && !fresh && body == 0 &&
+        if (!bone && !skate && slot != AVS[k].last_slot && !fresh && body == 0 &&
             nact_kind(slot, kh_ptya, (int)(sizeof kh_ptya / sizeof kh_ptya[0]), &motion) == NACT_ATTACK) {
             AVS[k].swings++;
             if (g_tnet_log) LOG("[tnet] slot %d \"%s\" swing seen: slot %d (motion %d) at %.2f %.2f %.2f, %u so far", k + 1, sl->p.name, slot, motion,
@@ -568,7 +616,7 @@ static void av_slot_tick(int k, uint64_t now) {
         float keep;
         int n = peer_trigger_ranges(AVS[k].trig_slot, AVS[k].trig_prev, slot, clock, m ? m->frames : 0, m ? m->loop : 0,
                                     m && (m->flags & 1), r, &keep);
-        int ss = bone ? -1 : av_sfx_slot(body, slot);
+        int ss = bone || skate ? -1 : av_sfx_slot(body, slot);   // (s337 tskate: LoK, no Sora motion sounds on a board slot)
         g_tnet_sfx_listener = 1;
         for (int i = 0; i < n && ss >= 0; i++) sora_sfx_motion(ss, r[i].from, r[i].to, feet);
         g_tnet_sfx_listener = 0;

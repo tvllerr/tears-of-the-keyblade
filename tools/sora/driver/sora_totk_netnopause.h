@@ -29,8 +29,11 @@
 //   netnopausedmg (with np_blows; accepted + ignored). Blood Moon: LoK's "a room Blood Moon on its way"
 //   (sora_world_bloodmoon_busy) has no Tears twin (Tears never plays the room's Blood Moon: sora_totk_netclock.h), so only
 //   LoK's midnight window (np_midnight, TotK's hour) holds the world stopped.
-// Keys: TOTK_SORA_NET_NOPAUSE=1 at start (default 0 = OFF: nothing read, called or written but ONE ledger read at the
-//   first tick, no guest memory), LoK's live names through TOTK_SORA_NET_SET (netnopause, netnopauselog, netnopausedmg,
+// Keys: TOTK_SORA_NET_NOPAUSE at start, DEFAULT 1 = ON since s336 (LoK's g_np_key 1; two-copy lab s336 tnop5 PASS: Pouch /
+//   map / KH2 camp, the friend leaving mid-menu, a hit behind the menu, the orphan heal, midnight, the pouch rule on the
+//   System page's Save; recon/s336/S336_HELPER_TNOP5.md). With no friend in the room nothing is written (one PauseMgr READ a
+//   tick; netnopause_test section 31). TOTK_SORA_NET_NOPAUSE=0 (env, or "sora_net_nopause = 0" in totk.ini) = the way back:
+//   OFF = nothing read, called or written but ONE ledger read at the first tick, no guest memory. LoK's live names through TOTK_SORA_NET_SET (netnopause, netnopauselog, netnopausedmg,
 //   netnopausestep). Old exe (no sora_totk_pause): "[nopause] refused" once with the key 1, menus pause as ever.
 //   netnopauselog 1 adds LoK's lines + a 1 s "watch" line in every state (the lab's stuck-pause watchdog reads it).
 //   TEST AID (lab only): TOTK_SORA_NET_NPKEYAT=<s>:<v>,... = netnopause v at s wall seconds after Link is first in the world.
@@ -67,10 +70,10 @@
 #endif
 
 #ifndef TNOP_KEY_DEFAULT
-#define TNOP_KEY_DEFAULT 0   // (LoK ships 1: flip on a PASS of the two-copy lab + review, N7)
+#define TNOP_KEY_DEFAULT 1   // (s336 tnop5: ON like LoK after the two-copy lab PASS; TOTK_SORA_NET_NOPAUSE=0 = off)
 #endif
 #ifndef TNOP_FREEZE_DEFAULT
-#define TNOP_FREEZE_DEFAULT 1   // (s334: only acts under netnopause 1, itself default 0)
+#define TNOP_FREEZE_DEFAULT 1   // (s334: only acts under netnopause 1, default 1 since s336)
 #endif
 #define TNOP_FREEZE_STALE_MS 500u   // (review334e 4) a hold nobody asked for this long = an orphan: released
 #define TNOP_FREEZE_STALE_CALLS 3u  // (s334 tnopause4, review334l F2) ... AND for this many tnop_always calls (one long frame is not an orphan)
@@ -100,6 +103,7 @@ static int g_tnop_key = TNOP_KEY_DEFAULT;   // live netnopause
 static int g_tnop_log = 0;                  // live netnopauselog
 static int g_tnop_freeze = TNOP_FREEZE_DEFAULT;   // (s334) live netnopausefreeze
 static bool g_tnop_body_off;                // tnp_active(): this update's body was replaced by the paused tick
+static bool g_tnop_in_present;              // (s334 tfollow334, review334m T1) true inside sora_mod_present: g_tnop_body_off is only written by a player update, so it can be stale there
 static struct {
     TnopIo io;
     bool tried, bound, ledger_read, said_refused;
@@ -430,7 +434,7 @@ static bool tnop_frame(uint64_t now, float feet[3]) {
             if (g_tnop_log) LOG("[nopause] the freeze is refused and TotK's own menu has the pad (owner %d): the world stops behind it as in single player", pad);
         }
     }
-    if (why == NP_ON && g_tnop_body_off) tnop_verb_note();   // (s334 tnopause4, review334l F3: a player update only, never the present thread's paused tick)
+    if (why == NP_ON && g_tnop_body_off && !g_tnop_in_present) tnop_verb_note();   // (s334 tnopause4, review334l F3: a player update only, never the present thread's paused tick)
     bool ran = TNOP.active;
     if (why == NP_ON) {
         if (!TNOP.active) {
@@ -518,6 +522,11 @@ static void tnop_unload(void) {
 }
 
 // live keys (LoK's names, through TOTK_SORA_NET_SET -> LoK net_live_set -> np_live_set). Only a change logs.
+// (s334 tnopause4, review334c N1 / 334l F5: key 0 = no line; tfollow334 review334m T3: also when the key goes 0 -> 1 live)
+static void tnop_clamp_note(void) {
+    if (g_tnop_key && (!TNOP.io.surv_set || !TNOP.io.surv_count))
+        LOG("[nopause] exe survive clamp MISSING: a fatal hit behind the menu is not held at 1 quarter heart (review333b D2)");
+}
 static bool tnop_live_set(const char *key, int v) {
     if (!strcmp(key, "netnopause")) {
         if (g_tnop_key == (v != 0)) return true;
@@ -527,6 +536,7 @@ static bool tnop_live_set(const char *key, int v) {
             !g_tnop_key ? "TotK's menus stop the world as ever"
             : ok ? "with a friend in the room, TotK's pause menu / map / quick menus (and the KH2 menu over them) leave the world running"
                  : "REFUSED (see the line above): nothing changes");
+        if (ok && g_tnop_key) tnop_clamp_note();   // (T3: io was bound at the first call, with the key off the line was skipped)
     } else if (!strcmp(key, "netnopausefreeze")) {   // (s334: 1 -> 0 releases at the next tick, nopause stays on; 0 -> 1 holds then)
         if (g_tnop_freeze == (v != 0)) return true;
         g_tnop_freeze = v != 0;
@@ -643,8 +653,7 @@ static void tnop_io_init(void) {
     LOG("[nopause] netnopause %d (TOTK_SORA_NET_NOPAUSE, default %d): %s; exe sora_totk_pause %s", g_tnop_key, TNOP_KEY_DEFAULT,
         g_tnop_key ? "TotK's menus leave the world running with a friend in the room" : "TotK's menus stop the world as ever",
         TNOP.io.pause ? "found" : "MISSING (an exe before s332: the key is refused)");
-    if (g_tnop_key && (!TNOP.io.surv_set || !TNOP.io.surv_count))   // (s334 tnopause4, review334c N1 / 334l F5: key 0 = no line)
-        LOG("[nopause] exe survive clamp MISSING: a fatal hit behind the menu is not held at 1 quarter heart (review333b D2)");
+    tnop_clamp_note();
 }
 // LoK's names (sora_net.h calls them)
 static bool np_frame(uint64_t now, float feet[3]) { tnop_io_init(); return tnop_frame(now, feet); }

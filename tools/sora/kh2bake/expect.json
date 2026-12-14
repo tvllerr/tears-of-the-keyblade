@@ -192,6 +192,22 @@
    "sha256": "9f3c4c260b2724be0e14c597491397afb7230bcff33b282f41ca75e94c55dba9",
    "size": 5921328
   },
+  "forms/skate_board_model.bin": {
+   "sha256": "7f60ad3322a50b5cbe0a264203b1aae9127c4919a3347316522ca7d5c6b8f8b2",
+   "size": 148344
+  },
+  "forms/skate_board_pose.bin": {
+   "sha256": "0cc69cd5906eed9d3db62f2d338566217c190a3f74ff2c5459399fab837c85df",
+   "size": 1176
+  },
+  "forms/skate_sora_model.bin": {
+   "sha256": "ae6570215b2502d6f048142e0fcc4013874845e35de3d89526c781fbafbfe331",
+   "size": 898076
+  },
+  "forms/skate_sora_pose.bin": {
+   "sha256": "4dbfe4882979fa665a13a55460e4bff68e60d2959d9e5e39942f6425de161840",
+   "size": 15949984
+  },
   "forms/stitch_hits.bin": {
    "sha256": "254c729f2c48b8f254d1429b8847dbc1d1960bb6f5a7d953623dfdbdf9d64125",
    "size": 16

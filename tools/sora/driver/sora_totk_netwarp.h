@@ -204,6 +204,7 @@ static void twp_tick(uint64_t now, bool world, unsigned wf) {
 
 // the paused tick (tnet_present: no player update, e.g. TotK's load between the warp-out and the arrival): the run sees the load
 static void twp_present(uint64_t now) {
+    if (g_twp_on && (sora_totk_world_flags() & SORA_WORLD_LOADING)) TWP.have_safe = false;   // (s334 tfollow334, review334j L1: a load forgets the spot here too, no player update needed)
     if (!g_twp_on || TWP.run.st == WR_IDLE) return;
     unsigned wf = sora_totk_world_flags();
     if (!(wf & 2)) return;   // (only a load counts here: a menu pause leaves the run as it is)

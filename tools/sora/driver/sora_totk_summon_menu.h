@@ -87,7 +87,7 @@ static bool smn_slate_row(void) { return smn_ac_row() || smn_gl_menu() || DUM_RO
 static int smn_state(void) {
     if (SM.st != SM_OFF) return 5;
     int cost = SM_DEF[0].cost > 0 ? SM_DEF[0].cost : 3;
-    if (DG.bars < cost || !sm_party_ok() || S.ph != PH_GROUND) return 5;
+    if (DG.bars < cost || !sm_party_ok() || S.ph != PH_GROUND || (g_sm_skating && g_sm_skating())) return 5;   // (s337 tskate: LoK SKT.riding)
     return 0;
 }
 static int smn_dismiss_state(void) { return SM.st == SM_ACTIVE && !(g_sml.busy && g_sml.busy()) ? 0 : 5; }

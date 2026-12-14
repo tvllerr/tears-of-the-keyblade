@@ -161,3 +161,56 @@ static const char *tes_noelem_txt(int on, const unsigned ne[3]) {
     snprintf(b, sizeof b, "; own elemental reactions refused %u (let through %u, owner's elemental verbs %u)", ne[0], ne[1], ne[2]);
     return b;
 }
+
+// ---- (s336 esguard, security review J3 #1) a friend's game moves a puppet to any point and starts any verb on it (tes_puppet),
+// and a claim in one of his samples always makes the enemy his (LoK es_on_recv). LoK's near check (es_near_ok) measures from
+// the feet the SENDER reports for himself, so a changed copy passes it from anywhere and can walk every enemy onto our player
+// and start its attacks there (the owner's attack hits the local player: sora_totk_netesync.h's top, p4). The one distance this
+// game knows for sure is its own: where IT has the enemy and where ITS player stands. So a puppet closer than TES_GUARD_IN_M
+// to our own player (alive, not DOWNED: a downed player takes no hit) runs its OWN brain here: no brain off, no move, no
+// facing, no owner's verb. It is a puppet again once it is farther than TES_GUARD_OUT_M (two distances, as tes_rest: no flip
+// at the edge). Inside that circle the enemy fights by the game's own AI, as with esync off; everywhere else it still follows
+// its owner. GUESS: the two distances (6 m = past a spear's reach plus one update of the servo at TES_SNAP_VMAX, 40 m/s / 30 =
+// 1.3 m; an arrow shot from farther away is NOT covered). TOTK_SORA_NET_ESGUARD=0 = off (the puppets exactly as before).
+#define TES_GUARD_DEFAULT 1
+#define TES_GUARD_IN_M 6.0f
+#define TES_GUARD_OUT_M 8.0f
+// was = held at the last look; pos = the enemy where THIS game has it; me = our player's feet; on = the key is on and our
+// player can be hit. 1 = held (its own brain). A position that is not a number = not held (the puppet as before).
+static int tes_guard(int was, const float pos[3], const float me[3], int on) {
+    float d[3] = {pos[0] - me[0], pos[1] - me[1], pos[2] - me[2]};
+    float m = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!on || !(m == m)) return 0;
+    if (m < TES_GUARD_IN_M) return 1;
+    if (m > TES_GUARD_OUT_M) return 0;
+    return was;
+}
+// (s336 esleak, review336j "old": since s324 the 48 rows of sora_totk_netesync.h TES.r were made per enemy id and never freed:
+// after 48 different enemies in one run tes_row found no row, and enemy 49 on was never a puppet / never sent its verbs, with no
+// count and no line.) A row is freed once its enemy is not loaded here (te_row_by_hid: not seen for TE_SEEN frames), or is
+// dead and not a puppet here, for TES_FREE_MISS looks in a row (tes_tick, every update with the world up). A puppet's brain-off
+// lapses in the exe by itself when its actor goes (the exe's "lapsed" count); LoK tells brain(0) again if it loads again, and
+// that makes a new row. GUESS: 90 looks (~3 s at 30 updates a second): a short TE_SEEN gap (a hitch) must not free a row.
+#define TES_FREE_MISS 90
+// one row at one look: here = its enemy is loaded here, dead = its life reads 0 here, off = it is a puppet here (brain off).
+// *miss = the row's own count. 1 = free it now. A loaded living enemy, or a loaded dying puppet (tes_tick gives its brain back
+// first), keeps its row.
+static int tes_row_free_due(int here, int dead, int off, unsigned short *miss) {
+    if (here && (!dead || off)) { *miss = 0; return 0; }
+    if (*miss < 0xffff) ++*miss;
+    return *miss >= TES_FREE_MISS;
+}
+// the 1 s line's part for the row table (freed / refused because full); "" while both are 0 (the line as before)
+static const char *tes_rows_txt(int used, unsigned freed, unsigned full) {
+    static char b[96];
+    if (!freed && !full) return "";
+    snprintf(b, sizeof b, "; rows %d of 48 (freed %u, none free %u)", used, freed, full);
+    return b;
+}
+// the 1 s line's part for the guard (holds started, brain-off asks refused, puppet frames not applied); "" when the key is off
+static const char *tes_guard_txt(int on, const unsigned g[3]) {
+    static char b[128];
+    if (!on || !g) return "";
+    snprintf(b, sizeof b, "; next to you on their own brain %u (brain-off refused %u, puppet frames skipped %u)", g[0], g[1], g[2]);
+    return b;
+}

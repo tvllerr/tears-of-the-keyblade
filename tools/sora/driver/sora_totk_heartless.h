@@ -52,6 +52,7 @@
 #endif
 #include "sora_totk_hlbake.h"
 #include "sora_totk_hlgo.h"   // (s328 hlgo: TotK's Game Over -> Continue edge, LoK's load after Continue; key TOTK_SORA_HLGO)
+#include "sora_totk_netbossbrain_core.h"   // (s334 tbossbrain: the pay queue + the blow floor's pure rules; filled only by the co-op key)
 
 #define HL_MAX 8
 #define HL_GROUP_DEF 3
@@ -77,6 +78,16 @@ static int (*g_hl_nb_tick)(int i, float kh, float tg[3]);  // 1 = a friend's bos
 static bool (*g_hl_nb_hit)(int i, int dmg, int react, int element, int atkp, const float from_u[3]);   // true = the hit went to its owner
 static void (*g_hl_nb_killed)(int i);                     // its HP reached 0 here (the owner tells the friends)
 static bool g_hl_nb_common;   // (s327 hlcoop) sora_totk_nethl.h, TOTK_SORA_NETHL=1: the common Heartless may be out in co-op too (false = removed)
+// (s334 tbossbrain) the co-op boss keeps fighting behind our menu: sora_totk_netbossbrain.h (co-op driver, TOTK_SORA_NETBOSS_MENUHITS=1)
+// sets these; false / NULL (the single player driver, or the key 0) = every call below exactly as before (sora_totk_netbossbrain_core.h)
+static bool g_hl_behind;                 // heartless_late runs from sora_mod_frame's body-off branch this call (hlb_behind_tick)
+static bool g_hl_menu_draw = true;       // TOTK_SORA_NETBOSS_MENUDRAW: 0 = behind the menu the boss + chandelier are hidden (hl_hide), not drawn
+static bool (*g_hl_pay_waits)(void);     // true = a kill's owner half waits for the close (the key 1 and the body off)
+static struct {
+    HlbPayQ r;          // the owner halves waiting for the close (sora_totk_netbossbrain_core.h)
+    bool hurt_armed;    // a blow landed behind the menu: the first body tick takes a new hurt baseline (hurt_rest(false))
+    unsigned blows, floored;   // blows behind the menu that landed / that did nothing at life 1
+} HLQ;
 static int g_lw = 0;     // (s325 lwtears) TOTK_SORA_LW: KH2 FM Lingering Will (LoK's live key lw, default 0)
 #ifndef HL_GO_DEFAULT
 #define HL_GO_DEFAULT 1   // (s328 hlgo) TOTK_SORA_HLGO: they go at TotK's Game Over -> Continue (LoK: BotW's Continue is a load; LoK has no key for it); 0 = as before. 1 after the lab PASS (sb/s328/hlgo/runs/go1.log)
@@ -768,6 +779,52 @@ static void hl_boss_reward(int row) {
 #endif
 }
 
+// ---- (s334 tbossbrain) a kill's owner half: Wisdom's kill count, the boss reward, the EXP credit. Only the queued values
+// (review334n 1: the place q->i may be empty or reused by the close). Called by hl_pay at once (as before), or at the close.
+static void hl_pay_owner(const HlbPay *q) {
+    char name[48];
+    snprintf(name, sizeof name, "Heartless_%s", q->kname);
+    int lv = q->lv;
+    unsigned exp = q->exp;
+    wl_kill(0);   // (LoK: Wisdom's kill count; no dg_kill / Master / Final: LoK's hl_pay has none; review334n 6: the owner's progress)
+    if (q->kind == HL_DTHORN) hl_boss_reward(BSS_DTHORN);   // (LoK s324 boss2)
+    if (q->kind == HL_SEPH) hl_boss_reward(BSS_SEPH);       // (LoK s324 seph1)
+    if (q->kind == HL_LWILL) hl_boss_reward(BSS_LW);        // (s325 lwtears, LoK lw1)
+    if (!TL.on) { LOG("[heartless] KILL %s: no EXP (levels off)", q->kname); return; }
+    int x = -1;   // (a one-kill table credit: tl_gain reads its EXP; LoK sl_gain(&c))
+    for (int c = 0; c < TL_NC && x < 0; c++) if (!TL.c[c].used) x = c;
+    uint32_t id = 0xEA700000u | (uint32_t)q->i;
+    if (x >= 0) {
+        memset(&TL.c[x], 0, sizeof TL.c[x]);
+        TL.c[x].used = TL.c[x].paid = true, TL.c[x].actor = HL_TAG + (uint64_t)q->i, TL.c[x].id = id, TL.c[x].max_life = q->hp_max;
+        TL.c[x].kh = (uint8_t)lv, TL.c[x].tab = 1, TL.c[x].pct = (uint8_t)q->hp_pct, TL.c[x].flags = q->boss ? 1 : 0, TL.c[x].exp = (uint16_t)exp;
+        snprintf(TL.c[x].name, sizeof TL.c[x].name, "%s", name);
+    } else if (!exp) {   // (LoK s324 boss2: a boss = a kill, no EXP; tl_gain's table credit says so, without one: here)
+        TL.kills++, tl_persist_change();
+        LOG("[heartless] KILL %s: no EXP (boss: a Get Bonus in LoK)", q->kname);
+        return;
+    } else LOG("[heartless] KILL %s: no free credit slot: lvpm EXP instead (GUESS)", q->kname);
+    void (*ok)(int, int) = g_on_kill;
+    g_on_kill = NULL;   // (LoK hl_pay: wl_kill above only, no Drive orbs from the kill)
+    tl_gain(lv, name, id, q->hp_max, "Heartless");
+    g_on_kill = ok;
+    if (x >= 0) TL.c[x].used = false;
+}
+static void hl_pay_wait(const HlbPay *q) {   // (s334 tbossbrain) behind our menu: the owner half waits (16 places; full = the newest dropped)
+    HlbPay w = *q;
+    w.at_ms = GetTickCount64();
+    if (!hlb_payq_push(&HLQ.r, &w)) {
+        LOG("[bossbrain] kill pay queue full (%d): %s's owner half (Get Bonus / EXP) DROPPED, not paid over the menu (full drops %u)", HLB_PAYQ_N,
+            q->kname, HLQ.r.full_drops);
+        return;
+    }
+    LOG("[bossbrain] pay waits: %s #%d killed behind our menu: its Get Bonus / EXP / Wisdom count wait for the close (%d waiting)", q->kname, q->i, HLQ.r.n);
+}
+static void hl_payq_drop(const char *why) {
+    if (!HLQ.r.n) return;
+    int n = hlb_payq_drop(&HLQ.r);
+    LOG("[bossbrain] %d waiting kill pay(s) DROPPED: %s (not paid: a boss is not marked beaten and can be won again; all dropped %u)", n, why, HLQ.r.dropped);
+}
 // ---- the kill: KH2's prize orbs + EXP (LoK hl_pay; Tears: the levels' tl_gain with a table credit = LoK's SlCredit exp)
 static void hl_pay(HlObj *o, int i, float to_u) {
     if (g_hl_nb_killed) g_hl_nb_killed(i);   // (s325 tcoopboss: the owner's KILL to the friends)
@@ -775,8 +832,6 @@ static void hl_pay(HlObj *o, int i, float to_u) {
     int lv = o->level < 1 ? 1 : o->level > 99 ? 99 : o->level;
     unsigned exp = (unsigned)hl_exp_of(k->exp_pct, (int)SL_LVPM[lv - 1].exp);
     if (hl_boss_of(o->kind)) exp = 0;   // (LoK s324 boss2: V enmp 22 EXP 0, not hl_exp_of's 1 minimum; lw1: enmp 244 EXP 0)
-    char name[48];
-    snprintf(name, sizeof name, "Heartless_%s", k->name);
     HL.nkills++;
     float at[3] = {o->pos[0] * to_u, o->pos[1] * to_u + 0.3f, o->pos[2] * to_u};
     const uint8_t *pz = k->prize;
@@ -797,29 +852,12 @@ static void hl_pay(HlObj *o, int i, float to_u) {
         for (int n = 0; n < pz[7]; n++) orb_spawn(ORB_DRIVE, 0, 0, at);
         for (int n = 0; n < pz[8]; n++) orb_spawn(ORB_DRIVE, 1, 0, at);
     }
-    wl_kill(0);   // (LoK: Wisdom's kill count; no dg_kill / Master / Final: LoK's hl_pay has none)
-    if (o->kind == HL_DTHORN) hl_boss_reward(BSS_DTHORN);   // (LoK s324 boss2)
-    if (o->kind == HL_SEPH) hl_boss_reward(BSS_SEPH);       // (LoK s324 seph1)
-    if (o->kind == HL_LWILL) hl_boss_reward(BSS_LW);        // (s325 lwtears, LoK lw1)
-    if (!TL.on) { LOG("[heartless] KILL %s: no EXP (levels off)", k->name); return; }
-    int x = -1;   // (a one-kill table credit: tl_gain reads its EXP; LoK sl_gain(&c))
-    for (int c = 0; c < TL_NC && x < 0; c++) if (!TL.c[c].used) x = c;
-    uint32_t id = 0xEA700000u | (uint32_t)i;
-    if (x >= 0) {
-        memset(&TL.c[x], 0, sizeof TL.c[x]);
-        TL.c[x].used = TL.c[x].paid = true, TL.c[x].actor = HL_TAG + (uint64_t)i, TL.c[x].id = id, TL.c[x].max_life = o->hp_max;
-        TL.c[x].kh = (uint8_t)lv, TL.c[x].tab = 1, TL.c[x].pct = (uint8_t)k->hp_pct, TL.c[x].flags = hl_boss_of(o->kind) ? 1 : 0, TL.c[x].exp = (uint16_t)exp;
-        snprintf(TL.c[x].name, sizeof TL.c[x].name, "%s", name);
-    } else if (!exp) {   // (LoK s324 boss2: a boss = a kill, no EXP; tl_gain's table credit says so, without one: here)
-        TL.kills++, tl_persist_change();
-        LOG("[heartless] KILL %s: no EXP (boss: a Get Bonus in LoK)", k->name);
-        return;
-    } else LOG("[heartless] KILL %s: no free credit slot: lvpm EXP instead (GUESS)", k->name);
-    void (*ok)(int, int) = g_on_kill;
-    g_on_kill = NULL;   // (LoK hl_pay: wl_kill above only, no Drive orbs from the kill)
-    tl_gain(lv, name, id, o->hp_max, "Heartless");
-    g_on_kill = ok;
-    if (x >= 0) TL.c[x].used = false;
+    // (s334 tbossbrain) the OWNER half (Wisdom's count, the Get Bonus, the EXP) from these values only: behind our menu with
+    // TOTK_SORA_NETBOSS_MENUHITS 1 it waits for the close (LoK sora.c:8120: the camp skips the body's pay); else now, as before
+    HlbPay q = {.kind = o->kind, .i = i, .lv = lv, .hp_max = o->hp_max, .hp_pct = k->hp_pct, .exp = exp, .boss = hl_boss_of(o->kind)};
+    snprintf(q.kname, sizeof q.kname, "%s", k->name);
+    if (g_hl_pay_waits && g_hl_pay_waits()) { hl_pay_wait(&q); return; }
+    hl_pay_owner(&q);
 }
 
 // (s327 hpscale2) the max HP KH2's per-hit Cap / Min read (enmp Max / Min damage per 10000 of max HP): Dark Thorn's OWN KH2 HP
@@ -1052,6 +1090,7 @@ static int hl_atk_hit_ex(int i, const HlWin *w, const HlAtkp *ap, const char *wh
     int dc = g_hd_dmgctl ? hd_dmgctl(hd_has(HD_DMGCTL_ID), life, lmax, 100) : 100;   // (Damage Control: 100 = unchanged)
     if (dc != 100) dmg = (dmg * dc + 99) / 100, dmg = dmg < 1 ? 1 : dmg;
     int why = hl_victim_why(from, &front);
+    if (g_hl_behind) why = HLB_NONE;   // (s334 tbossbrain, LoK sora_nopause.h:33-38: behind his menu Link has no pad: no Guard / Reflect / i-frames / Limit; no guard_block)
     if (w) hl_attack_hit(o, w);
     else if (orb >= 0) hl_dt_orb_end(o, orb);   // (LoK s324 boss1: its hit ends it, V; GUESS: a block too)
     else if (orb == -1) o->shock_hit = true;
@@ -1068,6 +1107,17 @@ static int hl_atk_hit_ex(int i, const HlWin *w, const HlAtkp *ap, const char *wh
     if (!g_hl_claw) { if (g_hl_log) LOG("[heartless] %s's %s (atkp %d) reached Link: hlclaw 0, no damage", k->name, what, ap->id); return HLB_NONE; }
     if (hl_god()) { if (g_hl_log) LOG("[heartless] %s's %s (atkp %d) reached Link: god mode (Debug Menu), no damage", k->name, what, ap->id); return HLB_NONE; }   // (LoK s324 seph2)
     bool kill = dmg >= life;
+    if (g_hl_behind) {   // (s334 tbossbrain, LoK sora_nopause.h:37-38: a blow behind the menu never takes the last quarter heart)
+        int nl = hlb_floor_life(life, dmg);
+        if (nl >= life) {   // (life 1: nothing written, no front / hit count / landed callback (no capture), no kill time)
+            HLQ.floored++;
+            LOG("[bossbrain] %s's %s (atkp %d) reached Link behind his menu at life %d: nothing (never the last quarter heart; %u so far)", k->name,
+                what, ap->id, life, HLQ.floored);
+            return HLB_NONE;
+        }
+        kill = false, dmg = life - nl;
+        HLQ.blows++, HLQ.hurt_armed = true;
+    }
     int set = sora_totk_link_set_life(kill ? 0 : life - dmg);
     if (set < 0) { LOG("[heartless] %s hit: the life write was refused (life %d)", what, life); return HLB_NONE; }
     // (s325 tcoop03f, tcoop05b's duel fix) LoK sora_guard.h refunds a drop only when BotW's own hit counter moved: never this
@@ -1458,6 +1508,40 @@ static void heartless_gameover(void) {
     hl_remove_all("Game Over -> Continue: LoK's load after BotW's Continue");
     HL.rp_on = false;
 }
+// (s334 tbossbrain, review334n 1) every body tick, at the body's top (sora_totk.c sora_mod_frame_body, after g_ready): what
+// waited behind our menu. First the DROPS (no world / a load / TotK's Game Over: never paid into a reloaded save), not behind
+// hl_any() / hl_on() / the key / the net (the boss is gone after its kill, the friend may have left); then the flush, only
+// with the KH2 camp closed. The hurt baseline: a blow behind the menu was taken seconds ago, no flinch for it at the close.
+// Nothing waiting (always with the key 0) = nothing read.
+static void hlb_body_top(void) {
+    if (!HLQ.r.n && !HLQ.hurt_armed) return;
+    float p[3];
+    double t = sora_totk_world_s();
+    bool world = sora_totk_link_pos(p) && t >= 0;
+    unsigned wf = world ? sora_totk_world_flags() : 0;
+    bool go = false;
+    if (wf & SORA_WORLD_SCREEN) {
+        char scr[512] = "";
+        go = sora_totk_screens(scr, sizeof scr) > 0 && go_screen_open(scr);
+    }
+    if (HLQ.hurt_armed) {
+        HLQ.hurt_armed = false;
+        if (world && !(wf & SORA_WORLD_LOADING)) {
+            hurt_rest(false);
+            LOG("[bossbrain] the close: a new hurt baseline (blows behind the menu %u, at life 1 %u): no flinch for them now", HLQ.blows, HLQ.floored);
+        }
+    }
+    HlbTopIn in = {.queued = HLQ.r.n, .world = world, .loading = (wf & SORA_WORLD_LOADING) != 0, .gameover = go, .camp = camp_busy()};
+    int r = hlb_top_rule(&in);
+    if (r == HLB_TOP_DROP) hl_payq_drop(hlb_top_why(&in));
+    if (r != HLB_TOP_FLUSH) return;
+    uint64_t now = GetTickCount64();
+    HlbPay q;
+    while (hlb_payq_pop(&HLQ.r, &q)) {
+        LOG("[bossbrain] pay for %s #%d after the menu (waited %llu ms; paid so far %u)", q.kname, q.i, (unsigned long long)(now - q.at_ms), HLQ.r.paid);
+        hl_pay_owner(&q);
+    }
+}
 // once an update after Sora's physics (sora_totk.c, after sm_late; LoK hl_frame + hl_late): the off rules, the AI, the claws, the draw
 static void heartless_late(float kh, const float feet[3], unsigned wf, double t) {
     if (!hl_on()) return;
@@ -1474,9 +1558,9 @@ static void heartless_late(float kh, const float feet[3], unsigned wf, double t)
     if (hl_any() && (!g_heartless || !g_boss)) hl_remove_some(!g_boss, !g_boss ? "boss 0" : "heartless 0");   // (LoK boss1: one key on, the other's kinds go)
     if (hl_any() && !g_seph) hl_remove_kind(HL_SEPH, "seph 0");   // (LoK s324 seph1)
     if (hl_any() && !g_lw) hl_remove_kind(HL_LWILL, "lw 0");   // (s325 lwtears, LoK lw1)
-    if (HL.dbm_q && !(wf & SORA_WORLD_SCREEN)) hl_dbm_run();
+    if (HL.dbm_q && !(wf & SORA_WORLD_SCREEN) && !g_hl_behind) hl_dbm_run();   // (s334 tbossbrain: a Debug-menu spawn waits for the close, as before)
     if (!HL.loaded || !hl_any()) { HL.rp_on = false; return; }
-    hl_repel_do();
+    if (!g_hl_behind) hl_repel_do();   // (s334 tbossbrain: needs Sora's swing; behind our menu there is none, A.special may be stale)
     if (HL.lab_hold > 0 && !--HL.lab_hold) LOG("[heartless] lab hold over");
     HL.drawn_up = hl_up();
     g_sp2_kh = kh;   // (LoK s324 seph2: the fire wall's pull is per KH frame)
@@ -1552,12 +1636,14 @@ static void heartless_late(float kh, const float feet[3], unsigned wf, double t)
                                              kk->name, i, kk->shock[0].atkp, kk->shock[0].r2, kk->shock[0].r, kk->shock[0].t, kk->shock[0].h);
         if (o->used && hl_shock_hits(o, tg)) hl_atk_hit(i, NULL, hl_atkp(kk, kk->shock[0].atkp), "shockwave", to_u);
         hl_fx_follow(i, to_u);
-        hl_draw(o, i, kh, to_u);
+        if (!g_hl_behind || g_hl_menu_draw) hl_draw(o, i, kh, to_u);
+        else hl_hide(i);   // (s334 tbossbrain, TOTK_SORA_NETBOSS_MENUDRAW 0: not seen behind the menu; drawn again by the first hl_draw after it)
     }
 }
 static void heartless_unload(void) {
     if (!HL.init) return;
     if (hl_any()) hl_remove_all("the driver unloads");
+    hl_payq_drop("the driver unloads");   // (s334 tbossbrain: nothing waiting = nothing)
     for (int k = 0; k < HL_NKINDS; k++)
         for (int i = 0; i < HL_MAX; i++)
             if (HL.actor[k][i] > 0 && HL.off) HL.off(HL.actor[k][i]);

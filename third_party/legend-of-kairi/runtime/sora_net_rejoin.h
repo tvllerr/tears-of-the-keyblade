@@ -4,6 +4,9 @@
 // (Tears through LoK's sora_net.h). NEW + GUESS (LoK had no answer for it).
 //   live `set rejoin 0|1` (default 0 = exactly today: nothing asked, answered or written; a received NET_ELIFE is counted and
 //   dropped), `set rejoinlog 0|1` (default 1: a line per ask / answer / applied row; they only happen with rejoin 1).
+//   (s336 rjblip, review J2 #9) `set rejoinblip 0|1` (default 0 = exactly as before: a blip is not asked again): 1 = a friend
+//   whose slot here was freed (his BYE, 10 s quiet, our net off) is asked again when he is back, the same player id or not.
+//   Only the asker needs it (every copy with rejoin 1 answers). GUESS, and the s327 risk stays: net_rejoin_slot_free.
 //   Start env SAVAGEWIND_SORA_REJOIN=1 (Tears: TOTK_SORA_REJOIN, the env shim's name, or TOTK_SORA_NET_SET=rejoin=1) = `set
 //   rejoin 1` at the first tick; a live `set rejoin` later still wins. Both copies need it (the answerer answers only with it on).
 // The game side is two calls (NETRJ.io), set by the game's own file: LoK sora_rejoin_lok.h (linkpos_enemies, actor +0x848, the
@@ -21,11 +24,13 @@ typedef struct {
 
 static int g_rejoin = 1;          // live "set rejoin 0|1" (s328: default 1 after the 5b PASS: Tears r2 life 15 -> 10 = A's, r0 shows the old 15; s327 had 0)
 static bool g_rejoinlog = true;   // live "set rejoinlog 0|1"
+static bool g_rejoinblip;         // (s336 rjblip, review J2 #9) live "set rejoinblip 0|1": 1 = a friend back after his slot was freed is asked again
 static RjTab RJ;
 static struct {
     RjIo io;
     bool env_done, said_noio, want_all;
     uint8_t asked[32];            // player ids asked since our last save load (bits): a blip (the same id back) is not asked again
+                                  //   (s336 rjblip: with rejoinblip 1 a freed slot takes its player's bit out, net_rejoin_slot_free)
     struct { uint64_t joined; uint16_t nonce; uint64_t ask_at, next; uint8_t tries; bool answered, gave_up; } k[NET_MAX_PEERS];
     uint16_t seq, nctr;
     uint64_t next_scan;
@@ -36,6 +41,14 @@ static void net_rejoin_io(int (*list)(uint32_t *, uint64_t *, int32_t *, int32_t
     NETRJ.io.list = list, NETRJ.io.set = set;
 }
 static bool rj_asked(uint8_t p) { return NETRJ.asked[p >> 3] & (1u << (p & 7)); }
+// (s336 rjblip, review J2 #9) sora_net.h net_slot_free: player p's slot here goes (his BYE, 10 s quiet, our net off). With
+// rejoinblip 1 he is asked again when he is back: what he hit meanwhile never came here (NET_EDMG carries deltas, and they were
+// sent to nobody / not to us), and before this nothing asked for it until our next save load. GUESS + the s327 risk (why the
+// default stays 0): his EARLIER hits that still wait in the exe's pending map are in his answer too, so an enemy that loads
+// here after the ask gets them twice (never below 1). The lab decides.
+static void net_rejoin_slot_free(uint8_t p) {
+    if (g_rejoinblip) NETRJ.asked[p >> 3] &= (uint8_t)~(1u << (p & 7));
+}
 
 // our save was loaded (sora_net_kills.h net_kills_on_load, the moment the exe's pending hits are reset): rows, the asked set and
 // the enemies seen go; every peer is asked again at the next tick
@@ -197,6 +210,12 @@ static bool net_rejoin_live_set(const char *key, int v) {
         //  pending map for an enemy not loaded here, and a snapshot would count them twice. Our next save load asks everyone.)
         for (int k = 0; g_rejoin && k < NET_MAX_PEERS; k++)
             if (NET.slot[k].used && NET.slot[k].p.st == PEER_LIVE) NETRJ.asked[NET.slot[k].p.player >> 3] |= (uint8_t)(1u << (NET.slot[k].p.player & 7));
+        return true;
+    }
+    if (!strcmp(key, "rejoinblip")) {  // (s336 rjblip, review J2 #9)
+        if (g_rejoinblip == (v != 0)) return true;
+        g_rejoinblip = v != 0;
+        LOG("[rejoin] a friend back after a dropout (his slot here was freed) is %s\n", g_rejoinblip ? "asked again (rejoinblip 1)" : "not asked again (as before)");
         return true;
     }
     if (!strcmp(key, "rejoinlog")) {

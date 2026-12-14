@@ -15,8 +15,8 @@ static void nbq_init(void) {
     const char *e = sora_totk_cfg("TOTK_SORA_NETBOSS_MENUHITS");
     NBQ.key = e && *e ? atoi(e) != 0 : TNB_MENUHITS_DEFAULT;
     LOG("[netboss] friend hits behind our menu (TOTK_SORA_NETBOSS_MENUHITS) %s", NBQ.key
-        ? "ON: with the world running behind our menu (netnopause) they land on the net step (LoK: the enemies run behind the menu)"
-        : "off: they wait for the Heartless tick (the 9th on is dropped while our menu is up)");
+        ? "ON: with the world running behind our menu (netnopause) they land on the net step and the boss keeps fighting (LoK: the enemies run behind the menu)"
+        : "off: they wait for the Heartless tick (the 9th on is dropped while our menu is up), the boss stands behind our menu");
 }
 
 static void nbq_frame(bool paused) {
@@ -30,7 +30,8 @@ static void nbq_frame(bool paused) {
     for (int i = 0; i < HL_MAX; i++) {
         NbObj *n = &NB.o[i];
         TnbqIn in = {.key = NBQ.key, .on = NB.on || NH.on, .net_on = NET.on, .paused = paused, .body_off = g_tnop_body_off,
-                     .owner = n->role == NBR_OWNER, .used = HL.o[i].used, .nhq = n->nhq};
+                     .owner = n->role == NBR_OWNER, .used = HL.o[i].used, .nhq = n->nhq,
+                     .loading = NET.loading};   // (s334 tbossbrain, review334m B3: never on a load)
         if (!tnbq_drain_now(&in)) continue;
         int q = n->nhq;
         if (!NBQ.menu_applied) NBQ.menus++;

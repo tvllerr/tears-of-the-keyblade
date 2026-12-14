@@ -26,13 +26,16 @@
 
 // (s328 holdshow) 8 -> 12: slots 0..4 are taken (gear 0, padhip 1, bow 2..4); the held items (sora_totk_holdshow.h) ask
 // for 5..9 = TotK's 5 held materials (s328 probe: one actor each). An older exe refuses slots past its count (attach = 0).
-#define SORA_ATTACH_SLOTS 12
+// (s337 tgear) 12 -> 16: 12..14 = a co-op friend's held weapon each (tools/sora/driver/sora_totk_netgear.h, NET_MAX_PEERS 3).
+#define SORA_ATTACH_SLOTS 16
 // flags
 #define SORA_ATTACH_SHOW 1   // its model is drawn even while Link is hidden (sora_host_win.c hide_link_frame leaves it shown)
 #define SORA_ATTACH_KEEP 2   // leave it where the game puts it (bone / off unused): with SHOW = Link's own gear drawn in its own place
                              // while Link is hidden (LoK s251 bowshow: the bow in a mimic, where Sora takes Link's pose)
 #define SORA_ATTACH_POS 4    // (s321 menus, LoK slatehip shsnap 2 + shkeep 1) only the PLACE moves: bone + off[5..7] (metres) in Sora's
                              // facing frame (+x = his LEFT, y up, z forward), the rotation stays the game's own this update
+#define SORA_ATTACH_WORLD 8  // (s337 tgear) set by sora_totk_attach_world only: the model matrix is the driver's own world matrix
+                             // (a friend's Sora: the exe has no bones of his body), written as given; no bone, no lead
 // bone: an index into the body's bake (sora_draw.h actor 0 / the body drawn), or one of these
 #define SORA_ATTACH_GRIP (-1)   // the Keyblade grip bone (LoK GRIP_BONE_OF: 228 of 240 bones, 229 of Roxas' 241)
 
@@ -69,6 +72,11 @@ static inline void sora_attach_mtx(const float g[12], const float off[8], float 
 // Returns 1 when set, 0 when the slot / actor is bad.
 __declspec(dllexport) int sora_totk_attach(int slot, uint64_t actor, uint32_t id, int bone, const float off[8], int flags);
 __declspec(dllexport) void sora_totk_detach(int slot);   // at once
+// (s337 tgear) As sora_totk_attach, but the model matrix is <mtx> (row-major 3x4 = M+0x1f8: columns = the model's x / y / z
+// axes incl. its scale, column 3 = its place in the world, metres), written as given every update the slot is fresh (call it
+// every player update, like sora_totk_attach). For an actor the driver made itself (a co-op friend's weapon). flags: SHOW
+// may be added; KEEP / POS are ignored. 1 = set, 0 = bad slot / actor / matrix (a NaN).
+__declspec(dllexport) int sora_totk_attach_world(int slot, uint64_t actor, uint32_t id, const float mtx[12], int flags);
 // 1 when the hook moved the slot's actor within the last 2 player updates (LoK linkpos_weapon_shown: then hide the Keyblade)
 __declspec(dllexport) int sora_totk_attach_shown(int slot);
 // (LoK linkpos_weapon_lead) the hook leads the bone by Sora's feet velocity x ms (-200..200; LoK's s130 value 17 = default)

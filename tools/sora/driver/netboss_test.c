@@ -215,6 +215,62 @@ static void test_take(void) {
     CHECK(tnb_cnt_newer(5, 4) && !tnb_cnt_newer(4, 4) && !tnb_cnt_newer(3, 4) && tnb_cnt_newer(0, 255) && tnb_cnt_newer(100, 0) && !tnb_cnt_newer(200, 50));
 }
 
+// ---- s336 tpasslost (review J2 #1): the owner's world loads and his PASS goes to a friend with no copy of it: who runs it on?
+#define T_OWNER_GONE_MS 1000   // = sora_totk_netboss.h NB_OWNER_GONE_MS (the quiet limit while the owner's world loads)
+#define T_STATE_LOST_MS 3000   // = sora_totk_netboss.h NB_STATE_LOST_MS
+// One copy's puppet through nb_frame's puppet branch (sora_totk_netboss.h), in steps of 50 ms. Its owner sent his last STATE at
+// t = 0 and stays live; his SNAPs say loading until load_ms. From state_ms on a STATE of it comes every step (0 = never: a
+// taker's, or the owner's own when he only paused). fixed = the branch since s336 (tnb_owner_gone); !fixed = before (gone = his
+// slot not live; a live owner's 3 s without a STATE = removed here). Returns the time this copy takes it over (0 = never);
+// *dropped = the time it removed it (0 = never).
+static uint32_t pup_run(bool fixed, int rank, uint32_t load_ms, uint32_t state_ms, uint32_t *dropped) {
+    uint64_t gone_ms = 0, st_ms = 0;
+    uint32_t take_wait = 0;
+    bool live = true;
+    *dropped = 0;
+    for (uint64_t now = 50; now <= 12000; now += 50) {
+        if (state_ms && now >= state_ms) st_ms = now;   // (nb_take: the newest STATE's time)
+        bool loading = now < load_ms;
+        bool gone = fixed ? tnb_owner_gone(live, true, now - st_ms, loading ? T_OWNER_GONE_MS : T_STATE_LOST_MS) : !live;
+        if (gone && !gone_ms) gone_ms = now, take_wait = tnb_take_wait_ms(rank);
+        if (!gone) gone_ms = 0;
+        if (gone_ms && now - gone_ms > take_wait) return (uint32_t)now;
+        if (!fixed && live && now - st_ms > T_STATE_LOST_MS) { *dropped = (uint32_t)now; return 0; }
+    }
+    return 0;
+}
+static void test_passlost(void) {
+    // the rule: his slot not live = gone (as before); live but quiet past the limit = gone too; a puppet without a STATE never by quiet
+    CHECK(tnb_owner_gone(false, true, 0, T_STATE_LOST_MS) && tnb_owner_gone(false, false, 0, T_STATE_LOST_MS));
+    CHECK(!tnb_owner_gone(true, true, 0, T_STATE_LOST_MS) && !tnb_owner_gone(true, true, 3000, T_STATE_LOST_MS) && tnb_owner_gone(true, true, 3001, T_STATE_LOST_MS));
+    CHECK(!tnb_owner_gone(true, true, 1000, T_OWNER_GONE_MS) && tnb_owner_gone(true, true, 1001, T_OWNER_GONE_MS));   // (his world loads: sooner)
+    CHECK(!tnb_owner_gone(true, false, 999999, T_OWNER_GONE_MS));   // (no STATE taken yet: his slot only)
+    CHECK(!tnb_owner_gone(true, true, 50, T_OWNER_GONE_MS));        // (a paused owner: his SNAPs say loading, his STATEs keep coming)
+    // 4 players: A (1) owns it and his world loads at t = 0 (a 20 s load); his PASS went to B (2), who has no copy of it. C (3)
+    // and D (4) draw it. Before s336 both removed it after 3 s: gone on every copy.
+    uint32_t tc, td, dc, dd;
+    tc = pup_run(false, 1, 20000, 0, &dc), td = pup_run(false, 2, 20000, 0, &dd);
+    CHECK(tc == 0 && td == 0 && dc == 3050 && dd == 3050);
+    // s336: C's turn (rank 1: B's id is smaller, he never sends) = 1 s quiet + 2.5 s; D hears C's STATE 60 ms later, before its own
+    tc = pup_run(true, 1, 20000, 0, &dc);
+    CHECK(tc == 3600 && dc == 0);
+    td = pup_run(true, 2, 20000, tc + 60, &dd);
+    CHECK(td == 0 && dd == 0);
+    // B's id is the biggest instead: C (rank 0) takes it 1 s + 1 s after the last STATE; D (rank 1) would 1.5 s later, and hears C first
+    tc = pup_run(true, 0, 20000, 0, &dc), td = pup_run(true, 1, 20000, 0, &dd);
+    CHECK(tc == 2100 && td == 3600 && tc + 60 < td && dc == 0 && dd == 0);
+    CHECK(pup_run(true, 1, 20000, tc + 60, &dd) == 0 && dd == 0);
+    // a short load (1.5 s, over before C's turn): A is live and not loading again, still no STATE: C takes it after the 3 s limit
+    tc = pup_run(true, 1, 1500, 0, &dc);
+    CHECK(tc == 5600 && dc == 0);
+    CHECK(pup_run(false, 1, 1500, 0, &dc) == 0 && dc == 3050);   // (before s336: removed)
+    // B did have a copy and took the PASS (his STATE 100 ms later): nobody else takes anything, before and after
+    CHECK(pup_run(true, 0, 20000, 100, &dc) == 0 && dc == 0);
+    CHECK(pup_run(false, 0, 20000, 100, &dd) == 0 && dd == 0);
+    // the owner only paused (his SNAPs say loading for 20 s, his STATEs keep coming): his NF_LOADING alone takes nothing
+    CHECK(pup_run(true, 0, 20000, 50, &dc) == 0 && dc == 0);
+}
+
 static void test_pick_clock(void) {
     float boss[3] = {0, 0, 0}, f[3][3] = {{500, 0, 0}, {0, 900, 200}, {-300, 0, 0}};
     bool ok[3] = {true, true, true};
@@ -236,6 +292,56 @@ static void test_pick_clock(void) {
     tnb_follow(q, u); CHECK(q[2] == 400);                    // (past TNB_SNAP_CM: a jump)
     CHECK(tnb_id(2, 0) == 0x0201 && tnb_id(2, 9) == 0x0209);
     CHECK(tnb_keep_mine(0x0201, 0x0301) && !tnb_keep_mine(0x0301, 0x0201));
+}
+
+// ---- s336 tbossid (review J2 #10): an id used again (its spawner is back in a new game: his count starts again)
+// nb_take's STATE branch (sora_totk_netboss.h) for an id this copy RUNS (it took it over), as a model. fixed = since s336 (the
+// same one? first); !fixed = before (the hand-back first, then the puppet's "not the one we draw"). Returns what it is here
+// after that STATE: 1 = still ours (we run it), 2 = a puppet fed by this STATE (handed back), -2 = a puppet no STATE feeds
+// (demoted, then every STATE refused: hidden, nobody runs it).
+static int own_state(bool fixed, uint8_t me, uint8_t them, uint16_t id, bool my_hl, uint8_t my_kind, bool his_hl, uint8_t his_kind) {
+    if (my_hl != his_hl) return 1;                                             // (an id of the other machinery: never ours)
+    if (fixed && !tnb_same_one(my_hl, my_kind, his_hl, his_kind)) return 1;    // (s336: nor another kind's)
+    if (!tnb_taker_yields(me, them, id)) return 1;                             // (we keep it)
+    if (my_kind != his_kind) return -2;                                        // (nb_demote ran; "not the one we draw": no STATE taken)
+    return 2;
+}
+static void test_bossid(void) {
+    CHECK(tnb_same_one(true, 1, true, 1) && tnb_same_one(false, 3, false, 3));
+    CHECK(!tnb_same_one(true, 1, true, 2) && !tnb_same_one(true, 1, false, 1) && !tnb_same_one(false, 3, true, 3));
+    // B (2) took A's (1) Heartless 0x0105 (kind 0) over when A's game closed. A is back under the same player id, his count starts
+    // again, and his 5th spawn, another kind (1), is 0x0105 too. Its STATE on B:
+    uint16_t id = tnb_id(1, 5);
+    CHECK(own_state(false, 2, 1, id, true, 0, true, 1) == -2);   // (before s336: B's own one = a hidden puppet nobody runs)
+    CHECK(own_state(true, 2, 1, id, true, 0, true, 1) == 1);     // (s336: B keeps running it)
+    // the hand-back itself is as before: the SAME Heartless (A only stalled, his copy still runs it) goes back to its spawner
+    CHECK(own_state(true, 2, 1, id, true, 0, true, 0) == 2 && own_state(false, 2, 1, id, true, 0, true, 0) == 2);
+    CHECK(own_state(true, 3, 2, id, true, 0, true, 0) == 2 && own_state(true, 2, 3, id, true, 0, true, 0) == 1);   // (two takers: the smaller id)
+    CHECK(own_state(true, 1, 2, id, true, 0, true, 0) == 1);     // (its spawner never yields)
+    CHECK(own_state(true, 2, 1, id, true, 0, false, 0) == 1 && own_state(false, 2, 1, id, true, 0, false, 0) == 1);   // (a boss's id: as before)
+    // the count: 1..255 round, never 0
+    CHECK(tnb_serial_next(2, 0, NULL, 0) == 1 && tnb_serial_next(2, 1, NULL, 0) == 2 && tnb_serial_next(2, 254, NULL, 0) == 255);
+    CHECK(tnb_serial_next(2, 255, NULL, 0) == 1);
+    uint8_t old = 255;
+    old++;   // (before s336: ++serial; 255 -> 0, and tnb_id reads 0 as 1 = the id of the spawn after it)
+    CHECK(old == 0 && tnb_id(2, old) == tnb_id(2, (uint8_t)(old + 1)));
+    uint8_t sr = 250;
+    uint16_t prev = 0;
+    int bad = 0;
+    for (int j = 0; j < 600; j++) {   // (600 spawns in one game: never the id of the spawn before, never a 0 count)
+        sr = tnb_serial_next(2, sr, NULL, 0);
+        bad += sr == 0 || tnb_id(2, sr) == prev;
+        prev = tnb_id(2, sr);
+    }
+    CHECK(bad == 0);
+    // A (1) is back, count 0: he runs his new 0x0101 + 0x0102 and draws B's copies of his old 0x0103 + 0x0105 as puppets
+    uint16_t used[4] = {tnb_id(1, 1), tnb_id(1, 2), tnb_id(1, 3), tnb_id(1, 5)};
+    CHECK(tnb_serial_next(1, 2, used, 4) == 4);    // (3 is on his table: B runs it)
+    CHECK(tnb_serial_next(1, 4, used, 4) == 6);    // (5 too: the scenario's id is never given again)
+    CHECK(tnb_serial_next(1, 2, used, 2) == 3);    // (only his own two on the table: the next one)
+    CHECK(tnb_serial_next(2, 2, used, 4) == 3);    // (another player's ids never count)
+    uint16_t top[2] = {tnb_id(1, 255), tnb_id(1, 1)};
+    CHECK(tnb_serial_next(1, 254, top, 2) == 2);   // (round the end, past both)
 }
 
 // the receive-loop catch: NET_BOSS goes into the queue (with the sender's address), every other packet is LoK's
@@ -374,6 +480,71 @@ static void test_hl(void) {
     // the puppet's shockwave: a new wave (none before / younger than the last) re-opens its hit here
     CHECK(tnh_shock_new(-1, 0) && tnh_shock_new(-1, 3.5f) && !tnh_shock_new(-1, -1) && !tnh_shock_new(2, -1));
     CHECK(!tnh_shock_new(2.0f, 4.5f) && !tnh_shock_new(4.5f, 4.5f) && tnh_shock_new(9.0f, 1.0f) && !tnh_shock_new(4.5f, 4.48f));
+}
+
+// ---- s336 tkillpay (review J3 #2): a friend's KILL pays here only where this copy took part in the fight (tnb_kill_part),
+// and names us the killer only where this copy sent a HIT (tnb_kill_by)
+// The puppet's KILL as the glue takes it (sora_totk_netboss.h nb_take KILL, then nb_tick_hook's pay): 1 = paid as our own kill
+// (a Heartless: no shared-EXP check at all, nethl_core TNHP_MINE), 2 = a friend's kill (a boss: paid, its reward in our save;
+// a Heartless: the shared-EXP rule decides), 0 = no reward here. The puppet is far_m m from our feet, near = within r m.
+// fixed = false: as v0.1.3-alpha (the KILL's killer byte believed, no part check).
+static int kill_model(bool fixed, bool hl, uint8_t me, uint8_t from, uint8_t named, bool hit, float far_m, float r) {
+    uint8_t killer = fixed ? tnb_kill_by(named, me, from, hit) : named;
+    if (fixed) {
+        TnbKillIn k;
+        memset(&k, 0, sizeof k);
+        k.hit = hit, k.have_me = true, k.r = r, k.at[0] = far_m;
+        if (tnb_kill_part(&k, NULL) < 0) return 0;
+    }
+    return hl && killer == me ? 1 : 2;
+}
+static void test_killpay(void) {
+    // the rule: a HIT of ours, or our feet within r m of the puppet (d <= r, as the shared-EXP rule's)
+    TnbKillIn k;
+    float d = 0;
+    memset(&k, 0, sizeof k);
+    k.r = TNB_KILL_NEAR_M;
+    CHECK(tnb_kill_part(&k, &d) == TNBK_NO_POS && d == -1);   // no HIT of ours, no place of ours
+    k.hit = true;
+    CHECK(tnb_kill_part(&k, &d) == TNBK_HIT && d == -1);      // our HIT: wherever we stand
+    k.hit = false, k.have_me = true, k.me[0] = 100, k.at[0] = 136, k.at[1] = 48;   // 36 / 48 / 60 m: at the range = near
+    CHECK(tnb_kill_part(&k, &d) == TNBK_NEAR);
+    NEAR(d, 60.0f, 0.001f);
+    k.at[1] = 48.01f;
+    CHECK(tnb_kill_part(&k, &d) == TNBK_NO_FAR && d > 60.0f && d < 60.1f);
+    k.at[1] = 5000;
+    CHECK(tnb_kill_part(&k, NULL) < 0);
+    k.hit = true;
+    CHECK(tnb_kill_part(&k, NULL) > 0);                       // far, but a HIT of ours went to it
+    k.hit = false, k.at[1] = NAN;
+    CHECK(tnb_kill_part(&k, &d) == TNBK_NO_FAR && d == -1);
+    k.at[1] = INFINITY;
+    CHECK(tnb_kill_part(&k, NULL) == TNBK_NO_FAR);
+    k.at[1] = 48, k.have_me = false;
+    CHECK(tnb_kill_part(&k, NULL) == TNBK_NO_POS);
+    k.have_me = true, k.r = 50;                               // (a Heartless: sharexpr, default 50 m: the same place is too far)
+    CHECK(tnb_kill_part(&k, NULL) == TNBK_NO_FAR);
+    // the killer a KILL names: us (3) only where this copy sent a HIT; else its sender (5); another friend (4) as named
+    CHECK(tnb_kill_by(3, 3, 5, true) == 3 && tnb_kill_by(3, 3, 5, false) == 5);
+    CHECK(tnb_kill_by(4, 3, 5, false) == 4 && tnb_kill_by(4, 3, 5, true) == 4 && tnb_kill_by(5, 3, 5, false) == 5);
+    // the review's case: a puppet shown 5 km away + its KILL. Before: the boss's whole reward / an "own kill" Heartless; now nothing
+    CHECK(kill_model(false, false, 3, 5, 5, false, 5000, TNB_KILL_NEAR_M) == 2);
+    CHECK(kill_model(true, false, 3, 5, 5, false, 5000, TNB_KILL_NEAR_M) == 0);
+    CHECK(kill_model(false, true, 3, 5, 3, false, 5000, 50) == 1);
+    CHECK(kill_model(true, true, 3, 5, 3, false, 5000, 50) == 0);
+    // a Heartless shown 2 m from us, the KILL names us, no HIT of ours: before our own kill (paid with shared EXP off / us down
+    // too); now its sender's kill: the shared-EXP rule decides
+    CHECK(kill_model(false, true, 3, 5, 3, false, 2, 50) == 1);
+    CHECK(kill_model(true, true, 3, 5, 3, false, 2, 50) == 2);
+    // honest play, unchanged: our HIT ended it (near or far), a friend's kill next to us, the boss we hit
+    CHECK(kill_model(false, true, 3, 5, 3, true, 2, 50) == 1 && kill_model(true, true, 3, 5, 3, true, 2, 50) == 1);
+    CHECK(kill_model(true, true, 3, 5, 3, true, 5000, 50) == 1);
+    CHECK(kill_model(false, true, 3, 5, 5, false, 10, 50) == 2 && kill_model(true, true, 3, 5, 5, false, 10, 50) == 2);
+    CHECK(kill_model(false, false, 3, 5, 3, true, 500, TNB_KILL_NEAR_M) == 2 && kill_model(true, false, 3, 5, 3, true, 500, TNB_KILL_NEAR_M) == 2);
+    CHECK(kill_model(false, false, 3, 5, 5, false, 60, TNB_KILL_NEAR_M) == 2 && kill_model(true, false, 3, 5, 5, false, 60, TNB_KILL_NEAR_M) == 2);
+    // honest play, CHANGED: a copy 500 m from a friend's boss fight that sent no HIT: before the boss reward, now none
+    CHECK(kill_model(false, false, 3, 5, 5, false, 500, TNB_KILL_NEAR_M) == 2);
+    CHECK(kill_model(true, false, 3, 5, 5, false, 500, TNB_KILL_NEAR_M) == 0);
 }
 
 // ---- s328 tbatch: op 12 BATCH (sora_totk_netbatch_core.h): every owned one's sample record in one packet
@@ -576,13 +747,16 @@ static void test_batch(void) {
 int main(void) {
     test_state();
     test_hit_notes();
+    test_bossid();
     test_pick_clock();
     test_room();
     test_orbs();
     test_take();
+    test_passlost();
     test_rx();
     test_hl();
     test_batch();
+    test_killpay();
     printf("netboss_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

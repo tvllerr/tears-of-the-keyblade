@@ -68,6 +68,9 @@ static void net_fill(NetSnap *s) {
     // LoK: a bone pose (ragdoll / Link puppet) with no bone block = the remote's idle / fall. Tears: the mimic (Link's own
     // pose while KH2 has no motion: climb, swim, ride ...) is that puppet; (s324 tcoop02) its joints go in the block below
     bool bone = MI.cls != MC_NONE;
+    // (s337 tskate, LoK s172 net_fill) the skate rider: NF_SKATE carries his board slot / clock (netskate 0 = LoK's s170 rule: a bone
+    // pose with no block = the remote's idle / fall)
+    bool skate = SKATE.rider_on && g_net_skate && !bone;
     bool hid = kbg_hidden(S.mot ? S.mot->slot : 0, S.mot != NULL, HU.on, g_kbt_on && g_kbtg.drawn) && !bstance_on();
     bool air = S.ph == PH_JUMP || S.ph == PH_FALL || S.ph == PH_GLIDE;
     int32_t life = -1, mx = -1;
@@ -77,7 +80,8 @@ static void net_fill(NetSnap *s) {
     if (!bone) pk_said = 0;
     else if (g_tnet_log && kb != w && pk_said != MI.cls + 1u)
         LOG("[tnet] pupkb: Keyblade off the wire while the mimic draws Link's pose (class %d), as LoK's puppet", MI.cls), pk_said = MI.cls + 1u;
-    s->flags = net_flags(w, air, false, GU.on, NET.dead, false, bone);
+    s->flags = net_flags(w, air, false, GU.on, NET.dead, false, bone || (SKATE.rider_on && !skate));   // (s337 tskate: LoK's rider-not-sent = bone)
+    if (skate) s->flags |= NF_SKATE, s->slot = (uint16_t)SKATE.an.rs, s->clock = SKATE.an.rc, g_net_skate_sent++;   // (s337 tskate)
     if (NET.downed) s->flags |= NF_DOWNED;  // (s324 tcoop04, LoK s289 revive: DOWNED; revive 0 = never set)
     if (du_on_wire()) s->flags |= NF_DUEL;  // (s325 tcoop05a, LoK s272 duel: a third player draws the ring / skips us for "Duel")
     float hp = life_ok ? (float)life / (float)mx : 0, mp = g_mg_on && MP.mp_max > 0 ? MP.mp / MP.mp_max : 0;
@@ -140,12 +144,15 @@ static int net_anchor_move(int anchor, const float pos[3], float yaw, float apos
     return anchor;
 }
 
+#include "sora_totk_netgear.h"  // (s337 tgear) D5 5B: a friend's TotK weapon made + drawn on his Sora (key TOTK_SORA_NET_GEAR, default 0; before netav: tng_pose)
 #include "sora_totk_netav.h"   // D1: the friend's Sora (LoK sora_net_avatar.h by copy)
 #include "sora_totk_netparty.h"   // (s324 tcoop02) G1: his Donald + Goofy (LoK sora_net_party.h by copy) + pmpdmg + one member per player
 #include "sora_totk_networld.h"   // (s324 tcoop03b) H4: the Blood Moon count + the scene check (open world / shrine) for the kill list
 #include "sora_totk_netclock.h"   // (s325 tcoop06) L1: the room clock (LoK sora_clock.h AS-IS, bound to the exe's sora_totk_clock_*)
 #include "sora_totk_netedmg.h"    // (s324 tcoop03) H1 / H4 / H6: shared enemy HP, kill sync, shared EXP (LoK's exe side, Tears hooks)
 #include "sora_totk_netfire.h"     // (s332 tfirefar) G3: fire sync (LoK sora_net_fire.h AS-IS; a friend's Fire wave -> Tears' world spell path; key TOTK_SORA_NET_FIRE, default 0)
+#include "sora_totk_netobjs.h"     // (s336 tobjs) D5 5A: shared broken crates / trees (LoK sora_net_objs.h breaks: its list + wire AS-IS, Tears' scan + apply; key TOTK_SORA_NET_OBJS, default 1 since the s336 lab)
+#include "sora_totk_netloot.h"     // (s337 tloot) D5 feature 1: shared loot (LoK sora_net_loot.h's list + wire + rules AS-IS, Tears' look: items, deaths, copies, removes, map take-outs; key TOTK_SORA_NET_LOOT, default 1 since the s337 lab)
 #include "sora_totk_netfarkill.h"  // (s332 tfirefar) H4b: far kills (LoK linkpos_farkill_* exe side: wake + the kill hit again; key TOTK_SORA_NET_FARKILL, default 0)
 #include "sora_totk_netesync.h"   // (s324 tcoop03c) H2 groundwork: LoK's enemy sync exe side (brain off + puppet move; key esync, default ON here since s325)
 #include "sora_totk_nethps.h"     // (s326 hpscale) LoK's enemy HP scaling (sora_net_hpscale.h): its two game calls for Tears
@@ -201,6 +208,8 @@ static void tnet_stats_tick(uint64_t now) {
         tck_stats_txt(ck, (int)sizeof ck);
         LOG("[tnet] 1 s L1: %s", ck);
     }
+    if (g_net_skate_sent || g_net_skate_drawn || g_net_skate_fb)   // (s337 tskate, LoK "net diag"'s skate line; none = no line, as before)
+        LOG("[tnet] 1 s skate: sent %u, drawn %u, fallback %u (%s)", g_net_skate_sent, g_net_skate_drawn, g_net_skate_fb, g_net_skate ? "on" : "OFF (netskate 0)");
     // (s324 tcoop02) stage 2's totals: events (fx + sounds) sent / come in / played, his fx copies played / moved, bone blocks,
     // party members drawn this update, the fx anchors used
     NetPartyMember pm_now[NET_PARTY_N];
@@ -215,13 +224,24 @@ static void tnet_stats_tick(uint64_t now) {
         if (TE.r[i].used && TE.frame - TE.r[i].seen <= TE_SEEN) rows++, ids += TE.r[i].hid != 0;
     LOG("[tnet] 1 s stage 3: enemies loaded %d (with an id %d; ids read %llu, none %llu); captured %llu (local only %llu, echo %llu); "
         "edmg tx %u hits rx %u hits; applied %llu (queued %llu, pending %llu, ignored %llu), rides %llu (dead %llu, expired %llu, woke %llu); "
-        "died here %llu; kills on the list %d (own %u, edmg %u, catch-up %u, applied %u); shared EXP noted %u paid %llu far %u",
+        "died here %llu; kills on the list %d (own %u, edmg %u, catch-up %u, applied %u); shared EXP noted %u paid %llu far %u (far here %llu, over the cap %llu)",
         rows, ids, (unsigned long long)TE.st.ids, (unsigned long long)TE.st.noid, (unsigned long long)TE.st.cap, (unsigned long long)TE.st.local_only,
         (unsigned long long)TE.st.echo_sub, NETED.st.tx_ent, NETED.st.rx_ent, (unsigned long long)TE.st.applied, (unsigned long long)TE.st.queued,
         (unsigned long long)TE.st.pending, (unsigned long long)TE.st.ignored, (unsigned long long)TE.st.rides, (unsigned long long)TE.st.ride_dead,
         (unsigned long long)TE.st.ride_expired, (unsigned long long)TE.st.woke, (unsigned long long)TE.st.died, NETK.L.n, NETK.st.own, NETK.st.edmg,
-        NETK.st.catchup, NETK.st.applied, SX.noted, (unsigned long long)TE.st.sx_paid, SX.nfar);
+        NETK.st.catchup, NETK.st.applied, SX.noted, (unsigned long long)TE.st.sx_paid, SX.nfar, (unsigned long long)TE.st.sx_far,
+        (unsigned long long)TE.st.sx_capped);   // (s336 sxnear: the last two)
     if ((g_net_esync && TES.sites) || TES.st.brain_off) tes_stats_line();   // (s324 tcoop03c: only once enemy sync is on)
+    if (TOB.on) {   // (s336 tobjs: shared broken objects' totals; key 0 = no line)
+        char ob[400];
+        tob_stats_txt(ob, sizeof ob);
+        LOG("[tnet] 1 s %s", ob);
+    }
+    if (TLT.on) {   // (s337 tloot: shared loot's totals; key 0 = no line)
+        char lt[700];
+        tlt_stats_txt(lt, sizeof lt);
+        LOG("[tnet] 1 s %s", lt);
+    }
     if (TNA.on) {   // (s334 tnoauto: LoK's "net diag" [noauto] numbers, every second with netlog; key 0 = no line)
         char na[300];
         tna_diag_txt(na, sizeof na);
@@ -262,6 +282,8 @@ static void tnet_frame(void) {
         te_init();   // (s324 tcoop03: stage 3's exe side, before the net turns on: LoK binds its exe calls then)
         tfk_init();  // (s332 tfirefar: farkill's exe side, after te_init: chained in front of its names; key 0 = nothing)
         tnf_init();  // (s332 tfirefar: fire sync; key 0 = nothing sent, the stub's answer)
+        tob_init();  // (s336 tobjs: shared broken objects; key 0 = nothing read, told or broken)
+        tlt_init();  // (s337 tloot: shared loot; key 0 = nothing read, sent, made or removed)
         tes_init();  // (s324 tcoop03c: the enemy sync exe side, before LoK's esync binds it)
         tnh_init();  // (s326 hpscale: the enemy list + life write for LoK's sora_net_hpscale.h)
         tnr_init();  // (s327 rejoin: the enemy list with max + life write for LoK's sora_net_rejoin.h)
@@ -272,6 +294,7 @@ static void tnet_frame(void) {
         nb_init();   // (s325 tcoopboss: TOTK_SORA_NETBOSS; 0 = no hook set)
         tnn_init();  // (s328 twarp: LoK's net note line, g_nudp_hud + g_net_note_busy; TOTK_SORA_NET_NOTE=0 = the log only)
         tna_init();  // (s334 tnoauto: TOTK_SORA_NET_NOAUTO; 0 = nothing bound, read or written)
+        tng_init();  // (s337 tgear: TOTK_SORA_NET_GEAR; 0 = nothing sent but LoK's empty list, nothing made)
         tnet_set_keys();
     }
     float p[3];
@@ -293,9 +316,12 @@ static void tnet_frame(void) {
     if (NET.on) tfk_tick(world && !(wf & 2));   // (s332 tfirefar: farkill's watches, after this update's rides; key 0 = returns at once)
     if (NET.on && world && !(wf & 2)) tes_tick();   // (s324 tcoop03c: the puppets' brain-off renewal)
     net_frame(g_tnet_drove ? p : NULL, now);
+    tob_frame(world && !(wf & 2), world ? p : NULL, now);   // (s336 tobjs: LoK net_objs_frame's breaks part, after its receive + re-tells; key 0 = returns at once)
+    tlt_frame(world && !(wf & 2), world ? p : NULL, now);   // (s337 tloot: LoK net_loot_tick's look, after its receive; key 0 = returns at once)
     tna_frame(world && !(wf & 2) && (g_tnet_drove || g_tnop_body_off), p, now);   // (s334 tnoauto: LoK net_frame's noauto place, after the joins / leaves; driven = LoK (NET.driven || np) && !NET.loading; key 0 = returns at once)
     nb_frame(now, false);   // (s325 tcoopboss: NET_BOSS in, ownership, 20 Hz STATE out; key 0 = only the queue emptied)
     avatar_tick(now);
+    tng_tick(world && !(wf & 2), now);   // (s337 tgear: the friends' weapon actors after their poses; key 0 = returns at once)
     mm_tick(now, wf);   // (s332 tminimap: LoK's place, after avatar_tick; keys 0 = returns first)
     net_party_tick(now);   // (s324 tcoop02: his Donald + Goofy, after his Sora: LoK sora_mod_frame's order)
     tnd_world_tick(now);   // (s325 tcoop06: LoK dbc_world_tick's packet loss windows)
@@ -317,6 +343,8 @@ static void tnet_present(void) {
     g_av_local_ok = false;
     tw_poll((sora_totk_world_flags() & 2) != 0);   // (s324 tcoop03b: a Blood Moon cutscene may hold the player update)
     net_frame(NULL, now);
+    tob_light(now);   // (s336 tobjs: the room's end also while paused; key 0 = returns at once)
+    tlt_light(now);   // (s337 tloot: a menu / a load's end also while paused; key 0 = returns at once)
     tna_frame(false, NULL, now);   // (s334 tnoauto: paused = not driven, LoK net_sora_off: a friend leaving still stops the hold)
     twp_present(now);   // (s328 twarp: the warp's run sees TotK's load)
     nb_frame(now, true);   // (s325 tcoopboss: paused: packets in + our STATE on, so nobody's boss times out)
@@ -326,6 +354,7 @@ static void tnet_present(void) {
 }
 
 static void tnet_unload(void) {
+    tng_unload();   // (s337 tgear: the friends' weapon actors deleted)
     tna_unload();   // (s334 tnoauto: bit 3 cleared when ours; LoK: BotW's own countdown runs the byte out)
     np_unload();   // (s332 tnopause: LoK sora_mod_unload's np_unload: a world let run behind a menu is stopped again)
     g_tnet_sfx_note = NULL;   // (s324 tcoop02: the next copy sets its own)

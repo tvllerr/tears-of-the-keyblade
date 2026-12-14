@@ -298,6 +298,26 @@ static void tnb_follow(float pos[3], const float to[3]) {
 static inline uint16_t tnb_id(uint8_t player, uint8_t serial) { return (uint16_t)(player << 8 | (serial ? serial : 1)); }
 // two bosses at once in one room (both spawned before either heard of the other): the smaller id stays, the other goes
 static inline bool tnb_keep_mine(uint16_t mine, uint16_t theirs) { return mine < theirs; }
+// (s336 tbossid, review J2 #10) an id comes round again: its count is 8 bits and starts again with its spawner's game (a rejoin
+// under the same player id: always in a room that seats him again, else 1 in 256). So a STATE's id may name ANOTHER Heartless than
+// the one a copy holds under it. Two rules:
+// - the same one? The one held here under the id and the STATE's: the same machinery (boss / common Heartless) and the same
+//   kind. Not = never ours. A copy that RUNS it (it took it over) asks this BEFORE it hands it back to its spawner
+//   (tnb_taker_yields); before s336 the hand-back came first, then the kind test refused every STATE: a puppet no STATE fed,
+//   hidden, never timed out (nb_frame's 3 s wants one STATE), in one of the 8 places while that spawner stayed.
+static inline bool tnb_same_one(bool my_hl, uint8_t my_kind, bool his_hl, uint8_t his_kind) { return my_hl == his_hl && my_kind == his_kind; }
+// - the count of the next spawn here: 1..255 round, never 0 (tnb_id reads 0 as 1: before s336 the 256th and the 257th spawn of a
+//   game got the same id), and past every id on this copy's table (used[0..n-1]: the ones it runs AND its puppets), so a spawner
+//   who is back and draws his old one as a friend's puppet does not give its id to a new one.
+static inline uint8_t tnb_serial_next(uint8_t player, uint8_t serial, const uint16_t *used, int n) {
+    for (int tries = 0; tries < 255; tries++) {
+        serial = (uint8_t)(serial >= 255 ? 1 : serial + 1);
+        bool taken = false;
+        for (int i = 0; i < n; i++) taken = taken || used[i] == tnb_id(player, serial);
+        if (!taken) break;
+    }
+    return serial;
+}
 
 // ---- (s327 tcoopboss2) the puppet's orbs: the owner's sample + what happened to that orb HERE
 // One orb on the puppet this update. samp = the owner's newest phase of orb k (0 = not in his list), now = its phase on our
@@ -335,6 +355,15 @@ static int tnb_take_rank(uint8_t me, uint8_t left, const uint8_t *ids, int n) {
     return r;
 }
 static inline uint32_t tnb_take_wait_ms(int rank) { return TNB_TAKE_MS + (uint32_t)(rank < 0 ? 0 : rank > 30 ? 30 : rank) * TNB_TAKE_STEP_MS; }
+// (s336 tpasslost, review J2 #1) is a puppet's owner gone for this copy, so that its turn above starts? Before s336 only when
+// his slot is not live here (he left / timed out). But a load takes his boss off his copy while he stays live (his SNAPs go on,
+// with NF_LOADING), and his PASS goes to ONE friend, the first playing one in slot order. When that friend has no copy of it (no
+// free place, the key off there) the PASS does nothing there, nobody runs it on, and every copy that did draw it removed it after
+// 3 s without a STATE: gone for everyone (3+ players). Now a live owner who sent no STATE of it for lost_ms counts as gone too:
+// the copies that draw it take their turn, the smallest player id first, exactly as when he leaves. lost_ms is the glue's
+// (shorter while his newest SNAP says loading). Never by NF_LOADING alone: a paused owner's SNAPs say loading too and his STATEs
+// keep coming (the paused net tick sends them). have = this puppet took a STATE at all.
+static inline bool tnb_owner_gone(bool live, bool have, uint64_t quiet_ms, uint32_t lost_ms) { return !live || (have && quiet_ms > lost_ms); }
 // two copies run the same boss (both took it, or its spawner came back): does ours go back to being a puppet of `them`? Its
 // spawner (the id's high byte) always keeps it (slice 1's hand-back); between two takers the smaller player id keeps it.
 static inline bool tnb_taker_yields(uint8_t me, uint8_t them, uint16_t id) {
@@ -345,3 +374,31 @@ static inline bool tnb_taker_yields(uint8_t me, uint8_t them, uint16_t id) {
 }
 // a STATE's count (byte 61) newer than the last one taken from the same owner (samples may come late / twice once unreliable)
 static inline bool tnb_cnt_newer(uint8_t now, uint8_t last) { return (int8_t)(uint8_t)(now - last) > 0; }
+
+// ---- (s336 tkillpay, review J3 #2) a friend's KILL pays here only where this copy took part in the fight. Before, any KILL
+// from a live friend paid any puppet here (prize orbs, EXP, the kill count, a boss's Get Bonus + its "done" mark in OUR save)
+// wherever the puppet was shown, and a KILL that named US the killer was "our own kill" for the shared-EXP rule (always paid).
+//   took part = this copy sent a HIT of its own to the owner, or our Sora stands within r m of the puppet when the KILL is
+//   paid (a boss: TNB_KILL_NEAR_M; a common Heartless: sharexpr). No part = its death effect only, as tnh_pay_rule's no.
+//   NOT a wall against a changed build (the owner places the puppet: he can show it next to us): it ends the reward for a
+//   thing shown far from us, and the "you killed it" told to a copy that sent no HIT.
+#define TNB_KILL_NEAR_M 60.0f   // GUESS: a boss fight's reach (LoK's co-op HP scaling counts the players within 60 m: HPS_RADIUS_M)
+enum { TNBK_HIT = 1, TNBK_NEAR, TNBK_NO_POS = -1, TNBK_NO_FAR = -2 };
+typedef struct {
+    bool hit;           // this copy sent a HIT of it to its owner
+    bool have_me;       // NET.have_feet
+    float me[3], at[3];   // our feet, the puppet here: TotK m
+    float r;            // m
+} TnbKillIn;
+static inline int tnb_kill_part(const TnbKillIn *k, float *dist) {
+    if (dist) *dist = -1;
+    if (k->hit) return TNBK_HIT;
+    if (!k->have_me) return TNBK_NO_POS;
+    float dx = k->me[0] - k->at[0], dy = k->me[1] - k->at[1], dz = k->me[2] - k->at[2], d2 = dx * dx + dy * dy + dz * dz;
+    if (!(d2 >= 0) || !(d2 < 1e12f)) return TNBK_NO_FAR;   // (NaN / inf, as tnh_pay_rule)
+    float d = sqrtf(d2);
+    if (dist) *dist = d;
+    return d <= k->r ? TNBK_NEAR : TNBK_NO_FAR;
+}
+// the killer a KILL names: us only where this copy sent a HIT (an owner names the last HIT's sender); else it is its sender's
+static inline uint8_t tnb_kill_by(uint8_t named, uint8_t me, uint8_t from, bool hit) { return (named == me && !hit) ? from : named; }

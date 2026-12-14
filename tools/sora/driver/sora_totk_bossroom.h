@@ -77,6 +77,7 @@ static struct {
     int nmots;
     bool shown;
     bool said_novel;        // (Tears: "no velocity servo" said once)
+    bool said_behind;       // (s334 tbossbrain: "not carried behind our menu" said once)
     float fly[3];           // the throw: the flight's place now (cm)
     float fly_t;            // its KH frames so far
     int cw_was;
@@ -152,6 +153,10 @@ static void hl_room_unload(void) {   // (the driver unloads: its actor off)
 
 // Link to want (m) this update: LoK's goto hold (linkpos_move every 2nd world frame, velocity 0) as Tears' velocity servo (GUESS port)
 static void hl_room_hold(const float want[3], float kh) {
+    if (g_hl_behind) {   // (s334 tbossbrain, review334n 3: no servo on a Link frozen behind his menu = the no-setvel path: not carried / thrown, the hits stay)
+        if (!HLRM.said_behind) HLRM.said_behind = true, LOG("[bossbrain] bossroom: behind our menu Sora is not carried / thrown (the hits stay; floor rule)");
+        return;
+    }
     if (!HL.setvel || !HL.setvel_y) {
         if (!HLRM.said_novel) HLRM.said_novel = true, LOG("[heartless] bossroom: no sora_totk_set_velocity in this exe: Sora is not carried / thrown (the hits stay)");
         return;
@@ -165,6 +170,7 @@ static void hl_room_hold(const float want[3], float kh) {
 // Sora's capture pose: KH2 plays his AM50 (held) / AM51 (thrown) capture motions (V L5695 capture 252 / 253: not in Sora's bake).
 // GUESS stand-in (LoK): his own blow (MOT_BLOW_FRONT = KH2's 16), landing when TotK puts Link on the ground
 static void hl_room_sora_blow(void) {
+    if (g_hl_behind) return;   // (s334 tbossbrain, review334n 3: no hurt_start on a Sora whose body is off: nothing would tick it)
     if (g_hurt_on <= 0 || (HU.on && (S.motion == MOT_BLOW_FRONT || S.motion == MOT_BLOW_FRONT + 1))) return;
     if (!mot_of(MOT_BLOW_FRONT)) return;
     HU.front = true;
@@ -201,7 +207,8 @@ static void hl_room_late(int i, float kh, float to_u, const float tg[3]) {
         LOG("[heartless] %s #%d: chandelier_ref: knocked off the chandelier, stealth broken (W4512 %d), blow 16", kk->name, i, o->dt_stealth);
 
     // the chandelier: drawn at its place (the room's origin, 15 m up + its motion's height)
-    if (o->dt_chand && HLRM.id > 0) {
+    if (o->dt_chand && HLRM.id > 0 && g_hl_behind && !g_hl_menu_draw) hl_room_off();   // (s334 tbossbrain, MENUDRAW 0: hidden behind the menu with its boss)
+    else if (o->dt_chand && HLRM.id > 0) {
         float org[3];
         hl_dt_ch_origin(o, org);
         float at[3] = {org[0] * to_u, org[1] * to_u, org[2] * to_u};

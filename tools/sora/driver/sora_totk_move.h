@@ -28,7 +28,7 @@
 // KH2 numbers: bake2's params (TOTK_SORA_PARAMS_DIR, body_sora.json "defines", body_<form>.json for a form). A missing
 // value = LoK's compiled one (sora_params.h), LOGGED as a fallback. LoK's own rules (not KH2 numbers): LAND_GOT 0.5,
 // LAND_MIN_REQ 0.5 cm, WALKOFF_DROP 3 cm, the short hop's arc G * 0.5 * 5^2, the climb try's 12 / 24 / 90 presents.
-// Not ported (hand back / later, listed in the report): the skate, the root yaw = a draw matter (s323 wall: sora_totk_kbspan.h rootyaw_at).
+// (s337 tskate) the skate: sora_totk_skate.h through the g_mv_skate_* hooks below. Not ported: the root yaw = a draw matter (s323 wall: sora_totk_kbspan.h rootyaw_at).
 // (s323 wall) the Keyblade repel's push = g_mv_push below (sora_totk_repel.h).
 // (s323 growth) High Jump levels + Quick Run: sora_totk_growth.h (the g_mv_jump_* / g_mv_qr_* hooks below). (s321 kh2glide) KH2's own glide: sora_totk_kh2glide.h (TOTK_SORA_KH2GLIDE; 0 = moves.h opens TotK's paraglider).
 // (s321 outdodge) the Aerial Dodge: sora_totk_bdodge.h (bd_move_tick in the presses, step 3).
@@ -260,6 +260,15 @@ static void (*g_mv_jump_press)(float *takeoff);
 static void (*g_mv_qr_press)(const float dir[2], float sspeed, float ratio, const float p[3]);
 static void (*g_mv_qr_move)(float move[2], float kh, float ratio);
 static float g_mv_clock_old;
+// (s337 tskate, sora_totk_skate.h: LoK's skateboard in sora.c's movement; NULL / not riding = exactly as before)
+//   g_mv_skate_ride  LoK "if (SKT.riding) skt_ride(...); speed = 0": the board steers + pushes, sets the facing; true = riding
+//   g_mv_skate_jump  LoK arc(SKT.riding ? g_skt_jump : F_JUMP_H): the ollie's height (cm), < 0 = not riding
+//   g_mv_skate_move  LoK skt_move after the ACTION physics: the board's velocity / the get-off slide; true = move changed
+//   g_mv_skating     LoK "!SKT.riding" in the climb try
+static bool (*g_mv_skate_ride)(const float dir[2], float sspeed, float kh, const float p[3], bool glide, float *face);
+static float (*g_mv_skate_jump)(void);
+static bool (*g_mv_skate_move)(float move[2], float kh, bool idle_free);
+static bool (*g_mv_skating)(void);
 static float mv_jump_h(void) { float h = mv_body()->jump_h; return g_mv_jump_h ? g_mv_jump_h(h) : h; }
 
 static void mv_arc(float h) { MV.air = 0, MV.jh = h, MV.apex = mvk_apex(h, MVP.g), MV.ceiling = false, MV.req_set = false; }
@@ -614,6 +623,8 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
     // own him until their free frames, LoK "S.special && is_free && speed > 0 -> locomotion takes over": then the stick
     // moves him and moves_tick / guard_tick end them on his speed)
     if (A.special || roll_owns() || guard_owns()) speed = 0;
+    bool skating = g_mv_skate_ride && g_mv_skate_ride(dir, sspeed, kh, p, kh2g_act(MV.act), &MV.face);   // (s337 tskate: LoK skt_ride)
+    if (skating) speed = 0;
     if (RO.on && g_roll_n != MV.roll_seen) {   // (LoK: "the roll goes where the stick points", at the press)
         MV.roll_seen = g_roll_n, MV.roll_cm = 0;
         if (sspeed > 0) MV.face = atan2f(dir[0], dir[1]);
@@ -623,7 +634,8 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
     {
         float mv = hypotf(p[0] - MV.last_p[0], p[2] - MV.last_p[1]), want = speed * kh * 0.01f;
         bool stopped = MV.act == MV_IDLE && mode == 0 && MV.takeoff <= 0 && !A.special && !MV.air_frames && speed > 0 && mv < want / 3 &&
-                       !(g_move_edge && mv_special());   // (s321 rollfix: LoK !S.special, the roll and the guard too)
+                       !(g_move_edge && mv_special()) &&   // (s321 rollfix: LoK !S.special, the roll and the guard too)
+                       !(g_mv_skating && g_mv_skating());   // (s337 tskate: LoK !SKT.riding: the board's slow start is no push into a wall)
         MV.push = stopped ? MV.push + (int)(kh * 1.0f + 0.5f) : 0;   // (presents at 60 a second = KH frames)
         if (MV.push >= MV_CLIMB_PUSH && t >= MV.cool_until) {
             MV.climb_until = t + MV_CLIMB_TRY / 60.0, MV.cool_until = t + (MV_CLIMB_TRY + MV_CLIMB_COOL) / 60.0, MV.push = 0, MV.tries++;
@@ -708,10 +720,11 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
 
     // 3. presses (KH2's order: jump first)
     if ((g_pad.pressed & PAD_X) && MV.act == MV_IDLE && MV.takeoff <= 0 && !MV.air_frames && !A.special && !GU.on && !roll_owns()) {
-        mv_arc(g_mv_jump_h ? g_mv_jump_h(B->jump_h) : B->jump_h);   // (s323 growth: LoK F_JUMP_H's High Jump; NULL = the body's)
+        float sk_h = skating && g_mv_skate_jump ? g_mv_skate_jump() : -1;   // (s337 tskate: the ollie's own height, LoK)
+        mv_arc(sk_h >= 0 ? sk_h : g_mv_jump_h ? g_mv_jump_h(B->jump_h) : B->jump_h);   // (s323 growth: LoK F_JUMP_H's High Jump; NULL = the body's)
         MV.hvel[0] = dir[0] * speed, MV.hvel[1] = dir[1] * speed;
         MV.takeoff = g_jump_trigger;
-        if (g_mv_jump_press) g_mv_jump_press(&MV.takeoff);   // (s323 growth: LoK hjanim, motion 201's own lift-off frame)
+        if (g_mv_jump_press && !skating) g_mv_jump_press(&MV.takeoff);   // (s323 growth: LoK hjanim, motion 201's own lift-off frame; s337: not on an ollie, LoK !SKT.riding)
         MV.jump_held = true, MV.jump_released = false, MV.fall_motion = false, MV.jumps++;
         LOG("[move] jump at %.3f %.3f %.3f (speed %.0f cm/f, height %.0f cm, apex %.1f KH frames)", p[0], p[1], p[2], speed, MV.jh, MV.apex);
     }
@@ -742,7 +755,7 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
     }
     if (kh2g_on()) kh2g_tick4(p, z_up, sspeed, dir, t, kh);   // (s321 kh2glide: LoK section 4, stamina + hover / glide / banks + the end)
     // the facing: TurnSpeed toward the stick (LoK step 4: prty TurnSpeed per KH frame; the glide's GlideTurnSpeed, re:0x423B90)
-    if (sspeed > 0 && !A.special && !roll_owns()) MV.face = mvk_turn(MV.face, dir[0], dir[1], kh2g_act(MV.act) ? kh2g_row()->turn : B->turn, kh);
+    if (sspeed > 0 && !A.special && !roll_owns() && !skating) MV.face = mvk_turn(MV.face, dir[0], dir[1], kh2g_act(MV.act) ? kh2g_row()->turn : B->turn, kh);
     if (g_mv_ac) {   // (s322 aircombo) LoK step 2 / 4: the wish at a free update; a swing with no target turn steps to it
         if (g_mv_free_pre || !A.special) MV.wish = sspeed > 0 ? atan2f(dir[0], dir[1]) : MV.face;
         if (g_tgt_window) MV.wish = MV.face;   // (LoK: turn_to_lock owned the facing this update: wish = face)
@@ -798,6 +811,11 @@ static void move_tick(const float p[3], float kh, int v, unsigned wf, bool free,
         MV.req = dz, MV.req_set = true, MV.prev_z = z_up;
         if (z_up > MV.peak) MV.peak = z_up;
         MV.speed = 0;
+    }
+    // (s337 tskate) LoK skt_move: the board's velocity (ground + air) / the get-off slide (ground, no swing) in place of the move
+    if (g_mv_skate_move && !kh2g_act(MV.act) && g_mv_skate_move(move, kh, MV.act == MV_IDLE && !mv_special())) {
+        MV.vel[0] = move[0] / kh, MV.vel[1] = move[1] / kh;   // (LoK S.vel)
+        if (MV.act == MV_IDLE) MV.ground_move = sqrtf(move[0] * move[0] + move[1] * move[1]), MW.cmd[0] = move[0], MW.cmd[1] = move[1];   // (LoK S.ground_move, W.cmd)
     }
 
     // 6. out: cm per KH frame -> m/s (1 TotK unit = 1 m)

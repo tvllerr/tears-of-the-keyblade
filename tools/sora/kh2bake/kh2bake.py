@@ -59,7 +59,7 @@ TEARS_FILES = {
 # (s320 bake2, LOKPLAN P1) the Legend of Kairi bodies + HUD sheets the coming Tears features read (Drive Forms, Mickey, the party +
 # the Debug Menu stand-ins (Q11), the summons, the outfits, the Drive / party / dream / summon / Mickey HUD): every output of
 # these sorabuild steps (all KH2-only, no BotW romfs), so the closure bakes them and expect.json pins each one. Not here (not
-# picked or BotW romfs): form_roxas, skate, gdt_names, updrafts, logo, hud_roxface (s323 screens: gameover added, user s322 Q3). A separate dict from TEARS_FILES so
+# picked or BotW romfs): form_roxas, gdt_names, updrafts, logo, hud_roxface (s323 screens: gameover added, user s322 Q3). A separate dict from TEARS_FILES so
 # the jobs that add rows there do not touch these lines.
 TEARS_LOK = {
     "forms/valor_model.bin": "form_valor", "forms/valor_pose.bin": "form_valor", "forms/valor_motion.bin": "form_valor",
@@ -128,6 +128,10 @@ TEARS_LOK = {
     # (s323 screens, user s322 Q3 "KH2 Game Over screen = PORT") KH2's Game Over float (GAMEOVER.mset 252 AK10, LoK gobake;
     # KH2-only): tools/sora/driver/sora_totk_gameover.h, TOTK_SORA_GO_POSE
     "gameover_pose.bin": "gameover",
+    # (s337 tskate) KH2's skateboard F_TT010 + Sora's rider (P_EX100 + F_TT010_SORA.mset) for the boards at the Sky Island shrines
+    # (tools/sora/driver/sora_totk_skate.h, LoK sora_skate.h; skatebake). The step's Roxas rider (skate_rox_*) is not read by Tears.
+    "forms/skate_board_model.bin": "skate", "forms/skate_board_pose.bin": "skate",
+    "forms/skate_sora_model.bin": "skate", "forms/skate_sora_pose.bin": "skate",
 }
 # (s320 bake2) params_bake.py's files (= params_bake.FILES; test_params_bake checks they match): written by bake_params()
 TEARS_PARAMS = ("params/atkp.json", "params/body_anti.json", "params/body_final.json", "params/body_final_s91.json",

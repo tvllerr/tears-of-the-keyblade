@@ -447,6 +447,7 @@ static struct {
 // summon_init; NULL = LoK's answer with no member there: the cast refused, "needs Donald AND Goofy")
 static bool party_member_ok(int slot);
 static void party_absorb_slot(int slot, bool on);
+static bool (*g_sm_skating)(void);   // (s337 tskate, LoK SKT.riding: sora_totk_skate.h sets it; NULL = never on a board)
 static bool (*g_sm_party_ok)(int slot);               // slot 0 Donald, 1 Goofy: out with Sora, not KO'd, not absorbed
 static void (*g_sm_party_absorb)(int slot, bool on);   // on: the summon takes him in (hidden); off: back beside Sora
 // ---- Peter Pan's attack pick: Sora's last finisher hit (hits.h's g_ah_pre chain sees every blade hit with its kind)
@@ -675,6 +676,7 @@ static const char *sm_gate(bool force, const SmGateIn *g) {
     if (!SM.on) return "summon is off (TOTK_SORA_SUMMON=1)";
     if (SM.st != SM_OFF) return "a summon is already out";
     if (g->form) return "in a Drive Form";
+    if (g_sm_skating && g_sm_skating()) return "on the skateboard";   // (s337 tskate, LoK sora_summon.h:291)
     if (!g->ground) return "not on the ground";
     if (!g->idle) return "Sora is mid-action";
     if (g->event || g->other) return "an event / Link's own state";
@@ -848,7 +850,8 @@ static void sm_tick(const SmGateIn *g, bool block, float kh) {
     }
     su_track(SM.t, SM.total, SM.bar, "gauge");
     if (SM.req == 1 || SM.req == 2) SM.req = 0, LOG("[summon] cast ignored: already out");
-    const char *end = !SM.on ? "summon 0" : block ? "Sora KO / loading" : g->form ? "a Drive Form" : NULL;
+    const char *end = !SM.on ? "summon 0" : block ? "Sora KO / loading" : g->form ? "a Drive Form"
+                    : g_sm_skating && g_sm_skating() ? "the skateboard" : NULL;   // (s337 tskate, LoK sora_summon.h:477)
     if (end) { sm_end(end); return; }
     if (g->other) {   // (swim / climb / event / Link's own pose: the calls cannot play, an active summon waits hidden, the gauge holds)
         if (g_sml.busy && g_sml.busy() && g_sml.leave) g_sml.leave("Link's own state");

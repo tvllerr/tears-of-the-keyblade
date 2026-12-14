@@ -37,6 +37,7 @@ static void LOG(const char *fmt, ...) {
     if (n && g_log[n - 1] != '\n' && n < sizeof g_log - 1) g_log[n] = '\n', g_log[n + 1] = 0;
 }
 
+#define NET_UDP_TEST_HOOKS  // (s336 osrand: g_nudp_no_os_random below; g_nudp_raw stays false = the framed path, as the game)
 #include "sora_totk_netcore.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -80,6 +81,32 @@ static void av_drop_events(void) { for (int k = 0; k < NET_MAX_PEERS; k++) net_s
 static int g_fail, g_n;
 #define CHECK(c, ...) do { g_n++; if (!(c)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static bool streq(const char *a, const char *b) { return a && b && !strcmp(a, b); }
+#ifdef HPS_PCT_MAX
+// (s336 hpskeep, review J2 #3) a fake game for LoK's hpscale glue (net_hpscale_io): the enemies loaded here, listed and written
+// as sora_totk_nethps.h does it (the actor = a made-up pointer per hid); one net tick with the friend (player 9) just heard
+static uint32_t g_hpsf_hid[64];
+static int32_t g_hpsf_life[64];
+static int g_hpsf_n;
+static int hpsf_list(uint32_t *hid, uint64_t *actor, int32_t *life, int max) {
+    int n = g_hpsf_n < max ? g_hpsf_n : max;
+    for (int i = 0; i < n; i++) hid[i] = g_hpsf_hid[i], actor[i] = 0x100000000ull + g_hpsf_hid[i], life[i] = g_hpsf_life[i];
+    return n;
+}
+static int hpsf_set(uint32_t hid, uint64_t actor, int32_t cur, int32_t v) {
+    for (int i = 0; i < g_hpsf_n; i++)
+        if (g_hpsf_hid[i] == hid && actor == 0x100000000ull + hid && g_hpsf_life[i] == cur) { g_hpsf_life[i] = v; return 1; }
+    return 0;   // (not loaded / its life changed under the caller)
+}
+static int32_t hpsf_life(uint32_t hid) {
+    for (int i = 0; i < g_hpsf_n; i++) if (g_hpsf_hid[i] == hid) return g_hpsf_life[i];
+    return -1;
+}
+static void hpsf_tick(uint64_t now) {
+    static const float lp[3] = {0, 0, 0};
+    hps_peer_hello(&HPS, 9, 100, now);
+    net_hpscale_tick(lp, now);
+}
+#endif
 
 int main(void) {
     // ---- B3: the env shim
@@ -287,6 +314,38 @@ int main(void) {
           "the received kill reaches the Tears apply with its id");
     g_tnet_exe_fn = NULL;
     NETED.bound = false, NETED.take = NULL, NETED.apply = NULL;
+    {   // ---- (s336 sxnear, security review J3 #3) shared EXP: "near" is measured in THIS game (the dead enemy here to our own
+        // player), never from the feet the killer reports; + a cap on one friend's payouts (sora_totk_netedmg_core.h)
+        const float me[3] = {100, 20, -50}, his[3] = {101, 20, -50};   // (the killer REPORTS himself 1 m from us)
+        float en[3] = {100 + 300.0f, 20, -50}, d0 = 0, d = 0;
+        CHECK(TE_SX_REACH_M == 20.0f && TE_SX_BURST == 16 && TE_SX_PER_S == 2, "shared EXP: sharexpr + 20 m from us; per friend 16 at once + 2 a second");
+        CHECK(sx_near(me, his, 50.0f, &d0) && d0 < 2 && !te_sx_near(me, en, 50.0f, &d) && d > 299 && d < 301,
+              "LoK's note believes the killer's own feet (%.0f m); the enemy he killed is %.0f m from us here: not paid", d0, d);
+        en[0] = 100 + 69.0f;
+        CHECK(te_sx_near(me, en, 50.0f, &d) && d > 68 && d < 70, "an enemy that died 69 m from us: paid (sharexpr 50 + a friend's reach 20)");
+        en[0] = 100 + 71.0f;
+        CHECK(!te_sx_near(me, en, 50.0f, NULL), "71 m: not paid");
+        en[0] = 100, en[1] = 20 + 71.0f;
+        CHECK(!te_sx_near(me, en, 50.0f, NULL) && te_sx_near(me, en, 60.0f, NULL), "71 m straight above: not paid (3D, as LoK sx_near); with sharexpr 60: paid (the live key counts)");
+        en[1] = NAN, d = 5;
+        CHECK(!te_sx_near(me, en, 50.0f, &d) && d == -1 && !te_sx_near(en, me, 50.0f, NULL), "a position that is not a number: not paid");
+        TeSxCap cp, c2;
+        int paid = 0;
+        memset(&cp, 0, sizeof cp), memset(&c2, 0, sizeof c2);
+        for (int i = 0; i < 40; i++) paid += te_sx_cap_take(&cp, 5000);
+        CHECK(paid == TE_SX_BURST, "40 kills of one friend's in the same instant: 16 pay (%d)", paid);
+        CHECK(te_sx_cap_take(&c2, 5000), "another friend's kill in that instant pays (a cap per friend)");
+        CHECK(!te_sx_cap_take(&cp, 5499) && te_sx_cap_take(&cp, 5500) && !te_sx_cap_take(&cp, 5500), "then one more each half second (2 a second)");
+        CHECK(!te_sx_cap_take(&cp, 2500), "a clock that went back gives nothing");
+        paid = 0;
+        for (int i = 0; i < 40; i++) paid += te_sx_cap_take(&cp, 2500 + 60000);
+        CHECK(paid == TE_SX_BURST, "a minute later: full again, never more than 16 (%d)", paid);
+        memset(&cp, 0, sizeof cp);
+        paid = 0;
+        for (int i = 0; i < 10; i++) paid += te_sx_cap_take(&cp, 1000);
+        for (int i = 0; i < 10; i++) paid += te_sx_cap_take(&cp, 6000);
+        CHECK(paid == 20, "an honest friend: a camp of 10 at once and 10 more 5 s later all pay (%d)", paid);
+    }
 
     // ---- (s324 tcoop03b) the Blood Moon count (LoK sora_world_bloodmoon_count) + the scene check (LoK sora_world_open / area text)
     TwMoon tm = {.count = -1, .ev = -1};
@@ -533,6 +592,51 @@ int main(void) {
     }
     // ---- (s325 tcoop03e) esync's compiled default in the Tears co-op build: ON; TOTK_SORA_NET_SET=esync=0 turns it off
     CHECK(TES_ESYNC_DEFAULT == 1 && tes_esync_start(NULL) == 1 && tes_esync_start("") == 1, "esync defaults ON in the Tears co-op build");
+    // ---- (s336 esleak, review336j "old") the 48 esync rows are freed when their enemy leaves (sora_totk_netesync_core.h
+    // tes_row_free_due; the glue tes_sweep / tes_row in sora_totk_netesync.h is a copy of the model below)
+    {
+        unsigned short ms = 0;
+        CHECK(!tes_row_free_due(1, 0, 0, &ms) && ms == 0 && !tes_row_free_due(1, 1, 1, &ms) && ms == 0,
+              "esleak: a loaded living enemy, and a loaded dying puppet, keep their row");
+        int fr = 0, at = 0;
+        for (int k = 1; k <= TES_FREE_MISS + 5 && !fr; k++) fr = tes_row_free_due(0, 0, 1, &ms), at = k;
+        CHECK(fr && at == TES_FREE_MISS, "esleak: away -> freed at exactly TES_FREE_MISS looks (%d)", at);
+        ms = 0;
+        for (int k = 0; k < TES_FREE_MISS - 1; k++) tes_row_free_due(0, 0, 0, &ms);
+        CHECK(!tes_row_free_due(1, 0, 0, &ms) && ms == 0 && !tes_row_free_due(0, 0, 0, &ms) && ms == 1,
+              "esleak: a hitch (away TES_FREE_MISS - 1 looks, then seen) keeps the row and starts the count again");
+        ms = 0;
+        for (int k = 1; k <= TES_FREE_MISS && !(fr = tes_row_free_due(1, 1, 0, &ms)); k++) {}
+        CHECK(fr, "esleak: a dead enemy that is not a puppet here is freed while still loaded");
+        ms = 0xffff;
+        CHECK(tes_row_free_due(0, 0, 0, &ms) && ms == 0xffff, "esleak: the count stops at its top (no wrap)");
+        // the table model: 60 enemies, each loaded 100 looks then gone for good, a new one every 50 looks; a row made at its first
+        // look (tes_row(hid, true)). Before (never freed): enemies 49..60 get none. Now: every one gets a row.
+        struct { int used, hid; unsigned short miss; } rw[48];
+        int got_old = 0, got_new = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            memset(rw, 0, sizeof rw);
+            int got = 0, refused = 0;
+            for (int t = 0; t < 60 * 50 + 100 + TES_FREE_MISS; t++) {
+                for (int i = 0; i < 48; i++) {   // the sweep (tes_sweep)
+                    if (!rw[i].used || !pass) continue;
+                    int e = rw[i].hid, here = t >= (e - 1) * 50 && t < (e - 1) * 50 + 100;
+                    if (tes_row_free_due(here, 0, 0, &rw[i].miss)) memset(&rw[i], 0, sizeof rw[i]);
+                }
+                if (t % 50 == 0 && t / 50 < 60) {   // enemy t / 50 + 1 loads: tes_row(hid, true)
+                    int e = t / 50 + 1, f = -1;
+                    for (int i = 0; i < 48 && f < 0; i++) if (!rw[i].used) f = i;
+                    if (f >= 0) rw[f].used = 1, rw[f].hid = e, rw[f].miss = 0, got++;
+                    else refused++;
+                }
+            }
+            if (pass) got_new = got; else got_old = got;
+            CHECK(got + refused == 60, "esleak model pass %d: 60 enemies looked at (%d + %d)", pass, got, refused);
+        }
+        CHECK(got_old == 48 && got_new == 60, "esleak: never freed = 48 of 60 enemies get a row (%d); freed = all 60 (%d)", got_old, got_new);
+        CHECK(!strcmp(tes_rows_txt(5, 0, 0), "") && !strcmp(tes_rows_txt(47, 12, 0), "; rows 47 of 48 (freed 12, none free 0)"),
+              "esleak: the 1 s line part is empty until a row was freed or refused");
+    }
     CHECK(tes_esync_start("esync=0") == 0 && tes_esync_start("edmglog=1,esync=0,killslog=1") == 0, "TOTK_SORA_NET_SET=esync=0 turns it off");
     CHECK(tes_esync_start("esynclog=1,edmglog=1") == 1 && tes_esync_start("esynclog=0") == 1, "other keys (esynclog=0) leave it on");
     CHECK(tes_esync_start("esync=0,esync=1") == 1 && tes_esync_start("esync") == 1, "the last one wins; a bare key = 1");
@@ -573,6 +677,101 @@ int main(void) {
         CHECK(len > 0 && net_unpack_ex(b, len, &type, &pl, &seq, NULL, NULL, NULL, NULL) && type == NET_ESHP, "NET_ESHP passes the receive check");
         CHECK(hps_unpack(b, len, &pl, &pct, o, &ne) && ne == 1 && o[0].max == 23 && pct == 100, "and reads back");
     }
+    // ---- (s336 hpskeep, review J2 #3) the 64 records (HPS_MAX) full: the record of an enemy loaded here stays while another is
+    // left. LoK's glue (net_hpscale_tick) on the fake game above, with a friend (player 9, hpscale 100) in the room. Before: an
+    // owner's record is stamped once, so it was the oldest, went, and the next look decided the enemy again from its raised life
+    {
+        static NetPeerSlot keep[NET_MAX_PEERS];
+        static EsCtx es0;
+        memcpy(keep, NET.slot, sizeof keep);
+        es0 = NETES.c;
+        bool on0 = NET.on, loop0 = g_net_loop, load0 = NET.loading, esync0 = g_net_esync, act0 = NETES.active;
+        int ntg0 = NET.ntg;
+        memset(NET.slot, 0, sizeof NET.slot);
+        memset(&NETES.c, 0, sizeof NETES.c);
+        memset(&HPS, 0, sizeof HPS);
+        NET.on = true, g_net_loop = false, NET.loading = false, NET.ntg = 0;   // (no address anywhere: nothing is sent)
+        g_net_esync = true, NETES.active = true;
+        net_live_set("hpscale", 100), net_live_set("hpscalelog", 0);
+        net_hpscale_io(hpsf_list, hpsf_set);
+        NetPeerSlot *a = &NET.slot[1];
+        a->used = true, a->p.st = PEER_LIVE, a->p.player = 9, a->p.n = 1, a->p.at[0] = 1000;
+        EsCtx *c = &NETES.c;
+        c->me = 5, c->np = 2, c->pl[0].id = 5, c->pl[1].id = 9, c->pl[1].pos[0] = 10;   // (the two of us, 10 m apart)
+        EsEnt *e = &c->e[0], *g = &c->e[1];
+        e->used = e->local = e->have_pos = true, e->hid = 0xE001, e->owner = 5, e->pos[0] = 5;   // ours, between us
+        g->used = g->local = g->have_pos = true, g->hid = 0xE002, g->owner = 9, g->pos[0] = 6;   // the friend's
+        uint64_t now = 10000;
+        g_hpsf_n = 1, g_hpsf_hid[0] = 0xE001, g_hpsf_life[0] = 100;
+        hpsf_tick(now);
+        CHECK(hpsf_life(0xE001) == 150 && HPS.st.decided == 1 && HPS.st.applies == 1, "our enemy: decided once, two players at 100: 100 -> 150 (%d, decided %u)",
+              hpsf_life(0xE001), HPS.st.decided);
+        for (int i = 0; i < HPS_MAX; i++) {   // 64 records of the friend's enemies elsewhere (not loaded here): one too many
+            HpsWire w = {0xF000u + (uint32_t)i, 20, 30, 2, 100, 0};
+            now += 1000;
+            hps_on_rec(&HPS, 9, &w, true, now);
+            hpsf_tick(now);
+        }
+        CHECK(HPS.st.evicted == 1 && !hps_find(&HPS, 0xF000) && hps_find(&HPS, 0xF000 + HPS_MAX - 1), "the table was full once: the oldest record of an enemy NOT loaded here went (evicted %u)",
+              HPS.st.evicted);
+        CHECK(hps_find(&HPS, 0xE001) && HPS.st.decided == 1, "... not ours (the oldest of all): never decided again (decided %u)", HPS.st.decided);
+        CHECK(hpsf_life(0xE001) == 150, "its life stays 150: the extra once (was 225 = twice) (%d)", hpsf_life(0xE001));
+        // the receiving copy: the friend's enemy loaded here, raised by his record, then hurt; 64 more records; his record again
+        HpsWire wg = {0xE002, 20, 30, 2, 100, 0};
+        g_hpsf_n = 2, g_hpsf_hid[1] = 0xE002, g_hpsf_life[1] = 20;
+        now += 1000;
+        hps_on_rec(&HPS, 9, &wg, true, now);
+        hpsf_tick(now);
+        CHECK(hpsf_life(0xE002) == 30, "the friend's enemy here: 20 -> 30 by his record (%d)", hpsf_life(0xE002));
+        g_hpsf_life[1] = 15;   // (hurt)
+        for (int i = 0; i < HPS_MAX; i++) {
+            HpsWire w = {0xF100u + (uint32_t)i, 20, 30, 2, 100, 0};
+            now += 1000;
+            hps_on_rec(&HPS, 9, &w, true, now);
+            hpsf_tick(now);
+        }
+        now += 1000;
+        int same = hps_on_rec(&HPS, 9, &wg, true, now);
+        hpsf_tick(now);
+        CHECK(same == 1 && hpsf_life(0xE002) == 15, "64 records later his record is the one we still have: the hurt enemy keeps its 15 (was 25: the extra again) (%d, %d)",
+              same, hpsf_life(0xE002));
+        CHECK(hps_find(&HPS, 0xE001) && HPS.st.decided == 1 && hpsf_life(0xE001) == 150, "ours too: still one decision, 150 (%d)", hpsf_life(0xE001));
+        // not kept for good: an enemy that unloaded is the oldest record again
+        memset(&HPS, 0, sizeof HPS);
+        g_hpsf_n = 1, g_hpsf_life[0] = 100;
+        now += 1000;
+        hpsf_tick(now);
+        g_hpsf_n = 0;   // (we walked away: it unloads)
+        now += 1000;
+        hpsf_tick(now);
+        for (int i = 0; i < HPS_MAX; i++) {
+            HpsWire w = {0xF200u + (uint32_t)i, 20, 30, 2, 100, 0};
+            hps_on_rec(&HPS, 9, &w, true, now + 1 + (uint64_t)i);
+        }
+        CHECK(HPS.st.decided == 1 && HPS.st.evicted == 1 && !hps_find(&HPS, 0xE001) && hps_find(&HPS, 0xF200), "an unloaded enemy's record goes as before (the oldest)");
+        // all 64 records of enemies loaded here (64 listed at once): the oldest goes, as before (nothing better is left)
+        memset(&HPS, 0, sizeof HPS);
+        g_hpsf_n = 64;
+        for (int i = 0; i < 64; i++) {
+            HpsWire w = {0xA000u + (uint32_t)i, 20, 30, 2, 100, 0};
+            g_hpsf_hid[i] = w.hid, g_hpsf_life[i] = 20;
+            hps_on_rec(&HPS, 9, &w, true, now + 100 + (uint64_t)i);
+        }
+        now += 1000;
+        hpsf_tick(now);
+        HpsWire wx = {0xB000, 20, 30, 2, 100, 0};
+        hps_on_rec(&HPS, 9, &wx, true, now);
+        CHECK(HPS.st.applies == 64 && hpsf_life(0xA001) == 30 && HPS.st.evicted == 1 && hps_find(&HPS, 0xB000) && !hps_find(&HPS, 0xA000),
+              "64 loaded enemies with a record + one more record: still taken, the oldest of all goes (applies %u, evicted %u)", HPS.st.applies, HPS.st.evicted);
+        memset(&HPS, 0, sizeof HPS);
+        g_hpsf_n = 0;
+        net_hpscale_io(NULL, NULL);
+        net_live_set("hpscalelog", 1), net_live_set("hpscale", 0);
+        NETHPS.next_send = NETHPS.next_apply = 0, NETHPS.dirty = false;
+        NETES.c = es0, NETES.active = act0, g_net_esync = esync0;
+        NET.ntg = ntg0, NET.loading = load0, g_net_loop = loop0, NET.on = on0;
+        memcpy(NET.slot, keep, sizeof keep);
+    }
 #endif
     // ---- (s326 handover) ownhyst ATTACK from the owner's verb; netsmooth no_extrap by name (sora_totk_netesync_core.h)
     {
@@ -601,6 +800,49 @@ int main(void) {
         CHECK(rj_plan(rj_find(t, 0x1234), 15, 15, 2000, 2000, &v) == RJA_SET && v == 9, "a Soldier Construct I at 15 here, his at 9: -> 9");
         rj_clear(t);
     }
+    // ---- (s336 rjblip, review J2 #9) the same friend (player 9) back after a dropout: 10 s quiet, his slot freed, his id in a new
+    // slot. Default (rejoinblip 0): not asked again, exactly as before. rejoinblip 1: asked again. LoK's glue (net_rejoin_tick,
+    // peer_tick, net_slot_free) on a slot without an address. No ask packet leaves: gave_up is set by hand before each tick, so
+    // the ask is counted (RJ.st.asks) and its send is skipped (no socket here)
+    {
+        static NetPeerSlot keep[NET_MAX_PEERS];
+        memcpy(keep, NET.slot, sizeof keep);
+        bool on0 = NET.on, loop0 = g_net_loop;
+        memset(NET.slot, 0, sizeof NET.slot);
+        memset(NETRJ.asked, 0, sizeof NETRJ.asked), memset(NETRJ.k, 0, sizeof NETRJ.k);
+        NET.on = true, g_net_loop = false;
+        net_live_set("rejoin", 1), net_live_set("rejoinlog", 0);
+        NetPeerSlot *a = &NET.slot[1];
+        for (int blip = 0; blip < 2; blip++) {
+            bool key = blip ? net_live_set("rejoinblip", 1) : true;   // (round 0 = the compiled default; false = this LoK has no such key)
+            uint64_t t = 100000 + 100000 * (uint64_t)blip;
+            uint32_t asks0 = RJ.st.asks;
+            a->used = true, a->joined_ms = t, a->p.st = PEER_LIVE, a->p.player = 9, a->p.last_ms = t;   // he joins
+            NETRJ.k[1].joined = a->joined_ms + 1, NETRJ.k[1].nonce = 0, NETRJ.k[1].gave_up = true;
+            net_rejoin_tick(NULL, t);
+            CHECK(RJ.st.asks == asks0 + 1 && rj_asked(9) && NETRJ.k[1].nonce, "a friend new in the room is asked once (round %d)", blip);
+            peer_tick(&a->p, t + 3000);   // 3 s quiet: fading, then live again in the same slot
+            net_rejoin_tick(NULL, t + 3000);
+            a->p.st = PEER_LIVE, a->p.last_ms = t + 4000;
+            net_rejoin_tick(NULL, t + 4000);
+            CHECK(RJ.st.asks == asks0 + 1, "a short stall (fading, the same slot) never asks again (round %d)", blip);
+            peer_tick(&a->p, t + 15000);   // 11 s quiet: the drop, as net_tick does it
+            CHECK(a->p.st == PEER_NONE && a->p.player == 9, "10 s quiet: peer_tick reset him, his id kept for net_slot_free");
+            net_slot_free(1);
+            net_rejoin_tick(NULL, t + 15000);
+            a->used = true, a->joined_ms = t + 30000, a->p.st = PEER_LIVE, a->p.player = 9, a->p.last_ms = t + 30000;   // back
+            NETRJ.k[1].joined = a->joined_ms + 1, NETRJ.k[1].nonce = 0, NETRJ.k[1].answered = false, NETRJ.k[1].gave_up = true;
+            net_rejoin_tick(NULL, t + 30000);
+            if (!blip) CHECK(RJ.st.asks == asks0 + 1 && !NETRJ.k[1].nonce, "default (rejoinblip 0): the same id back in a new slot is not asked again, as before");
+            else CHECK(key && RJ.st.asks == asks0 + 2 && NETRJ.k[1].nonce, "rejoinblip 1: back after the dropout = asked again (key %d, asks %u, were %u)", key, RJ.st.asks, asks0);
+            net_slot_free(1);
+            net_rejoin_tick(NULL, t + 31000);
+            memset(NETRJ.asked, 0, sizeof NETRJ.asked), memset(NETRJ.k, 0, sizeof NETRJ.k);
+        }
+        net_live_set("rejoinblip", 0), net_live_set("rejoinlog", 1), net_live_set("rejoin", 0);
+        g_net_loop = loop0, NET.on = on0;
+        memcpy(NET.slot, keep, sizeof keep);
+    }
 #endif
     {   // ---- (s325 tcoop03f) the 1 s line's no-reaction part (sora_totk_netesync_core.h tes_noreact_txt)
         unsigned nr[3] = {7, 1, 4};
@@ -612,6 +854,28 @@ int main(void) {
         CHECK(TES_NOELEM_DEFAULT == 1, "TOTK_SORA_NET_ESNOELEM compiled default 1 (s328 F4 PASS)");
         CHECK(!strcmp(tes_noelem_txt(0, ne), "") && !strcmp(tes_noelem_txt(1, NULL), ""), "noelem key off / no exe: the 1 s line is unchanged");
         CHECK(!strcmp(tes_noelem_txt(1, ne), "; own elemental reactions refused 3 (let through 0, owner's elemental verbs 2)"), "noelem key on: the counters");
+    }
+    {   // ---- (s336 esguard, security review J3 #1) a puppet next to our OWN player keeps its own brain (tes_guard): the
+        // distance is this game's own (the enemy where this game has it, our player's feet), never one a packet reports
+        const float me[3] = {100, 20, -50};
+        float e[3] = {100 + 5.9f, 20, -50};
+        CHECK(TES_GUARD_DEFAULT == 1 && TES_GUARD_IN_M == 6.0f && TES_GUARD_OUT_M == 8.0f, "TOTK_SORA_NET_ESGUARD compiled default 1: held inside 6 m, a puppet again past 8 m");
+        CHECK(tes_guard(0, e, me, 1) == 1 && tes_guard(1, e, me, 1) == 1, "an enemy 5.9 m from our player: its own brain here, whatever its owner sends");
+        e[0] = 100 + 6.1f;
+        CHECK(tes_guard(0, e, me, 1) == 0 && tes_guard(1, e, me, 1) == 1, "6.1 m: a puppet stays one, a held one stays held (no flip at the edge)");
+        e[0] = 100 + 8.1f;
+        CHECK(tes_guard(1, e, me, 1) == 0 && tes_guard(0, e, me, 1) == 0, "8.1 m: a puppet again (an owner's enemy across the camp is never held)");
+        e[0] = 100, e[1] = 20 + 5.9f;
+        CHECK(tes_guard(0, e, me, 1) == 1, "5.9 m straight above our player: held (the height counts)");
+        e[0] = 100 + 4.5f, e[1] = 20 + 4.5f;
+        CHECK(tes_guard(0, e, me, 1) == 0, "4.5 m off and 4.5 m up = 6.4 m: not held (3D, not the flat distance)");
+        e[0] = 100 + 1.0f, e[1] = 20;
+        CHECK(tes_guard(1, e, me, 0) == 0 && tes_guard(0, e, me, 0) == 0, "key off / our player dead or DOWNED: never held, even 1 m away (the puppet as before)");
+        e[0] = NAN;
+        CHECK(tes_guard(1, e, me, 1) == 0 && tes_guard(1, me, e, 1) == 0, "a position that is not a number: not held");
+        const unsigned gd[3] = {2, 5, 40};
+        CHECK(!strcmp(tes_guard_txt(0, gd), "") && !strcmp(tes_guard_txt(1, NULL), ""), "guard key off: the 1 s line is unchanged");
+        CHECK(!strcmp(tes_guard_txt(1, gd), "; next to you on their own brain 2 (brain-off refused 5, puppet frames skipped 40)"), "guard key on: the counters");
     }
     // ---- (s325 tcoop05c, slice (c)) LoK's pure duel parts in Tears' units (metres: to_u = KH_SCALE 0.01 m per KH cm)
     {
@@ -794,6 +1058,57 @@ int main(void) {
         float fx = 9, fz = 9;
         CHECK(!ds_fwd_of(0, e, e, &fx, &fz) && !ds_fwd_of(1, e, t1, &fx, &fz) && !ds_fwd_of(1, e, t2, &fx, &fz) && fx == 9 && fz == 9,
               "ds_fwd_of: no camera / straight up / NaN = no forward (no arrow)");
+    }
+    // ---- (s336 osrand, security review J3 #8) no random bytes from the OS = no room, refused as a too-short room key is.
+    // Before: one-time keys, the static key and the cookie key were made from clock bits and play went on (one log line).
+    {
+        static uint8_t or_nu[sizeof NU];  // (this block leaves the net state and the log as it found them)
+        static char or_logkeep[sizeof g_log];
+        memcpy(or_nu, &NU, sizeof NU), memcpy(or_logkeep, g_log, sizeof g_log);
+        g_log[0] = 0;  // (room for this block's lines)
+        bool or_on = NET.on;
+        void (*or_hud)(const char *) = g_nudp_hud;
+        const uint32_t or_ip = 0xc6336407u;  // (any address with no slot: nothing leaves this process)
+        const uint16_t or_port = 7799;
+        uint8_t or_a[NNS_DH], or_b[NNS_DH], or_hello[NET_PKT_MAX];
+        int or_hn = net_pack_hello_peers(7, 1, "A", NULL, 0, or_hello, (int)sizeof or_hello);
+        cfg_set("TOTK_SORA_NET_KEY", "tears-lab-key-s324");
+        g_nudp_hud = NULL, NET.on = true;
+        // with the OS's bytes: as before
+        memset(&NU, 0, sizeof NU), g_nudp_no_os_random = false;
+        nudp_random(or_a, NNS_DH), nudp_random(or_b, NNS_DH);
+        CHECK(nudp_keyed() && !NU.rnd_none && NU.st.rnd_fallback == 0 && memcmp(or_a, or_b, NNS_DH) != 0 && nudp_static() && NU.sk_set,
+              "osrand: with the OS's random bytes: the room key taken, two draws differ, the static key made (as before)");
+        // the OS stops giving bytes while net is on: the next handshake needs a one-time key and is not started; the room key goes
+        memset(&NU, 0, sizeof NU);
+        CHECK(or_hn > 0 && nudp_keyed() && net_slot_at(or_ip, or_port) < 0, "osrand: a fresh copy with a room key");
+        NU.now = 1000, g_nudp_no_os_random = true;
+        int or_r = nudp_send(or_ip, or_port, or_hello, or_hn);
+        const NudpPeer *or_e = nudp_find(or_ip, or_port);
+        int or_said = 0;
+        for (const char *q = g_log; (q = strstr(q, "NO RANDOM BYTES FROM THE OS (BCryptGenRandom")) != NULL; q++) or_said++;
+        CHECK(or_r == -1 && or_e && !or_e->hi_on && !or_e->tx_ok, "osrand: no OS random: the handshake towards a new address is not started (before: started, with a clock-bits key)");
+        CHECK(NU.rnd_none && !NU.key.set && !nudp_keyed() && !NU.key_short && !NU.sk_set && NU.st.rnd_fallback >= 1,
+              "osrand: refused: the room key is gone, no static key is kept (%u draws without OS bytes)", NU.st.rnd_fallback);
+        CHECK(or_said == 1 && strstr(NU.hud_pend, "No secure random numbers: multiplayer is off"), "osrand: said once in the log (%d) and on the HUD (%s)", or_said, NU.hud_pend);
+        uint32_t or_nk = NU.st.nokey_tx;
+        CHECK(nudp_send(or_ip, or_port, or_hello, or_hn) == -1 && NU.st.nokey_tx == or_nk + 1, "osrand: after that a packet out is refused as with no room key (counted)");
+        // ... and stays refused for this run, also when the OS answers again and the key is read / typed again
+        g_nudp_no_os_random = false, NU.key_read = false;
+        nudp_key_line("another-long-room-key");
+        CHECK(!nudp_keyed() && NU.rnd_none && strstr(g_log, "live room key refused: no random bytes from the OS"),
+              "osrand: refused for the rest of the run (the env key read again, a live key line)");
+        // at the start: asked before the room key is made; net off = the log only, net on says why (log + HUD once)
+        g_log[0] = 0;
+        memset(&NU, 0, sizeof NU), g_nudp_no_os_random = true, NET.on = false;
+        CHECK(!nudp_keyed() && NU.rnd_none && !NU.key.set && !NU.key_short && !NU.hud_pend[0] &&
+              strstr(g_log, "NO RANDOM BYTES FROM THE OS (BCryptGenRandom"), "osrand: at the start: refused when the room key is read, no HUD line while net is off");
+        NET.on = true;
+        nudp_on_log(), nudp_on_log();
+        CHECK(strstr(g_log, "NO RANDOM BYTES FROM THE OS: this copy joins nobody") && !strstr(g_log, "NO ROOM KEY") &&
+              strstr(NU.hud_pend, "No secure random numbers") && NU.nokey_hud, "osrand: net on says why: its own log line (not \"NO ROOM KEY\") and the HUD line");
+        g_nudp_no_os_random = false, g_nudp_hud = or_hud, NET.on = or_on;
+        memcpy(&NU, or_nu, sizeof NU), memcpy(g_log, or_logkeep, sizeof g_log);
     }
     printf("tnet_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;

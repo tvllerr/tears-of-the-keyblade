@@ -208,6 +208,7 @@ int main(int argc, char **argv) {
         if (e2 > e) e = e2;
         if (e) *e = 0; else snprintf(dir, sizeof dir, ".");
     }
+    CHECK(src_has(dir, "sora_totk_netwarp.h", "if (g_twp_on && (sora_totk_world_flags() & SORA_WORLD_LOADING)) TWP.have_safe = false;"), "L1 (334j): twp_present forgets the safe spot in a load before the WR_IDLE return");
     CHECK(src_has(dir, "sora_totk_netwarp.h", "if (twp_save_give(TWP.have_safe, (sora_totk_world_flags() & SORA_WORLD_LOADING) != 0)) m->flags |= NWF_SAVE"), "W1: twp_spot_fill gives NWF_SAVE through twp_save_give(.., the real load: LoK g_loading, a paused menu still answers)");
     CHECK(src_has(dir, "sora_totk_netwarp.h", "    twp_safe_step(world && twp_ground(), !strcmp(NET.area, \"MainField\") && !(wf & 2),"), "W1: twp_tick steps the safe spot every frame with the MainField + load test");
     CHECK(src_has(dir, "sora_totk_netdbg.h", "g_tc_dbc_warp = twp_row_on(g_twp_on, TWP.warp_to != NULL);"), "W3: the row needs the export");

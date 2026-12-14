@@ -14,7 +14,8 @@
 //         enemy state starts over: after its save load (the same moment LoK's exe pending map + kill list are reset,
 //         sora_net_kills.h net_kills_on_load), and for a peer (player id) not asked yet since that load (a join, a rejoin
 //         at the title before the load, a late joiner). A blip (the same player id back in a new slot) is not asked again:
-//         its pending hits are still here, and the snapshot would count them twice.
+//         its pending hits are still here, and the snapshot would count them twice. (s336 rjblip: `set rejoinblip 1` asks
+//         him again all the same once his slot was freed; default 0, sora_net_rejoin.h net_rejoin_slot_free.)
 //   ROWS  the answer (op ROWS, the ask's nonce, one packet, at most RJ_ANSWER_MAX rows): the answerer's loaded enemies with a
 //         map id that are hurt but alive (0 < life < max) and that it OWNS (esync on: the owner's word; esync off / nobody owns
 //         it: its own view). Row = {hid, life, max}. The answer is the state at the moment the ask arrived.

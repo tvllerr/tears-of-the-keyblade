@@ -115,6 +115,7 @@ static void (*g_nudp_hud)(const char *);  // (sora_warp.h warp_tick sets it to n
 #ifdef NET_UDP_TEST_HOOKS
 static bool g_nudp_raw;  // (host tests only: the s291 UDP path, no frame / key / room: net_glue_test's raw packets)
 #define NUDP_RAW() g_nudp_raw
+static bool g_nudp_no_os_random;  // (s336 osrand, host tests only: nudp_os_random says no, as an OS without its random source would)
 #else
 #define NUDP_RAW() false
 #endif
@@ -158,7 +159,7 @@ typedef struct { uint8_t b[NUF_BUNDLE_MAX_BODY]; uint16_t len, inner; uint8_t n,
 #define NUDP_REL(e) ((e)->ri ? &NU.rel[(e)->ri - 1] : (NRel *)NULL)
 #define NUDP_BQ(e) ((e)->bi ? &NU.bq[(e)->bi - 1] : (NudpBundle *)NULL)
 static struct {
-    bool key_read, on_said, nokey_hud, rnd_said, key_short;  // (key_short: s293 mpsec5, the key given was under NKEY_MIN: refused)
+    bool key_read, on_said, nokey_hud, rnd_none, key_short;  // (key_short: s293 mpsec5, the key given was under NKEY_MIN: refused; rnd_none: s336 osrand, the OS gave no random bytes: refused the same way)
     NetKey key;
     bool release_read; char release[NUF_REL_MAX + 1];
     NudpPeer p[NUDP_HS];
@@ -251,6 +252,9 @@ static uint32_t nudp_rand32(void) {
 #endif
 #define NUDP_OS_RANDOM 1  // (the host tests: this tree has nudp_os_random)
 static bool nudp_os_random(uint8_t *b, int n) {
+#ifdef NET_UDP_TEST_HOOKS
+    if (g_nudp_no_os_random) return false;
+#endif
 #ifdef _WIN32
     typedef LONG(WINAPI * GenRandom)(void *, unsigned char *, ULONG, ULONG);
     static GenRandom fn;
@@ -276,16 +280,34 @@ static bool nudp_os_random(uint8_t *b, int n) {
     return r == (size_t)n;
 #endif
 }
+// (s336 osrand, security review J3 #8) the OS gave no random bytes: refused as a too-short room key is (nudp_key_read). The room
+// key goes and stays away for this run (nudp_key_line), so nudp_keyed() says no from here on: nothing is sent, nothing is
+// taken, no handshake is made or answered ("this copy joins nobody"). Before, the keys were made from clock bits and play went
+// on with one log line: a guessable one-time key lets a recording be opened. One log line, one HUD line (as nudp_on_log's)
+static void nudp_hud(const char *txt);
+static void nudp_rnd_refuse(void) {
+    nkey_wipe(&NU.key);
+    if (NU.rnd_none) return;
+    NU.rnd_none = true;
+    LOG("[net] NO RANDOM BYTES FROM THE OS (BCryptGenRandom / getrandom): the room's keys cannot be made safely: this copy joins nobody and nobody can join it\n");
+    if (NET.on && !NU.nokey_hud) NU.nokey_hud = true, nudp_hud("No secure random numbers: multiplayer is off");
+}
+// the OS's random source answers now (asked before the room key is made: nudp_key_read). false = refused, as above
+static bool nudp_rnd_probe(void) {
+    uint8_t t[NNS_DH];
+    bool ok = !NU.rnd_none && nudp_os_random(t, (int)sizeof t);
+    crypto_wipe(t, sizeof t);
+    if (!ok) nudp_rnd_refuse();
+    return ok;
+}
 // (s292 crypt) key material (X25519 private keys, the cookie key): the OS's bytes, hashed with clock bits (never weaker than
-// either). No OS random = clock bits only: counted + one log line (a guessable e key would let a recording be opened)
+// either). No OS random = counted + refused (s336 osrand: nudp_rnd_refuse; b is filled as before, from clock bits, but the room
+// key is gone, so no frame is ever made from it: nuh_start / nuh_answer / nuf_pack_h / _y / _c all say no without the room key)
 static void nudp_random(uint8_t *b, int n) {
     uint8_t os[64], mix[16];
     bool ok = n <= 64 && nudp_os_random(os, n);
     for (int i = 0; i < 4; i++) nuf_w32(mix + 4 * i, nudp_rand32());
-    if (!ok) {
-        memset(os, 0, sizeof os), NU.st.rnd_fallback++;
-        if (!NU.rnd_said) NU.rnd_said = true, LOG("[net] WARNING: no random bytes from the OS: the room's keys use clock bits only (weak)\n");
-    }
+    if (!ok) memset(os, 0, sizeof os), NU.st.rnd_fallback++, nudp_rnd_refuse();
     crypto_blake2b_keyed(b, (size_t)n, mix, sizeof mix, os, (size_t)(n <= 64 ? n : 64));
     crypto_wipe(os, sizeof os), crypto_wipe(mix, sizeof mix);
 }
@@ -295,7 +317,7 @@ static const uint8_t *nudp_static(void) {
     if (!NU.sk_set) {
         nudp_random(NU.sk, NNS_DH);
         crypto_x25519_public_key(NU.spub, NU.sk);
-        NU.sk_set = true;
+        NU.sk_set = !NU.rnd_none;  // (s336 osrand: one made without the OS's bytes is not kept)
     }
     return NU.sk;
 }
@@ -310,7 +332,8 @@ static void nudp_key_read(void) {
         nkey_wipe(&NU.key);
         LOG("[net] the room key (SAVAGEWIND_SORA_NET_KEY) is too short: %u characters, %d or more needed (the installer's Make one gives "
             "kairi-xxxx-xxxx-xxxx): this copy joins nobody\n", (unsigned)nkey_trim(k, &p), NKEY_MIN);
-    } else if (!nkey_derive(&NU.key, k) && nkey_trim(k, &p))
+    } else if (nkey_trim(k, &p) && !nudp_rnd_probe()) nkey_wipe(&NU.key);  // (s336 osrand: no room without the OS's random bytes; said by nudp_rnd_refuse)
+    else if (!nkey_derive(&NU.key, k) && nkey_trim(k, &p))
         LOG("[net] the room key could not be made (64 MiB for Argon2 not available): this copy joins nobody\n");
 }
 static bool nudp_keyed(void) { nudp_key_read(); return NU.key.set; }
@@ -499,7 +522,7 @@ static NudpPend *nudp_hp_find(uint32_t sess) {
 // (s292 crypt: the cookie no longer covers our session / NU.free_gen, re-review R3 + R4: a recorded message 1 sent again
 // makes nothing a key can confirm; the seen-e ring refuses it as well)
 static uint64_t nudp_cookie(uint32_t ip, uint16_t port, uint64_t bucket) {
-    if (!NU.ck_set) nudp_random(NU.ck_key, NNS_KEY), NU.ck_set = true;
+    if (!NU.ck_set) nudp_random(NU.ck_key, NNS_KEY), NU.ck_set = !NU.rnd_none;  // (s336 osrand: as nudp_static)
     uint8_t m[14], h[8];
     nuf_w32(m, ip), nuf_w16(m + 4, port), nkey_w64(m + 6, bucket);
     crypto_blake2b_keyed(h, 8, NU.ck_key, NNS_KEY, m, sizeof m);
@@ -1805,7 +1828,10 @@ static void nudp_on_log(void) {
     if (nudp_keyed())
         LOG("[net] room key set: only copies with the same SAVAGEWIND_SORA_NET_KEY can join (Noise IXpsk2 handshake, a static key per copy, ChaCha20-Poly1305 frames); no LAN broadcast (pins only); release %s, UDP net %d; reliable %s, UDP room %s\n",
             nudp_release(), NET_UDP_VERSION, g_net_rel ? "on" : "OFF (set netrel 1)", g_net_udproom ? "on" : "OFF (set udproom 1)");
-    else {
+    else if (NU.rnd_none) {  // (s336 osrand: said in full by nudp_rnd_refuse; here the line of every "net on" + the HUD once)
+        LOG("[net] NO RANDOM BYTES FROM THE OS: this copy joins nobody and nobody can join it (the room key is not used)\n");
+        if (!NU.nokey_hud) NU.nokey_hud = true, nudp_hud("No secure random numbers: multiplayer is off");
+    } else {
         LOG("[net] NO ROOM KEY (SAVAGEWIND_SORA_NET_KEY is %s): this copy joins nobody and nobody can join it; set the same room key on every copy\n",
             NU.key_short ? "too short: 12 or more characters" : "not set");
         if (!NU.nokey_hud) NU.nokey_hud = true, nudp_hud(NU.key_short ? "Room key too short (12+ characters): multiplayer is off" : "No room key: multiplayer is off");
@@ -1923,7 +1949,7 @@ static void nudp_diag(void) {
     LOG("[net] udp: key %s, release %s, UDP net %d%s; frames tx %u rx %u; refused: no key tx %u rx %u, wrong key %u, bad seal %u, old release %u, other version %u, bad %u, junk %u, replayed / stale %u; lines not written %u%s\n",
         nudp_keyed() ? "set" : "NOT SET", nudp_release(), NET_UDP_VERSION, NUDP_RAW() ? " (raw test mode)" : "", NU.st.tx, NU.st.rx,
         NU.st.nokey_tx, NU.st.nokey_rx, NU.st.badtag, NU.st.bad_aead, NU.st.oldsn, NU.st.otherver, NU.st.bad, NU.st.junk, NU.st.replay, NU.note_quiet,
-        NU.st.rnd_fallback ? "; NO OS RANDOM (weak keys)" : "");
+        (NU.st.rnd_fallback || NU.rnd_none) ? "; NO OS RANDOM (refused: this copy joins nobody)" : "");
     LOG("[net] udp handshake: addresses %d of %d (both keys %d), waiting %d of %d; ours sent %u, keys made %u (renewed: counter %u, age %u, he had none %u), Y not ours %u, waiting to send %u; "
         "his answered %u, again %u, refused (seen) %u, bad %u, without cookie %u, not answered (16 a second) %u, taken into use %u, first frame elsewhere %u; no key for %u (\"no key\" sent %u); cookies sent %u, not sent (rate) %u, no entry free %u, counter jumps %u\n",
         hs, NUDP_HS, keyed, hp, NUDP_HP, NU.st.hs_tx, NU.st.keyed, NU.st.renew, NU.st.rekey_age, NU.st.ring, NU.st.y_bad, NU.st.wait_tx,
@@ -2001,6 +2027,10 @@ static void nudp_key_line(const char *pass) {
     if (nkey_too_short(pass)) {  // (s293 mpsec5: 12+ typed; the key we have stays)
         const char *q;
         LOG("[net] live room key refused: too short (%u characters, %d or more needed); the room key stays as it was\n", (unsigned)nkey_trim(pass, &q), NKEY_MIN);
+        return;
+    }
+    if (NU.rnd_none) {  // (s336 osrand: refused for this run; no Argon2 run, no "set" line for a key that is never used)
+        LOG("[net] live room key refused: no random bytes from the OS; this copy joins nobody\n");
         return;
     }
     if (nkey_same_pass(&NU.key, pass)) return;

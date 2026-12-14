@@ -63,7 +63,7 @@ static inline float twp_rad(float deg) {
 // game's own MainField save position; a shrine / temple scene has its own coordinates, so any other area (or "" = not known)
 // forgets the spot and the next MainField ground update starts a new one. A load (TotK's world flag bit 2: his fast travel)
 // forgets it too: the spot he left is never his new one (LoK's game save position moves with the travel; GUESS for BotW's
-// timing, the rule only refuses more). keep = "MainField and not in a load"; twp_tick calls this every frame.
+// timing, the rule only refuses more). keep = "MainField and not in a load"; twp_tick calls this every player update (and twp_present forgets the spot in a load).
 static inline void twp_safe_step(bool ground, bool keep, const float feet[3], float face_deg, float safe[3], float *safe_deg, bool *have) {
     if (!keep) { *have = false; return; }
     if (!ground || !twp_pos_ok(feet)) return;

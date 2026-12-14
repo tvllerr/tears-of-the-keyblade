@@ -378,6 +378,7 @@ static void net_slot_drop(int k) {
 // leave: BYE / 10 s quiet / net off. The slot's avatar, party, plate, ribbon, fx copies and inq go; the slot is free again.
 static void net_slot_free(int k) {
     if (NET.slot[k].used) no_feet_clear(NET.slot[k].p.player);  // (neon F3: clear even after 10 s timeout reset p.st)
+    if (NET.slot[k].used) net_rejoin_slot_free(NET.slot[k].p.player);  // (s336 rjblip, review J2 #9: rejoinblip 1 = asked again when he is back; 0 = nothing)
     if (NET.slot[k].used && NET.slot[k].p.st != PEER_NONE) net_alias_drop_player(NET.slot[k].p.player);
     net_slot_drop(k);
     avatar_slot_off(k);
@@ -1446,7 +1447,7 @@ static bool net_live_set(const char *key, int v) {
     else if (ev_live_set(key, v)) {}  // (neon W3: evlog)
     else if (net_dns_live_set(key, v)) {}  // (s306 dns: netdns / netdnslog)
     else if (net_hpscale_live_set(key, v)) {}  // (s326: hpscale / hpscalelog)
-    else if (net_rejoin_live_set(key, v)) {}  // (s327: rejoin / rejoinlog)
+    else if (net_rejoin_live_set(key, v)) {}  // (s327: rejoin / rejoinlog; s336: rejoinblip)
     else if (nq_live_set(key, v)) {}  // (s328: netquiet / esynctier, sora_net_quiet.h)
     else if (nst_live_set(key, v)) {}  // (s328 netcost: netstat)
     else if (fw_live_set(key, v)) {}  // (s328 netpump: fastwrite / fwtest)

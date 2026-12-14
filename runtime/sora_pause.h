@@ -131,16 +131,18 @@ static inline uint32_t sora_pause_release_holds(SoraPauseOpFn op, int tries, int
     if (!op || op(SORA_PAUSE_MENU, SORA_PAUSE_LEDGER, &o) != 1) return 0;
     uint32_t held = o.ledger & SORA_PAUSE_HELD;
     for (int t = 0; held && t < tries; t++) {
+        bool refused = false;   // (s334 tfollow334, review334m T2: a -1 on one type still tries the other type this round, then stops)
         if (held & SORA_PAUSE_HELD_CTRL) {
             ++*ops;
-            if (op(SORA_PAUSE_EDC, SORA_PAUSE_UNHOLD, &o) < 0) return held;   // (-1: no PauseMgr / a check failed: stop)
-            held = o.ledger & SORA_PAUSE_HELD;
+            if (op(SORA_PAUSE_EDC, SORA_PAUSE_UNHOLD, &o) < 0) refused = true;   // (-1: no PauseMgr / a check failed)
+            else held = o.ledger & SORA_PAUSE_HELD;
         }
         if (held & SORA_PAUSE_HELD_CAM) {
             ++*ops;
-            if (op(SORA_PAUSE_EDCC, SORA_PAUSE_UNHOLD, &o) < 0) return held;
-            held = o.ledger & SORA_PAUSE_HELD;
+            if (op(SORA_PAUSE_EDCC, SORA_PAUSE_UNHOLD, &o) < 0) refused = true;
+            else held = o.ledger & SORA_PAUSE_HELD;
         }
+        if (refused) return held;
     }
     return held;
 }

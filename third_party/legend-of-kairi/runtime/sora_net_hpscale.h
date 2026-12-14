@@ -241,6 +241,7 @@ static void net_hpscale_tick(const float link_pos[3], uint64_t now) {
     int nl = NETHPS.io.list(lh, la, ll, 64);
     if (nl < 0) nl = 0;
     if (nl > 64) nl = 64;
+    hps_here(&HPS, lh, nl);  // (s336 hpskeep, review J2 #3: an enemy loaded here keeps its record; before the decisions' hps_get)
     net_hpscale_decide(now, lh, ll, nl);
     net_hpscale_apply(lh, la, ll, nl);
 }

@@ -43,6 +43,7 @@ typedef struct {
     volatile unsigned moves;
     float game[12];               // (s321 menus) the game's own model matrix at the last move (sora_totk_attach_game)
     volatile unsigned game_upd;   // ... sora_totk_updates() then (0 = none)
+    float world[12];              // (s337 tgear) SORA_ATTACH_WORLD: the driver's model matrix (sora_totk_attach_world)
 } Slot;
 static Slot g_s[SORA_ATTACH_SLOTS];
 static SRWLOCK g_lock = SRWLOCK_INIT;
@@ -95,7 +96,7 @@ SORA_API int sora_totk_attach(int slot, uint64_t actor, uint32_t id, int bone, c
     int was = slot_fresh(s, now), same = s->actor == actor && s->id == id;
     AcquireSRWLockExclusive(&g_lock);
     if (!same) s->shown_upd = 0, s->moves = 0, s->game_upd = 0;
-    s->actor = actor, s->id = id, s->bone = bone, s->flags = flags;
+    s->actor = actor, s->id = id, s->bone = bone, s->flags = flags & ~SORA_ATTACH_WORLD;   // (review337c B8: WORLD only via attach_world)
     for (int i = 0; i < 8; i++) s->off[i] = off ? off[i] : i == 4 ? 1.0f : 0.0f;
     s->upd = now ? now : 1;
     int live = 0;
@@ -115,6 +116,33 @@ SORA_API int sora_totk_attach(int slot, uint64_t actor, uint32_t id, int bone, c
             model_dump(nm, q64(q64(q64(actor + 0x228) + 8) + 0x28));
             if (sora_totk_player(NULL, &link) && link) model_dump("Link", q64(q64(q64(link + 0x228) + 8) + 0x28));
         }
+    }
+    return 1;
+}
+
+// (s337 tgear) a co-op friend's weapon (an actor the driver made): the driver's own world matrix, no bone of the local Sora
+SORA_API int sora_totk_attach_world(int slot, uint64_t actor, uint32_t id, const float mtx[12], int flags) {
+    if (slot < 0 || slot >= SORA_ATTACH_SLOTS || !mtx || !readable(actor + 0x10, 0x18) || q32(actor + 0x10) != id) return 0;
+    for (int i = 0; i < 12; i++)
+        if (!(mtx[i] == mtx[i]) || fabsf(mtx[i]) > 1e7f) return 0;   // (a NaN / a wild number: not written)
+    unsigned now = sora_totk_updates();
+    Slot *s = &g_s[slot];
+    int was = slot_fresh(s, now), same = s->actor == actor && s->id == id;
+    AcquireSRWLockExclusive(&g_lock);
+    if (!same) s->shown_upd = 0, s->moves = 0, s->game_upd = 0;
+    s->actor = actor, s->id = id, s->bone = 0, s->flags = (flags & SORA_ATTACH_SHOW) | SORA_ATTACH_WORLD;
+    for (int i = 0; i < 8; i++) s->off[i] = i == 4 ? 1.0f : 0.0f;
+    memcpy(s->world, mtx, sizeof s->world);
+    s->upd = now ? now : 1;
+    int live = 0;
+    for (int i = 0; i < SORA_ATTACH_SLOTS; i++) live += g_s[i].upd != 0;
+    atomic_store(&g_live, live);
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!was || !same) {
+        char nm[48];
+        name_of(actor, nm, sizeof nm);
+        rt_logf("[sora-attach] slot %d: %s actor %llx id %u -> a world matrix of the driver's (at %.2f %.2f %.2f)\n", slot, nm,
+                (unsigned long long)actor, id, mtx[3], mtx[7], mtx[11]);
     }
     return 1;
 }
@@ -197,19 +225,30 @@ static void sora_attach_hook(Cpu *c) {
     for (int i = 0; i < SORA_ATTACH_SLOTS; i++) any |= *(volatile uint64_t *)&g_s[i].actor == actor;
     if (!any) return;
     unsigned now = sora_totk_updates();
-    float off[8];
+    float off[8], wm[12];
     int bone = 0, k = -1, fl = 0;
     AcquireSRWLockShared(&g_lock);
     for (int i = 0; i < SORA_ATTACH_SLOTS; i++)
         if (g_s[i].actor == actor && slot_fresh(&g_s[i], now)) {
             k = i, bone = g_s[i].bone, fl = g_s[i].flags;
             memcpy(off, g_s[i].off, sizeof off);
+            if (fl & SORA_ATTACH_WORLD) memcpy(wm, g_s[i].world, sizeof wm);   // (s337 tgear)
             break;
         }
     uint32_t id = k >= 0 ? g_s[k].id : 0;
     ReleaseSRWLockShared(&g_lock);
     if (k < 0 || q32(actor + 0x10) != id || q64(q64(q64(actor + 0x228) + 8) + 0x28) != m || !readable(m + M_MTX, 0x30)) return;
     memcpy(g_s[k].game, (const void *)(uintptr_t)(m + M_MTX), sizeof g_s[k].game), g_s[k].game_upd = now ? now : 1;   // (s321 menus)
+    if (fl & SORA_ATTACH_WORLD) {   // (s337 tgear) the driver's matrix as given (no bone of the local Sora, no lead)
+        float *w = (float *)(uintptr_t)(m + M_MTX), bef[3] = {w[3], w[7], w[11]};
+        memcpy(w, wm, sizeof wm);
+        g_s[k].shown_upd = now ? now : 1;
+        unsigned n = g_s[k].moves++;
+        if (n < 3 || n % 3600 == 0)
+            rt_logf("[sora-attach] slot %d: move #%u model %llx %.2f %.2f %.2f -> %.2f %.2f %.2f (world matrix)\n", k, n + 1,
+                    (unsigned long long)m, bef[0], bef[1], bef[2], w[3], w[7], w[11]);
+        return;
+    }
     if (fl & SORA_ATTACH_KEEP) { g_s[k].shown_upd = now ? now : 1, g_s[k].moves++; return; }   // (the game's own place)
     float g[12], vel[3];
     if (!sora_draw_bone_world(bone, g, vel)) {

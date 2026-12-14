@@ -75,8 +75,10 @@ static struct {
     EdmgPendTab pend;
     EdmgQEnt q[TE_RIDE_N];
     int nq;
+    TeSxCap sx_cap[NET_MAX_PEERS];   // (s336 sxnear, J3 #3) shared EXP payouts left per friend's slot (te_sx_cap_take)
     struct { uint64_t cap, lost, local_only, applied, queued, pending, ignored, rides, ride_dead, echo_sub, pend_hit, queue_full, ride_expired,
-             ids, noid, died, sx_paid, woke; } st;
+             ids, noid, died, sx_paid, woke;
+             uint64_t sx_far, sx_capped; } st;   // (s336 sxnear) a noted kill not paid: the enemy died far from us here / over the friend's cap
 } TE;
 // (s332 tfirefar, sora_totk_netfarkill.h with TOTK_SORA_NET_FARKILL=1; NULL = as before) a kill ride went into the exe's hit queue
 static void (*g_te_kill_ride)(const TeRow *w, int f40, int intensity);
@@ -324,6 +326,19 @@ static void te_died(TeRow *w) {
     if (tl_find(w->actor, w->id) >= 0) return;   // (Sora hit it: her kill credit pays, or her window ran out = no EXP, as LoK)
     SxRow row;
     if (!sx_take(w->hid, GetTickCount64(), &row)) return;
+    // (s336 sxnear, security review J3 #3) LoK noted it by the killer's own reported feet; here: the enemy where THIS game has
+    // it (this update's place) to our own player, then the friend's cap. Not paid = it only dies (no EXP, orbs, Drive).
+    float sd = -1;
+    if (!te_sx_near(g_tnet_body, w->pos, (float)g_sharexp_r, &sd)) {
+        TE.st.sx_far++;
+        if (g_sharexp_log) LOG("[sora] shared EXP: peer %d's kill hid=%08x not paid (it died %.0f m from you here: over sharexpr %d + %.0f m)", row.peer + 1, w->hid, sd, g_sharexp_r, TE_SX_REACH_M);
+        return;
+    }
+    if (row.peer >= NET_MAX_PEERS || !te_sx_cap_take(&TE.sx_cap[row.peer], GetTickCount64())) {
+        TE.st.sx_capped++;
+        if (g_sharexp_log) LOG("[sora] shared EXP: peer %d's kill hid=%08x not paid (over %d at once + %d a second from one friend)", row.peer + 1, w->hid, TE_SX_BURST, TE_SX_PER_S);
+        return;
+    }
     SoraTotkEnemy e;
     memset(&e, 0, sizeof e);
     e.actor = w->actor, e.id = w->id, e.life = 1, e.max_life = w->max_life;

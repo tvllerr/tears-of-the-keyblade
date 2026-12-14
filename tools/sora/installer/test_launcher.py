@@ -82,6 +82,16 @@ def main():
         assert 'set "TOTK_SORA_CAMSET=1"\r\n' in text and text.index("TOTK_SORA_CAMSET") < text.index('start "" ')
         # (s320 kh2bake) TOTK_SORA_CAMP is the menu's on switch in the driver: a path there would turn the menu off
         assert 'set "TOTK_SORA_CAMP=' not in text
+        # (s336 tnop5, Duet D5 feature 4) "menus don't pause in a room" is the co-op driver's own default (TNOP_KEY_DEFAULT,
+        # tools/sora/driver/sora_totk_netnopause.h): neither launcher pins it (no TOTK_SORA_NET_NOPAUSE line, no netnopause
+        # in a TOTK_SORA_NET_SET value). TOTK_SORA_NET_NOPAUSE=0 stays the player's way back (env or totk.ini).
+        for multi in (False, True):
+            t = kgame.launcher_text(info, multi=multi, peers="100.101.102.103", key="k" * 16)
+            assert ("TOTK_SORA_NET=1" in t) == multi, multi
+            assert "NOPAUSE" not in t.upper(), (multi, [ln for ln in t.split("\r\n") if "NOPAUSE" in ln.upper()])
+            for ln in t.split("\r\n"):
+                if "TOTK_SORA_NET_SET=" in ln.upper():
+                    assert "netnopause" not in ln.lower(), ln
 
         # 5. (s321 zipfix, LoK e658be4e) the key files + sora-data\BUILD_ID checks, through the real cmd.exe. The start line is
         # swapped for an echo (nothing is started); "REACHED-START" = every check passed.
