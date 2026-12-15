@@ -10,3 +10,7 @@
 # (s323 tmelty) the Melty bridge (build.py, play.py, recipe, package builder) ships only in the Melty package: never in a
 # public source export (git archive honours export-ignore; a hand-made export must leave this folder out too)
 tools/sora/melty export-ignore
+# (s341 tmeltynet) Legend of Kairi's Melty Net connector (Melty's client melty_net.h + its glue): under Melty's own licence (Melty mashups only),
+# NOT MIT (third_party/legend-of-kairi/runtime/melty/README.txt). Dev tree + the Melty multiplayer DLL only; never in a public
+# source export (Legend of Kairi's rule: sb/release/mksrc.py EXCLUDE). tools/sora/installer/meltycheck.py proves it (test_meltycheck.py)
+third_party/legend-of-kairi/runtime/melty export-ignore

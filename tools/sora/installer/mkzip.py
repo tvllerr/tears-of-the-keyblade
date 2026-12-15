@@ -58,10 +58,11 @@ sys.path.insert(0, HERE)
 import brand  # noqa: E402
 import pkgkind  # noqa: E402  (s328 tmpzip: the single-player / multiplayer download names + manifest key)
 import udpnet_markers  # noqa: E402  (s328 tmpzip: the DLL of each download: no UDP net / the UDP room)
+import meltycheck  # noqa: E402  (s341 tmeltynet: Melty's connector only in the Melty multiplayer DLL, nothing of Melty's in a GitHub zip)
 
 REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 DEV_ONLY = {"mkzip.py", "signrel.py", "make_icon.py", "fakes.py", "run_tests.py", "DESIGN.md", "templates",
-            "udpnet_markers.py"}      # (s328 tmpzip: dev check of the DLL kind; pkgkind.py ships, selfupdate + kgame import it)
+            "udpnet_markers.py", "meltycheck.py"}      # (s328 tmpzip: dev check of the DLL kind; pkgkind.py ships, selfupdate + kgame import it)
 # the tools/ files gen.py + build_game.py need (a subset of make_release.TOOLS_FILES: the installer runs only those two)
 TOOLS_FILES = ["build_game.py", "build_shaders.py", "check_content.py", "check_isa.py", "hostmem.py", "romfs_index.py",
                # (s320 prompts) the install's prompts step: kbuild.PROMPT_TOOLS
@@ -195,7 +196,8 @@ def kh2_lint(out):
 # from this tree (recomp/, runtime/, tools/, LICENSE, THIRD_PARTY_NOTICES.md) + the sources of the DLL (tools/sora/driver,
 # third_party/legend-of-kairi) and of the runtime libraries (runtime/)
 SOURCE_PATHS = ("LICENSE", "THIRD_PARTY_NOTICES.md", "recomp", "runtime", "tools", "third_party")
-EXPORT_SKIP = ("tools/sora/melty/",)    # .gitattributes export-ignore: dev only, never in the public tree
+EXPORT_SKIP = ("tools/sora/melty/",    # .gitattributes export-ignore: dev only, never in the public tree
+               "third_party/legend-of-kairi/runtime/melty/")    # (s341 tmeltynet) Melty's connector: not MIT, never public
 
 
 def git(repo, *args):
@@ -238,6 +240,12 @@ def check_public_source(repo, public, rev="HEAD"):
              if ln[3:].strip('"') and not ln[3:].strip('"').startswith(EXPORT_SKIP)]
     if dirty:
         bad.append("this tree has %d uncommitted or untracked file(s) under %s, e.g. %s" % (len(dirty), ", ".join(SOURCE_PATHS), dirty[0][3:]))
+    # (review341m F3) tree_blobs leaves EXPORT_SKIP out of both sides: the public commit must not hold any of it at all (a hand-made
+    # public commit with Melty's connector would else still be "SOURCE OK")
+    leaked = [p for p in git(public, "ls-tree", "-r", "--name-only", "--full-tree", commit, "--", *[s.rstrip("/") for s in EXPORT_SKIP]).splitlines() if p]
+    if leaked:
+        bad.append("the public commit %s holds %d dev-only file(s) (export-ignore: %s), e.g. %s"
+                   % (commit[:12], len(leaked), ", ".join(EXPORT_SKIP), ", ".join(leaked[:3])))
     dev, pub = tree_blobs(repo, "HEAD"), tree_blobs(public, commit)
     diff = sorted(p for p in set(dev) | set(pub) if dev.get(p) != pub.get(p))
     if diff:
@@ -289,7 +297,7 @@ def readme_problems(text):
     return ["the README names %s: the Melty build has no self-updater (updates come through Melty)" % hit[0]] if hit else []
 
 
-def kind_mismatch(multi, dll, version, zip_path=None, kind=None, melty=False):
+def kind_mismatch(multi, dll, version, zip_path=None, kind=None, melty=False, connector=None):
     """(s328 tmpzip, LoK mkzip.kind_mismatch) -> [problems]: the DLL must be the one of the download being built (single player =
     no UDP net, multiplayer = the SORA_TOTK_NET=1 driver with the UDP room) and the zip must have the name Update looks for
     (pkgkind.win_asset). kind: tests (udpnet_markers.kind)"""
@@ -304,6 +312,20 @@ def kind_mismatch(multi, dll, version, zip_path=None, kind=None, melty=False):
                    "SORA_TOTK_NET=1 build_driver.sh, with --multiplayer)" % (
                        dll, "a multiplayer DLL" if got == "udp" else "a DLL without UDP net" if got == "none" else got,
                        pkgkind.label(multi)))
+    # (s341 tmeltynet, LoK s223 meltycheck) Melty's connector (build_driver.sh SORA_TOTK_MELTY=1) is in the Melty MULTIPLAYER DLL and
+    # in no other: a GitHub download never carries Melty's client (LoK: its GitHub DLL is NO_MELTY), the Melty single-player one has no
+    # room. connector: tests (meltycheck.dll_markers)
+    if not bad:
+        try:
+            has = (connector or meltycheck.dll_markers)(dll)
+        except OSError as e:
+            return ["cannot read the DLL %s (%s)" % (dll, e)]
+        if melty and multi and not has:
+            bad.append("%s has no Melty connector, but this is the Melty multiplayer download (build it with SORA_TOTK_NET=1 "
+                       "SORA_TOTK_MELTY=1 build_driver.sh: Melty's co-op runs on Melty Net only)" % dll)
+        elif has and not (melty and multi):
+            bad.append("%s has Melty's connector (%s), but this is the %s download (only the Melty multiplayer DLL may: build "
+                       "without SORA_TOTK_MELTY)" % (dll, ", ".join(has), pkgkind.label(multi, melty)))
     if zip_path and os.path.basename(zip_path) != pkgkind.win_asset(version, multi, melty):
         if melty:           # (s336 melty) no updater looks for it: the name only tells the kinds apart
             bad.append("the zip is named %s, but the %s download of %s is %s" % (os.path.basename(zip_path), pkgkind.label(multi, True),
@@ -404,6 +426,11 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
     if bad:
         raise SystemExit("mkzip: KH2-derived files in the release folder:\n" + "\n".join(bad))
     print("mkzip: kh2_lint: no hit")
+    if not melty:           # (s341 tmeltynet, LoK mkzip s223) a GitHub download: nothing of Melty's (its connector, its bridge)
+        bad = meltycheck.scan(out)
+        if bad:
+            raise SystemExit("mkzip: Melty's content in a GitHub download (only the Melty build may carry it):\n  " + "\n  ".join(bad[:20]))
+        print("mkzip: meltycheck: nothing of Melty's")
     return man
 
 

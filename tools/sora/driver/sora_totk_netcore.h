@@ -16,6 +16,24 @@ static const char *tnet_env(const char *k) {
     static bool cut_said;
     static int vi;
     if (!k) return NULL;
+#if defined(SORA_MELTY) || defined(SORA_MELTY_FAKE)
+    // (s341 tmeltynet, co-op stage 8) the MELTY driver only (build_driver.sh SORA_TOTK_MELTY=1; tmelty_test.c): LoK's G1 names.
+    //   SAVAGEWIND_SORA_MELTY -> TOTK_SORA_MELTY from the ENVIRONMENT only (LoK: never kairi_env.txt; here never totk.ini): Melty's
+    //                            play.py sets 1 ("Melty started this copy"), 0 = never; a leftover melty.properties alone does nothing
+    //   MELTY_NET_DIR          -> itself (Melty's lab / two-copy test sets it: each copy its own contract folder)
+    //   SORA_ROOT              -> the folder of totk.exe (its .melty-ready.json = the HELLO note's release id, LoK net_note_setup)
+    // Every other build (single player, the GitHub multiplayer driver) keeps the names unset, exactly as before.
+    if (!strcmp(k, "SAVAGEWIND_SORA_MELTY")) return getenv("TOTK_SORA_MELTY");
+    if (!strcmp(k, "MELTY_NET_DIR")) return getenv("MELTY_NET_DIR");
+    if (!strcmp(k, "SORA_ROOT")) {
+        static char root[600];
+        DWORD n = GetModuleFileNameA(NULL, root, (DWORD)sizeof root);
+        if (!n || n >= sizeof root) return NULL;
+        while (n && root[n - 1] != 0x5c && root[n - 1] != '/') n--;   // (0x5c: a backslash; keeps the separator)
+        root[n] = 0;
+        return n ? root : NULL;
+    }
+#endif
     if (!strncmp(k, "SAVAGEWIND_SORA_", 16)) {
         const char *rest = k + 16;
         if (!strcmp(rest, "MELTY") || !strcmp(rest, "MODEL") || !strcmp(rest, "POSE")) return NULL;   // (Melty: stage 8; the bodies: netav)
@@ -110,6 +128,23 @@ static FARPROC tnet_exe_gpa(HMODULE m, LPCSTR n) {
     return GetProcAddress(m, n);
 }
 #define GetProcAddress tnet_exe_gpa
+// (s341 tmeltynet, co-op stage 8) The Melty driver: LoK's sora_net.h asks the connector for LoK's room (net_init_from_env:
+// sora_melty_start("LegendOfKairi", "legend-of-kairi", ...)) and names LoK's add-on in the HELLO note (net_note_setup:
+// NNOTE_ADDON). The LoK files stay unchanged: both calls are renamed here to the Tears wrappers below, which pass Tears' contract
+// folder (Melty's setup_multiplayer answer for Tears, recon/s340/S340_MELTY_SETUP_MULTIPLAYER.json: %LOCALAPPDATA%\TearsOfTheKeyblade,
+// or MELTY_NET_DIR), Tears' room game id (its Melty slug, as LoK's is its own) and Tears' add-on name. Not in any other build.
+#if defined(SORA_MELTY) || defined(SORA_MELTY_FAKE)
+#ifdef SORA_MELTY
+#include "melty/sora_melty.h"   // (the real prototypes under their own names first; sora_net_sock.h's include of it is then a no-op)
+#endif
+#define TNET_MELTY_FOLDER "TearsOfTheKeyblade"                  // (Melty's answer: the recipe's {localappdata}/TearsOfTheKeyblade)
+#define TNET_MELTY_GAME "tears-of-the-keyblade"                 // (the Melty slug, tools/sora/melty/play.py SLUG; LoK: its slug)
+#define TNET_MELTY_ADDON "totk-recomp/tears-of-the-keyblade"    // (HELLO's add-on; LoK "savage-wind/legend-of-kairi": host + mod)
+#define sora_melty_start tnet_lok_melty_start
+#define sora_melty_addon_setup tnet_lok_melty_addon_setup
+static int tnet_lok_melty_start(const char *folder, const char *game, const char *name);
+static void tnet_lok_melty_addon_setup(const char *addon, const char *version, const char *payload_format, float metres_per_unit);
+#endif
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-parameter"
@@ -122,6 +157,29 @@ static FARPROC tnet_exe_gpa(HMODULE m, LPCSTR n) {
 #undef GetProcAddress
 #undef getenv
 #undef A
+#if defined(SORA_MELTY) || defined(SORA_MELTY_FAKE)
+#undef sora_melty_start
+#undef sora_melty_addon_setup
+#ifdef SORA_MELTY_FAKE   // (tmelty_test.c brings these, as LoK's net_melty_test.c)
+static int sora_melty_start(const char *folder, const char *game, const char *name);
+static void sora_melty_addon_setup(const char *addon, const char *version, const char *payload_format, float metres_per_unit);
+#endif
+// (s341) LoK net_init_from_env's call (only when Melty started this copy, LoK G1: tnet_env above), with Tears' folder + game id
+static int tnet_lok_melty_start(const char *folder, const char *game, const char *name) {
+    const char *d = getenv("MELTY_NET_DIR");
+    while (d && (*d == ' ' || *d == '\t')) d++;
+    LOG("[tnet] melty: started by Melty: asking Melty Net (contract folder %s%s, room game %s; LoK's would be %s / %s)",
+        d && *d ? "MELTY_NET_DIR " : "%LOCALAPPDATA%\\", d && *d ? d : TNET_MELTY_FOLDER, TNET_MELTY_GAME,
+        folder ? folder : "-", game ? game : "-");
+    return sora_melty_start(TNET_MELTY_FOLDER, TNET_MELTY_GAME, name);
+}
+// (s341) LoK net_note_setup's call: the version (Tears' .melty-ready.json id + "+net<v>") and payload format (LoK's packets: the
+// same wire) as LoK made them, Tears' add-on name; TotK's world units are metres too (LoK 1.0; GUESS from the shared net core's use)
+static void tnet_lok_melty_addon_setup(const char *addon, const char *version, const char *payload_format, float metres_per_unit) {
+    (void)addon;
+    sora_melty_addon_setup(TNET_MELTY_ADDON, version, payload_format, metres_per_unit);
+}
+#endif
 // two Savage Wind exe functions LoK's DLL links directly (LoK sora_sites.h / gamelib.h; the esync attack runner and its
 // sampler read them, both NULL-checked): totk.exe has neither, so they are NULL here (stage 3 decides the enemy hooks)
 const SoraSites *sora_sites(void) { return NULL; }

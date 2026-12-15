@@ -507,6 +507,34 @@ static bool av_bone_draw(int id, int body, const PeerPose *q, const float feet[3
 }
 
 // one remote player (slot k): pose, plate, ribbon, sounds, events, moving fx (LoK av_slot_tick)
+#ifdef SORA_MELTY
+// (s341 tmeltynet, LoK sora_net_avatar.h av_note_drawn, s209) one friend's Sora drawn this frame, for Melty's FRAME note
+// (sora_net_note.h): drawn, animated (a real motion, his board slot or his drawn joints) and the helper's puppet meter by his room
+// peer id, and (round 2) on screen: a 1 m ball at his chest inside the camera's view (LoK linkpos_camera_view / _proj; Tears: the
+// view from TotK's look-at camera, sora_totk_meltynote.h tmn_cam; no camera: not counted on screen, as LoK). Melty driver only.
+static void tnet_note_drawn(const NetPeerSlot *sl, const float feet[3], bool animated, uint64_t now) {
+    if (!NET.melty) return;
+    g_nnote.drawn++;
+    if (animated) g_nnote.animated++;
+    if (tmn_on_screen(feet)) g_nnote.on_screen++;   // (round 2: TotK metres, as LoK's BotW metres)
+    if (nmelty_is(sl->ip, sl->port))
+        sora_melty_addon_puppet(nmelty_peer(sl->ip), feet[0], feet[1], feet[2], nnote_peer_moving(&sl->p, now, 1.0f, NNOTE_MOVING_MPS),
+                                -1.0f, (float)NET_INTERP_MS);
+}
+// (s341 round 2, LoK av_ptya) HIS body's attack table, the one his attack start played from: 0 Sora = kh_ptya, 1..6 Valor..Anti =
+// this copy's form tables (sora_totk_drive.h DV.body, read from the KH2 data: none read = no table, no PLAYED for that form), 8
+// Mickey = MK.ptya; 7 Roxas: Tears has no Roxas table (none); any other = kh_ptya (LoK's default)
+static const KhPtya *tnet_body_ptya(int body, int *n) {
+    if (body >= 1 && body <= 6) {
+        const DvBody *b = &DV.body[body - 1];
+        *n = b->ok ? (b->n < 64 ? b->n : 64) : 0;
+        return b->ok ? b->ptya : NULL;
+    }
+    if (body == 8) return *n = MK.nptya > 0 ? MK.nptya : 0, MK.nptya > 0 ? MK.ptya : NULL;
+    if (body == 7) return *n = 0, NULL;
+    return *n = (int)(sizeof kh_ptya / sizeof kh_ptya[0]), kh_ptya;
+}
+#endif
 static void av_slot_tick(int k, uint64_t now) {
     NetPeerSlot *sl = &NET.slot[k];
     PeerPose q = sl->used ? peer_sample(&sl->p, now) : (PeerPose){0};
@@ -528,7 +556,12 @@ static void av_slot_tick(int k, uint64_t now) {
             show = false;
         }
     }
-    if (!show) { avatar_slot_off(k); net_slot_drop(k); return; }
+    if (!show) {
+#ifdef SORA_MELTY   // (s341 tmeltynet, LoK s209: the puppet meter forgets a hidden puppet; Melty driver only)
+        if (NET.melty && sl->used && nmelty_is(sl->ip, sl->port)) sora_melty_addon_forget(nmelty_peer(sl->ip));
+#endif
+        avatar_slot_off(k); net_slot_drop(k); return;
+    }
     AVS[k].outfit = q.outfit < OF_N ? q.outfit : 0, AVS[k].oact = 0;
     if (AVS[k].outfit > 0 && body < AV_OBODIES) {   // (mp4: his outfit; a refused / missing one = his normal body, same motions)
         int oa = avatar_outfit_actor(k, AVS[k].outfit, body);
@@ -593,6 +626,16 @@ static void av_slot_tick(int k, uint64_t now) {
     if (!bdrawn && (m || skate)) sora_draw_actor_pose(id, slot, clock, feet, q.yaw, KH_SCALE);
     avrib_tick(k, !bone && !skate, body, slot, clock, feet, q.yaw, KH_SCALE, q.kb_chain, q.kb_alt, now);
     AVS[k].shown = true;
+#ifdef SORA_MELTY
+    tnet_note_drawn(sl, feet, m != NULL || skate || bdrawn, now);   // (s341 tmeltynet: LoK av_note_drawn, Melty's FRAME note)
+    {   // (s341 round 2: LoK av_note_played, Melty's PLAYED note; other pose = his board or a bone pose)
+        bool other = skflag || (q.flags & NF_BONEPOSE);
+        int n = 0;
+        const KhPtya *t = tnet_body_ptya(q.body, &n);
+        bool hm = NET.melty && !other && q.slot != TMN.act_slot[k] && av_mot(body, id, q.slot) != NULL;
+        tmn_played(k, nmelty_is(sl->ip, sl->port) ? nmelty_peer(sl->ip) : -1, t, n, q.slot, other, fresh, hm);
+    }
+#endif
     {   // (tnet) his swing seen: the drawn slot turned into one of base Sora's attacks (LoK sora_net_act.h, as Melty's PLAYED)
         int motion = -1;
         if (!bone && !skate && slot != AVS[k].last_slot && !fresh && body == 0 &&

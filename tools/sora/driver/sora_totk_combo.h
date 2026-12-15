@@ -160,6 +160,9 @@ static const KhPtya *(*g_t0_override)(const KhPtya *e, bool air, bool sq);
 // with Jump > 0) right after a swing starts
 static int (*g_combo_act_hook)(bool *press_ok);
 static void (*g_combo_start_hook)(const KhPtya *e, bool air, const float feet[3]);
+#ifdef SORA_MELTY
+static void tmn_attack(int motion);   // (s341 tmeltynet: Melty's ACT note at each swing, LoK note_act_attack; sora_totk_meltynote.h, Melty driver only)
+#endif
 static bool combo_gate(uint32_t bits, bool free) {   // re:0x3D6CA0: continue, restart from a free frame, or drop
     bool cont = A.hit || g_combo_master || (g_combo_master_hook && g_combo_master_hook());
     return cbc_gate(&A.d74, &A.d75, &A.hit, cont, bits, free);
@@ -393,6 +396,9 @@ static bool combo_tick(int verb, float clock_old, const float feet[3]) {
             A.special = SP_ATTACK, A.air = air, A.after = false, A.swing++, A.win_said = 0;
             if (air && new_combo) A.air_done = true;
             if (g_combo_start_hook) g_combo_start_hook(e, air, feet);   // (s322 aircombo: LoK attack_start_t's jump start; may set A.air)
+#ifdef SORA_MELTY
+            tmn_attack(e->motion);   // (s341 tmeltynet: LoK sora.c :9513 note_act_attack, Melty's ACT note, each swing)
+#endif
             g_atk_n++, g_atk_steps[A.d74 < 8 ? A.d74 : 7]++;
             LOG("combo step %d%s: A%d (motion %d slot %d, %d frames, ptya id %d type %d%s) %s, press at %s %d clock %.1f bits %#x, world %.2f s",
                 A.d74, A.d75 > 1 ? " (finisher)" : "", atk_name(e->motion), e->motion, m->slot, m->frames, e->id, e->type,

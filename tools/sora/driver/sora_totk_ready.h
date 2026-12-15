@@ -115,9 +115,15 @@ static bool trdy_write(void) {
     return true;
 }
 
+#ifdef SORA_MELTY
+static bool g_tmn_title;   // (s341 tmeltynet: the title is up, for Melty's FRAME MENU flag, LoK title_tick's g_note_fl; Melty driver only)
+#endif
 // (one thread at a time: sora_mod_frame and sora_mod_present run under the host's busy flag)
 static void trdy_note(const RdyIn *in) {
     trdy_init();
+#ifdef SORA_MELTY
+    g_tmn_title = in->title;
+#endif
     if (!TRDY.on) return;
     const char *w;
     int st = rdy_pick(in, &w);

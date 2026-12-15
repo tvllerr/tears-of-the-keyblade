@@ -37,11 +37,19 @@
 //   TOTK_SORA_NET_RELEASE=<id> the release id in the HELLO (default "tears-dev": a Tears copy never joins a LoK room)
 //   TOTK_SORA_NET_BIND=127.0.0.1        lab only: bind to this PC only (two copies on one PC, no firewall prompt)
 //   TOTK_SORA_NETLOG=1         (log key, default 0) one "[tnet]" line a second + a line per friend swing seen
+// (s341 tmeltynet, stage 8) MELTY driver (build_driver.sh SORA_TOTK_MELTY=1, -DSORA_MELTY): LoK's NET.melty path. Only when Melty
+// started the game (TOTK_SORA_MELTY=1 in the environment, set by Melty's play.py, or MELTY_NET_DIR: LoK G1, sora_totk_netcore.h) the
+// packets go through the Melty Net room (contract folder %LOCALAPPDATA%\TearsOfTheKeyblade or MELTY_NET_DIR; no UDP port, no room
+// key, no peers); else the UDP path above, unchanged. LoK's lab notes (s209): FRAME + the puppet meter, and (round 2) ACT / PLAYED /
+// HURT / BEAT + Melty's autopilot (sora_totk_meltynote.h). Every other build compiles none of it.
 // No Heartless gate needed: Tears has no Heartless (user s324: Heartless stay out of co-op).
 #pragma once
 #ifdef SORA_TOTK_NET
 
 #include "sora_totk_netcore.h"   // (stage 0: the env shim, the stubs, LoK's sora_net.h; host-tested by tnet_test.c; s324 tcoop02: already in through netfx.h)
+#ifdef SORA_MELTY
+#include "sora_totk_meltynote.h"   // (s341 tmeltynet round 2: LoK's ACT / PLAYED / HURT / BEAT notes + autopilot; host-tested by tmelty_test.c)
+#endif
 
 static int g_tnet_log;   // TOTK_SORA_NETLOG
 // TOTK_SORA_NET_GHOSTFADE (default 1 since s324 tcoop03 = LoK): LoK fades a leaving friend with sora_draw_actor_ghost and
@@ -54,6 +62,10 @@ static bool g_tnet_drove;   // this update drove the world (net_fill's state is 
 static float g_tnet_body[3];   // Link's feet at the last driven update (LoK g_body: the far cull's centre)
 static int g_tnet_pupkb = TNET_PUPKB_DEFAULT;   // (s328 holdnet) TOTK_SORA_NET_PUPKB: LoK's puppet Keyblade rule (sora_totk_netcore.h tnet_weapon_flag)
 static unsigned g_tnet_paused_ticks;   // paused ticks since the last world update (the stats line)
+#ifdef SORA_MELTY
+static int tnet_note_flags(bool paused);   // (s341 tmeltynet: Melty's FRAME flags, before tnet_present)
+static void tnet_melty_notes(bool world, bool playing, int32_t life, const float p[3], uint64_t now);   // (s341 round 2: before tnet_frame)
+#endif
 
 // ---- D2: the SNAP (LoK sora.c net_fill: feet / player / seq / events are filled by sora_net.h)
 static void net_fill(NetSnap *s) {
@@ -312,6 +324,9 @@ static void tnet_frame(void) {
     net_set_area(tw_area());   // (s324 tcoop03b: LoK area_now: "MainField", a shrine's name, "" = not known; was "MainField" always)
     uint64_t now = GetTickCount64();
     g_av_local_ok = NET.driven && !NET.loading && !NET.dead;   // (LoK: the remote only in the playing world)
+#ifdef SORA_MELTY
+    tnet_melty_notes(world, world && !(wf & 2), life, p, now);   // (s341 tmeltynet round 2: LoK's HURT / BEAT / ACT notes + the autopilot)
+#endif
     if (NET.on) te_tick(world && !(wf & 2), t);   // (s324 tcoop03: captures + rides before the net tick sends them)
     if (NET.on) tfk_tick(world && !(wf & 2));   // (s332 tfirefar: farkill's watches, after this update's rides; key 0 = returns at once)
     if (NET.on && world && !(wf & 2)) tes_tick();   // (s324 tcoop03c: the puppets' brain-off renewal)
@@ -329,9 +344,55 @@ static void tnet_frame(void) {
     twp_tick(now, world && !(wf & 2) && g_tnet_drove, wf);   // (s328 twarp: LoK warp_tick's place, after net_frame; key 0 = nothing; s331: g_tnet_drove, LoK clears NET.driven inside net_frame)
     if (g_tnn_on || TNN.active || TNN.sent) tnn_draw(now);   // (s328 twarp: the net note line, LoK warp_note_tick's place: after net_frame, before du_frame)
     du_frame(now);   // (s325 tcoop05a: the duel's packets, ring, timers, text, LoK: after warp_tick; duel 0 / net off = nothing)
+#ifdef SORA_MELTY
+    net_note_frame(tnet_note_flags(false));   // (s341 tmeltynet: LoK sora_mod_frame's place, after the puppets are drawn: Melty's FRAME note)
+#endif
     tnet_stats_tick(now);
     g_tnet_paused_ticks = 0;
 }
+
+#ifdef SORA_MELTY
+// (s341 tmeltynet, LoK sora.c note_flags + its g_note_fl places, s209) FRAME's flags: MENU + PAUSED = the KH2 camp, MENU = the
+// title, PAUSED = the paused tick (TotK's pause / a menu stops the player update), LOADING, DEAD, FOCUSED (sora_totk_meltynote.h
+// tmn_flags). Round 1's AIR flag is gone: LoK sets none (nor CUTSCENE / COMBAT). Melty driver only.
+static int tnet_note_flags(bool paused) { return tmn_flags(camp_busy(), g_tmn_title, paused, NET.loading, NET.dead); }
+
+// the exe's test pad (sora_input.h sora_totk_test_stick / _press, looked up as the seek aid does: an older exe lacks them)
+static void (*g_tmn_stick)(int32_t lx, int32_t ly, int reads);
+static void (*g_tmn_press)(uint64_t mask, int reads);
+static bool g_tmn_pad_looked, g_tmn_pushed;
+static uint64_t g_tmn_frame, g_tmn_last_ms;
+static void tnet_melty_pilot(bool driven, const float feet[3], const float cf[2], uint64_t now) {
+    float dt = g_tmn_last_ms && now > g_tmn_last_ms ? (float)(now - g_tmn_last_ms) / 1000.0f : 0;
+    g_tmn_last_ms = now;
+    TmnPad o = tmn_pilot(driven, dt, feet, S.face, cf, now);
+    if (!g_tmn_pad_looked && (o.stick || o.press)) {
+        HMODULE exe = GetModuleHandleW(NULL);
+        g_tmn_stick = (void (*)(int32_t, int32_t, int))(void *)GetProcAddress(exe, "sora_totk_test_stick");
+        g_tmn_press = (void (*)(uint64_t, int))(void *)GetProcAddress(exe, "sora_totk_test_press");
+        g_tmn_pad_looked = true;
+        LOG("[tnet] melty autopilot: the exe's test pad %s", g_tmn_stick && g_tmn_press ? "found" : "NOT found (an older exe): nothing driven");
+    }
+    if (o.stick && g_tmn_stick) g_tmn_stick((int32_t)lroundf(o.lx * 32767), (int32_t)lroundf(o.ly * 32767), 6), g_tmn_pushed = true;   // (the seek aid's SK_STICK_READS)
+    else if (g_tmn_pushed && g_tmn_stick) g_tmn_stick(0, 0, 0), g_tmn_pushed = false;   // (let go: the player's stick again)
+    if (o.press && g_tmn_press) g_tmn_press(o.press, 4);   // (a tap: the seek aid's SK_PRESS_READS)
+}
+// once a world update, before the friends are drawn (LoK: note_hurt + the dead block in the driving tick, note_act_tick +
+// pilot_frame once a mod frame, the jump's ACT at its start)
+static void tnet_melty_notes(bool world, bool playing, int32_t life, const float p[3], uint64_t now) {
+    double eye[3], tg[3];
+    float fov = 0, cf[2] = {0, 0};
+    bool cam = NET.melty && sora_totk_camera(eye, tg, &fov);   // (LoK review 5: no camera read outside Melty's room)
+    TMN.cam_ok = cam && tmn_cam(eye, tg, fov, TMN.view, TMN.proj);
+    if (cam) cf[0] = (float)(tg[0] - eye[0]), cf[1] = (float)(tg[2] - eye[2]);
+    tmn_hurt(world ? (int)life : -1, NET.loading || NET.dead || MK.active || MK.choosing || MK.body);
+    if (playing) tmn_life((int)life, S.ph == PH_GROUND, ++g_tmn_frame);
+    tmn_act_tick(A.special == SP_ATTACK);
+    bool jump = g_tnet_drove && S.ph == PH_JUMP;
+    tmn_jump_tick(jump, jump && gw_jump_motion() == MOT_HIGH_JUMP);
+    tnet_melty_pilot(g_tnet_drove, p, cam ? cf : NULL, now);
+}
+#endif
 
 // the paused tick (sora_mod_present: no player update for ~100 ms): the net keeps its HELLOs / SNAPs (NF_LOADING: the
 // friends hide us, LoK's menu rule) and receives, so nobody drops after 10 s; the friends are hidden here meanwhile
@@ -350,6 +411,11 @@ static void tnet_present(void) {
     nb_frame(now, true);   // (s325 tcoopboss: paused: packets in + our STATE on, so nobody's boss times out)
     avatar_tick(now);
     net_party_tick(now);   // (s324 tcoop02: hidden with his Sora: g_av_local_ok false)
+#ifdef SORA_MELTY
+    tmn_act_tick(A.special == SP_ATTACK);   // (LoK note_act_tick: every mod frame; the jump's edge is the world update's only: a pause mid-jump is no new jump)
+    tnet_melty_pilot(false, NULL, NULL, now);   // (LoK pilot_frame(false): commands answered, nothing driven while paused)
+    net_note_frame(tnet_note_flags(true));   // (s341 tmeltynet: a paused tick is a frame too, LoK's FRAME note every mod frame)
+#endif
     tnet_stats_tick(now);
 }
 
@@ -364,6 +430,10 @@ static void tnet_unload(void) {
     net_party_off();
     avatar_off();
     net_set_on(false);   // (BYE + the port free for the new copy, LoK sora_mod_unload)
+#ifdef SORA_MELTY
+    net_melty_unload();   // (s341 tmeltynet, LoK sora_mod_unload s188 G9: out of the Melty room, its client ended; + LoK's ck_unload)
+    if (g_tmn_pushed && g_tmn_stick) g_tmn_stick(0, 0, 0), g_tmn_pushed = false;   // (s341 round 2: the autopilot's stick let go)
+#endif
     net_dns_unload();
 }
 #endif

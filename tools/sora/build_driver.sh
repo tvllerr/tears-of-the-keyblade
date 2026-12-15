@@ -55,10 +55,25 @@ if [ -n "$NET_D" ]; then
   if grep -q CP_DB_COOP_ROW "$BOTW/runtime/sora_camp_page.h" 2>/dev/null; then COOPDBG_D=; echo "== CO-OP driver: the Debug page's Co-op Tests rows";
   else echo "== (no s325 CP_DB_COOP_ROW hook in that tree: no Co-op Tests rows in this co-op driver)"; fi
 fi
-"$KIT/llvm/bin/clang.exe" -O2 -Wall -Wextra -shared -fuse-ld=lld -DSORA_TOTK $COOPDBG_D $CAMP_D $KB_D $AB_D $NET_D -DDRIVER_LABEL="\"$LABEL\"" \
+# (s341 tmeltynet, co-op plan stage 8) SORA_TOTK_MELTY=1 (with SORA_TOTK_NET=1) = the MELTY multiplayer driver: Legend of Kairi's Melty
+# Net connector (runtime/melty/: Melty's C++ client + its glue, NOT MIT, export-ignore'd) compiled with the kit's clang++ and linked
+# in, -DSORA_MELTY (LoK runtime/sora_net_sock.h: the real connector in place of its no-op stand-ins; the room is asked only when
+# Melty started the game, sora_totk_netcore.h). The C++ runtime is linked statically (LoK Makefile: the game ships none).
+# Unset / 0 (default) = the GitHub multiplayer driver exactly as before (no connector, no C++). LoK's own switch is NO_MELTY=1.
+MELTY_D=; MELTY_O=; MELTY_L=
+if [ "${SORA_TOTK_MELTY:-0}" = 1 ]; then
+  [ -n "$NET_D" ] || { echo "== SORA_TOTK_MELTY=1 needs SORA_TOTK_NET=1 (the Melty room is the co-op driver's)"; exit 1; }
+  [ -f "$BOTW/runtime/melty/sora_melty.cpp" ] || { echo "== $BOTW has no runtime/melty/ (the Melty connector): no Melty driver"; exit 1; }
+  echo "== MELTY driver (SORA_TOTK_MELTY=1): Melty Net connector from $BOTW/runtime/melty (not MIT: never in a public source)"
+  for u in sora_melty melty_net_impl; do
+    "$KIT/llvm/bin/clang++.exe" -std=c++17 -O2 -Wall -Wno-unused-function -c "$BOTW/runtime/melty/$u.cpp" -o "$TMPD/$u.o"
+  done
+  MELTY_D=-DSORA_MELTY; MELTY_O="$TMPD/sora_melty.o $TMPD/melty_net_impl.o"; MELTY_L="-static -lc++"
+fi
+"$KIT/llvm/bin/clang.exe" -O2 -Wall -Wextra -shared -fuse-ld=lld -DSORA_TOTK $COOPDBG_D $CAMP_D $KB_D $AB_D $NET_D $MELTY_D -DDRIVER_LABEL="\"$LABEL\"" \
   -DSORA_BOTW_COMMIT="\"$BOTW_C ($BOTW_B)\"" \
   -I "$DRV/sfx_shim" -I "$TMPD" -I "$BOTW/runtime" -I "$REPO/runtime" -I "$KIT/runtime/deps/include" \
   -o "$OUT/sora_mod.tmp.dll" "$DRV/sora_totk.c" "$DRV/sora_totk_sfx.c" "$REPO/build/v143/totk.dll.a" \
-  "$KIT/runtime/deps/lib/libSDL3.dll.a" $NET_L
+  "$KIT/runtime/deps/lib/libSDL3.dll.a" $MELTY_O $NET_L $MELTY_L
 mv -f "$OUT/sora_mod.tmp.dll" "$OUT/sora_mod.dll"
 echo "== $OUT/sora_mod.dll ($LABEL)"

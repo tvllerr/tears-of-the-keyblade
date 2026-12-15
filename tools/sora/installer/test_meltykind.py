@@ -296,6 +296,14 @@ def test_public_source(base):
     os.remove(untracked)
     fakes.write(os.path.join(dev, "tools", "sora", "melty", "scratch.txt"), "dev\n")
     assert mkzip.check_public_source(dev, pub)[1] == [], "tools/sora/melty is never exported"
+    # (s341 tmeltynet) Melty's connector (third_party/legend-of-kairi/runtime/melty, export-ignore'd): in the dev tree only, LoK's way
+    # (sw-a41 mkzip --track melty: Melty's code reaches only the Melty DLL, never the public source): untracked or committed, clean
+    conn = os.path.join(dev, "third_party", "legend-of-kairi", "runtime", "melty", "sora_melty.cpp")
+    fakes.write(conn, "// Melty's connector\n")
+    assert mkzip.check_public_source(dev, pub)[1] == [], "the connector (untracked) is never exported"
+    git(dev, "add", "third_party")
+    git(dev, "commit", "-q", "-m", "the Melty connector")
+    assert mkzip.check_public_source(dev, pub)[1] == [], "the connector (committed) is never exported"
     fakes.write(os.path.join(dev, "runtime", "r.h"), "#pragma once\n// changed\n")
     assert any("uncommitted" in b for b in mkzip.check_public_source(dev, pub)[1])
     git(dev, "commit", "-q", "-am", "dev change")
@@ -309,6 +317,20 @@ def test_public_source(base):
     git(pub, "push", "-q", "origin", "HEAD:refs/heads/main")
     git(pub, "fetch", "-q", "origin")
     assert mkzip.check_public_source(dev, pub) == (c2, [])
+    # (review341m F3) a hand-made public commit that holds Melty's connector (or tools/sora/melty): flagged, not "SOURCE OK"
+    for leak in ("third_party/legend-of-kairi/runtime/melty/sora_melty.cpp", "tools/sora/melty/recipe.json"):
+        put(pub, {leak: "// Melty's connector\n"})
+        git(pub, "add", "-A")
+        git(pub, "commit", "-q", "-m", "leak " + leak)
+        git(pub, "push", "-q", "origin", "HEAD:refs/heads/main")
+        git(pub, "fetch", "-q", "origin")
+        cl, bad = mkzip.check_public_source(dev, pub)
+        assert len(bad) == 1 and "dev-only file(s)" in bad[0] and leak in bad[0], bad
+        git(pub, "rm", "-q", leak)
+        git(pub, "commit", "-q", "-m", "unleak " + leak)
+        git(pub, "push", "-q", "origin", "HEAD:refs/heads/main")
+        git(pub, "fetch", "-q", "origin")
+        assert mkzip.check_public_source(dev, pub)[1] == [], "the leak removed: clean again"
     assert mkzip.check_public_source(dev, pub, head)[1], "--public-commit: an older public commit is compared as asked"
     assert "not a folder" in mkzip.check_public_source(dev, os.path.join(base, "nope"))[1][0]
     print("OK   exact source: pushed public commit, clean tree, same source files (export-ignore aside), packed bytes = blobs")
