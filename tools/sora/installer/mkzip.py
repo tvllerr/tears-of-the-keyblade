@@ -348,7 +348,8 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
             raise SystemExit("mkzip: %s missing in %s" % (n, libs))
     if not os.path.isfile(dll):
         raise SystemExit("mkzip: no DLL %s" % dll)
-    wrong = kind_mismatch(multi, dll, version)       # (s328 tmpzip) before anything is written
+    wrong = kind_mismatch(multi, dll, version, melty=melty)   # (s328 tmpzip) before anything is written; (s342) melty: the Melty
+    # multiplayer DLL carries Melty's connector (without melty= the check took it for the GitHub multiplayer download)
     if wrong:
         raise SystemExit("mkzip: nothing was packed:\n  " + "\n  ".join(wrong))
     text = None

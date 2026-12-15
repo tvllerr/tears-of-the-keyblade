@@ -25,6 +25,7 @@ import keyblade_setup as ks  # noqa: E402
 import kgame  # noqa: E402
 import kuninstall  # noqa: E402
 import mkzip  # noqa: E402
+import meltycheck  # noqa: E402  (s342: the connector strings for the fake Melty multiplayer DLL)
 import pkgkind  # noqa: E402
 import test_mkzip  # noqa: E402
 import test_twopkg as tp  # noqa: E402
@@ -163,6 +164,8 @@ def test_mkzip_melty(base):
     fakes.write(os.path.join(libs, "libtotkrt-v2.a"), b"!<arch>\nfake v2")
     sp_dll = fakes.write(os.path.join(base, "sp", "sora_mod.dll"), tp.SP_DLL)
     mp_dll = fakes.write(os.path.join(base, "mp", "sora_mod.dll"), tp.MP_DLL)
+    # (s342) the Melty multiplayer DLL = the UDP driver + Melty's connector strings (SORA_TOTK_MELTY=1)
+    mpm_dll = fakes.write(os.path.join(base, "mpm", "sora_mod.dll"), tp.MP_DLL + b"\0" + b"\0".join(meltycheck.BIN_MARKERS))
     seen = {}
 
     def src_ok(repo, public, rev):
@@ -176,9 +179,16 @@ def test_mkzip_melty(base):
     gh = mkzip.build_folder(os.path.join(base, "gh"), V, sp_dll, libs, commit="dev1", kh2kit=kh2kit, kh2src=kh2src)
     me = mkzip.build_folder(os.path.join(base, "me"), V, sp_dll, libs, kh2kit=kh2kit, kh2src=kh2src, melty=True, public="PUB",
                             source_check=src_ok, packed_check=packed_ok)
-    mem = mkzip.build_folder(os.path.join(base, "mem"), V, mp_dll, libs, kh2kit=kh2kit, kh2src=kh2src, multi=True, melty=True,
+    mem = mkzip.build_folder(os.path.join(base, "mem"), V, mpm_dll, libs, kh2kit=kh2kit, kh2src=kh2src, multi=True, melty=True,
                              public="PUB", source_check=src_ok, packed_check=packed_ok)
     assert seen["src"][1:] == ("PUB", "HEAD") and seen["packed"][0] == "PUB" and seen["packed"][2] > 100, seen
+    # (s342) the REAL Melty multiplayer DLL holds Melty's connector strings: build_folder must take it for --melty --multiplayer
+    # (mkzip.py:351 once called kind_mismatch without melty= and refused it) and refuse it for the GitHub multiplayer download
+    assert meltycheck.dll_markers(mpm_dll), "the fake Melty DLL has the connector markers"
+    refused(lambda: mkzip.build_folder(os.path.join(base, "mem_nc"), V, mp_dll, libs, kh2kit=kh2kit, kh2src=kh2src, multi=True,
+                                       melty=True, public="PUB", source_check=src_ok, packed_check=packed_ok), "has no Melty connector")
+    refused(lambda: mkzip.build_folder(os.path.join(base, "gh_mpm"), V, mpm_dll, libs, commit="dev1", kh2kit=kh2kit, kh2src=kh2src,
+                                       multi=True), "has Melty's connector")
     skip = {"tools/installer/" + n for n in pkgkind.MELTY_SKIP}
     assert skip <= set(gh["files"]), "the GitHub build keeps its self-updater"
     assert "melty" not in gh and gh["commit"] == "dev1" and sorted(gh) == ["channel", "commit", "files", "game_version", "name", "release",
