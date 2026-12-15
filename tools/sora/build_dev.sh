@@ -14,7 +14,7 @@
 # a rebuild compiles only what changed. The version line reads VERSION (0.5.2-rc1); a release folder adds +<git hash>.
 #
 # Compile cache (s319): the build step puts ccache (MSYS2 UCRT64) in front of clang through build_game.py's own launcher
-# hook (env SCCACHE, tools/build_game.py cc_line), with one cache shared by every checkout and worktree in
+# hook (env SCCACHE + its dev switch --compiler-cache, tools/build_game.py cc_line), one cache shared by every checkout + worktree in
 # D:/SoraTotK-cache (20 GB cap, hash_dir off: see its ccache.conf). A fresh worktree at a commit some checkout already
 # built compiles from the cache. SORA_CCACHE=0 = off (plain clang, exactly the old command). Switching it on or off in a
 # build folder changes the compile command, so Ninja recompiles everything once (from the cache when switching on).
@@ -82,7 +82,7 @@ for s in $steps; do
     before=$(stat -c %Y "$REPO/build/$VER/totk.exe" 2>/dev/null || echo 0)
     use_ccache
     (cd "$REPO" && nice -n 10 "$PY" tools/build_game.py --version $VER --gen "generated/$VER" --out "build/$VER" \
-      --toolchain "$KIT/llvm" --cpu v3 --deps "$KIT/runtime/deps" --runtime runtime \
+      --toolchain "$KIT/llvm" --cpu v3 --deps "$KIT/runtime/deps" --runtime runtime ${SCCACHE:+--compiler-cache} \
       --pgo "$KIT/data/pgo-$VER.profdata" --ninja "$KIT/bin/ninja.exe" \
       --exefs "$INSTALL/exefs" --romfs "$INSTALL/romfs" --profile "$GAME/profile" > "build_$VER.log" 2>&1) \
       || { tail -20 "$REPO/build_$VER.log"; exit 1; }

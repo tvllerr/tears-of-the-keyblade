@@ -28,6 +28,8 @@ SAVES = ("profile", "totk.ini")
 
 
 def targets(root, delete_saves=False):
+    # (review336m F4) the FULL list, also for a Melty-kind install: an Update .bat left from an earlier GitHub install (one
+    # kgame.remove_stale_updater could not delete) goes too; a name that is not there is skipped below
     names = [n for n in kbuild.MADE if n != brand.UNINSTALLER]   # the running .bat stays (cmd reads it while it runs)
     try:
         names += [n for n in os.listdir(root) if n.startswith(totkfind.GAME_DIRS_PREFIX) and os.path.isdir(os.path.join(root, n))]

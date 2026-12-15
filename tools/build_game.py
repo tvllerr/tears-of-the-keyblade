@@ -134,6 +134,10 @@ PGO_INPUT = None   # the .profdata of --pgo FILE: every compile depends on it, s
 # generated C and the build folder (the install folder with build-kit/ and build-cache/work/) can move without a full
 # recompile.
 PORTABLE = False
+# --compiler-cache (dev builds only, tools/sora/build_dev.sh): put the program named by the SCCACHE environment variable in
+# front of clang (cc_line). Without the switch an SCCACHE in the environment is ignored, so a build on a player's PC (the
+# Tears installer's compile step) never runs a compiler wrapper that the environment picked (Melty review, s336 melty).
+COMPILER_CACHE = False
 
 
 def set_pgo(pgo, out):
@@ -464,8 +468,9 @@ def port_version():
 
 def cc_line():
     """The cc binding of build.ninja. A compiler cache (sccache) may front clang: every lift rewrites the generated
-    chunks with the same contents, so the cached objects save the compile step on the next build."""
-    cache = f'{cmd_arg(os.environ["SCCACHE"])} ' if os.environ.get('SCCACHE') else ''
+    chunks with the same contents, so the cached objects save the compile step on the next build. Only with
+    --compiler-cache (COMPILER_CACHE, a dev switch): otherwise SCCACHE is ignored."""
+    cache = f'{cmd_arg(os.environ["SCCACHE"])} ' if COMPILER_CACHE and os.environ.get('SCCACHE') else ''
     return f'cc = {cache}{tool_arg(CLANG)}'
 
 
@@ -1114,11 +1119,17 @@ def main():
                     help='compile the generated code at -O2 without a profile (the --pgo level), for A/B builds')
     ap.add_argument('--expected', type=Path,
                     help='expected hashes (default tools/data/expected-<display version>.json)')
+    ap.add_argument('--compiler-cache', action='store_true',
+                    help='dev builds: put the program in the SCCACHE environment variable (sccache, ccache) in front of '
+                         'clang; without this switch SCCACHE is ignored')
     ap.add_argument('--portable', action='store_true',
                     help='paths in build.ninja relative to the tools\' folder, also through .. (an install folder that '
                          'moves with its build kit and build folder)')
     args = ap.parse_args()
     set_cpu(args.cpu)
+    if args.compiler_cache:
+        global COMPILER_CACHE
+        COMPILER_CACHE = True
     if args.portable:
         global PORTABLE
         PORTABLE = True
@@ -1147,7 +1158,9 @@ def main():
         if args.version not in DISPLAY_VERSIONS:
             sys.exit(f'no expected hashes known for {args.version}; pass --expected')
         expected = ROOT / 'tools' / 'data' / f'expected-v{DISPLAY_VERSIONS[args.version]}.json'
-    hashes = json.loads(Path(expected).read_text())['exefs_sha256']
+    expected_json = json.loads(Path(expected).read_text())
+    hashes = expected_json['exefs_sha256']
+    romfs_pin = expected_json.get('romfs')   # {size, sha256}: romfs_index.write compares the parsed index.json with it
     global CLANG, AR, WINDRES, NINJA, TOOLCHAIN_BIN, DEPS
     if args.ninja:
         NINJA = args.ninja.resolve()
@@ -1210,7 +1223,7 @@ def main():
         sys.exit(f'{expected}: no exefs_sha256 for {missing}')
     write_if_changed(out / 'modules.c', module_glue(layout, linked, hashes, paths, args.version, plugins))
     if has_romfs:
-        count, size, dt = romfs_index.write(paths['romfs'], out)
+        count, size, dt = romfs_index.write(paths['romfs'], out, romfs_pin)
         print(f'romfs index: {count} files, {mib(size)}, {dt:.1f} s')
     else:
         romfs_index.write_placeholder(out)

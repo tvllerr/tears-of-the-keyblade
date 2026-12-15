@@ -85,7 +85,7 @@ multiplayer, relay, join code or Melty code in it.
   KINGDOM HEARTS folders. Tests prove the TotK and KH2 fake folders are unchanged, compared by sha256 of every file.
 - **Record:** `keyblade-install.json` stores the step keys, the TotK path, the KH2 path and the CPU level. Choices are kept in
   `.installer-ui/choices.json`, so nothing goes in `%LOCALAPPDATA%`.
-- **Update** (`Update Tears of the Keyblade.bat`):
+- **Update** (`Update Tears of the Keyblade.bat`, the GitHub downloads only: the Melty build has none, see below):
   - It runs `selfupdate.py` on TotK's Python, then downloads, checks the signature and extracts the new release.
   - It starts the new installer with `--update <this folder>`. The new release's files are copied into the old folder, then
     the steps run there.
@@ -106,6 +106,34 @@ multiplayer, relay, join code or Melty code in it.
   magic (SKRG, SKFX, SKHD ...), any `*.bin` / bake name, any KINGDOM HEARTS file kind (`.mdlx`, `.a.us`, `.scd`, `.bar` ...),
   pictures or sounds outside our own Keyblade / logo folders, or a `work` / `extracted` / `sora-data` folder stops the build.
 
+## The Melty build (s336, Melty's review of the held uploads)
+Melty reviews every release it hands to players, so the version on Melty must not update itself from GitHub. `mkzip.py
+--melty` makes that build of either download (`pkgkind.is_melty`, manifest.json `"melty": true`, the zip
+`Tears-of-the-Keyblade-<v>[-multiplayer]-melty.zip`; no key = a GitHub download, which stays exactly as it was):
+- no `selfupdate.py` / `sigcheck.py` in it (`pkgkind.MELTY_SKIP`), and its install writes no `Update Tears of the Keyblade.bat`
+  (`kgame.write_launchers`). An update of an older GitHub install with the Melty build replaces `tools/installer` whole (the
+  old `selfupdate.py` goes) and removes the old Update .bat (`kgame.remove_stale_updater`; `kbuild.current_finish` re-runs the
+  finish step while one is left). `kbuild.made_files`, the done screen (state `"updater": ""`) and the README (`@UPDATES@` =
+  "Updates come through Melty."; a README that names the Update .bat is refused) name none.
+- Exact source (Melty checks `sora_mod.dll` and the `libtotkrt` libraries against the manifest's `"commit"` on GitHub): the
+  public repo is an EXPORT of a dev commit (`git archive <dev commit>` + the public README and pictures,
+  `tools/sora/melty` export-ignored), so a dev hash is never on GitHub. For the Melty build the manifest's commit is the
+  PUBLIC commit, checked by mkzip (`check_public_source`, `packed_problems`): it is on a pushed branch of the public clone, this
+  tree has no uncommitted / untracked file under `SOURCE_PATHS`, its HEAD's files there have the public commit's blobs, and
+  every packed file from `SOURCE_PATHS` is that blob (built outputs, also in the tree's ignored `game/` / `build/`, are not
+  compared). Order of work (one dev-PC script runs it: `D:/SoraBotW/tools/main/melty_release_tears.sh`, `plan` = dry run; it
+  stops before the push and prints the commands for the user's word):
+  1. commit the release on the dev branch; export it into the public clone and commit there (as the GitHub release does);
+  2. push the public commit (the user's word) and `git -C <public clone> fetch`;
+  3. build `sora_mod.dll` (`tools/sora/build_driver.sh`, `SORA_TOTK_NET=1` for the multiplayer one) and both runtime libraries
+     (`build_game.py --make-runtime-lib`, see mkzip.py's header) from the dev tree at that same clean HEAD;
+  4. `mkzip.py --melty --public-repo <public clone> [--public-commit <tag>] --out ... --zip <...-melty.zip>` (no `--commit`);
+  5. `tools/sora/melty/mkpkg.py --tears-zip <...-melty.zip>` (it refuses a zip without `"melty": true`).
+- The first-launch build compares the parsed `index.json` with the pinned RomFS (`tools/romfs_index.write` + the Melty
+  bridge's `check_copy`), the installer's tools run without an inherited compiler wrapper (`kbuild.BUILD_ENV_DROP`), and
+  sorabuild's dev tools `cmpone.sh`, `cmpall.sh`, `fetch_vgmstream.py` are left out of every player zip at packing time
+  (`mkzip.KH2BAKE_PLAYER_SKIP`; the tree keeps Legend of Kairi's copy byte for byte).
+
 ## Dropped (compared to Legend of Kairi)
 - Multiplayer: the two packages, `multi`/`pkgkind`, join codes, the relay and anything Melty.
 - The .NET WebView2 window host. There is no .NET runtime in the kit, so the window is Edge `--app` only.
@@ -115,7 +143,8 @@ multiplayer, relay, join code or Melty code in it.
 - The BotW parts of the bake (BotW footsteps in sfx.bin, the BotW level / logo / horse steps): Tears has no BotW romfs.
 
 ## Signing key (the user makes it later)
-`selfupdate.PUBKEYS` is **empty**, so every update is refused as "not signed" until a key exists. To make the key:
+`selfupdate.PUBKEYS` holds the release key (since the 0.1.x releases; an empty list would refuse every update as "not
+signed"). How the key was made:
 
 ```
 python tools/sora/installer/signrel.py keygen D:/SoraTotK-keys/keyblade_update_ed25519.key

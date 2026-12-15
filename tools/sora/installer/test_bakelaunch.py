@@ -198,8 +198,10 @@ def py_imports(path):
 
 def search_dirs(tk):
     """the folders kh2bake.py's run has on sys.path: tools/kh2bake (kh2bake: HERE), sorabuild (SBDIR), sorabuild/hud/text
-    (kb_bake / abil_bake: the KH2 text reader)"""
-    return [tk, os.path.join(tk, "sorabuild"), os.path.join(tk, "sorabuild", "hud", "text")]
+    (kb_bake / abil_bake: the KH2 text reader); (s336 melty) sorabuild/sounds + sorabuild/fx: kh2bake.vgm_problem imports
+    sounds/build_sounds.py (its VGM_KNOWN pins) with sounds/ on the path, and build_sounds puts fx/ there itself (mkextra)"""
+    return [tk, os.path.join(tk, "sorabuild"), os.path.join(tk, "sorabuild", "hud", "text"), os.path.join(tk, "sorabuild", "sounds"),
+            os.path.join(tk, "sorabuild", "fx")]
 
 
 def find_mod(dirs, name):

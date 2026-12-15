@@ -209,6 +209,20 @@ def test_v2_and_failures(base):
         raise AssertionError("must fail")
     except kbuild.InstallError as e:
         assert "Building totk.exe failed" in str(e) and "compile.log" in str(e)
+    # (review339m L2) the RomFS pin's reason line reaches the player's error, not only the log
+    class PinRunner(fakes.FakeRunner):
+        def __call__(self, ctx, step, script, args, parse=None, python=None):
+            if step == "compile":
+                if parse:
+                    parse("romfs_index: X/index.json is not the RomFS this build is for: romfs_size is 1, the pinned RomFS has 2 bytes")
+                return 1
+            return super().__call__(ctx, step, script, args, parse, python)
+    root2b = fakes.make_release(base, name="R3b")
+    try:
+        kbuild.run_all(ctx_for(root2b, totk, kairi, PinRunner()))
+        raise AssertionError("must fail")
+    except kbuild.InstallError as e:
+        assert "romfs_index: " in str(e) and "is not the RomFS this build is for" in str(e) and "compile.log" in str(e), str(e)
     rec = kbuild.read_record(root2)
     assert "lift" in rec["steps"] and "compile" not in rec["steps"] and not rec.get("done")
     # (s321 zipfix) a run that failed leaves no BUILD_ID (an old one is cleared when the run starts): the launcher refuses

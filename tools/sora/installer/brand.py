@@ -52,7 +52,10 @@ SIG_PREFIX = "tears-of-the-keyblade-update-v1"   # signed text's first line: a L
 # (s328 tmpzip, LoK pkgkind.py) the two downloads of one release: the single-player zip keeps the old name; the multiplayer one
 # adds -multiplayer (pkgkind.py has the rest of the rules)
 MP_SUFFIX = "-multiplayer"
+# (s336 melty, Melty review) the Melty download (pkgkind.is_melty: no self-updater) adds -melty, so it is never mistaken for the
+# GitHub zip of the same version (and the GitHub updater, which asks for the exact name, never takes it)
+MELTY_SUFFIX = "-melty"
 
 
-def asset_name(version, multi=False):
-    return "Tears-of-the-Keyblade-%s%s.zip" % (version, MP_SUFFIX if multi else "")
+def asset_name(version, multi=False, melty=False):
+    return "Tears-of-the-Keyblade-%s%s%s.zip" % (version, MP_SUFFIX if multi else "", MELTY_SUFFIX if melty else "")

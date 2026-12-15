@@ -1,6 +1,6 @@
 TEARS OF THE KEYBLADE @VERSION@
 Sora (KINGDOM HEARTS II) in The Legend of Zelda: Tears of the Kingdom, on TotK Recomp. Single player only.
-This is an early alpha: thank you for trying it! Updates: run "Update Tears of the Keyblade.bat".
+This is an early alpha: thank you for trying it! @UPDATES@
 
 
 WHAT YOU NEED INSTALLED FIRST

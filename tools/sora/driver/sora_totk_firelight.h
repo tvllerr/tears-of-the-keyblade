@@ -92,6 +92,22 @@ static float fl_d2(const float a[3], const float b[3]) {
     float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
     return dx * dx + dy * dy + dz * dz;
 }
+// (s339 tfirere, the s339 tfire fi_pos rule) a fire object's place from its model's world matrix m (sora_totk_actor_mtx,
+// column 3). Some static placed fire objects keep an all-zero model matrix (s339 tfire lab t2: SkyObj_LargeTorch_B_01 read
+// 0 0 0 while its chemical read state 0): then own = the actor's own place (actor +0x2b4, TOTK_HOOKS_MAP "Actor base fields",
+// VERIFIED live), NULL = no fallback. false = no place (a zero / non-finite / absurd own place).
+static bool fl_place(const float m[12], const float *own, float pos[3]) {
+    if (m[3] != 0.f || m[7] != 0.f || m[11] != 0.f) {
+        pos[0] = m[3], pos[1] = m[7], pos[2] = m[11];
+        return true;
+    }
+    if (!own) return false;
+    for (int i = 0; i < 3; i++)
+        if (!(own[i] == own[i]) || own[i] > 1e7f || own[i] < -1e7f) return false;
+    if (own[0] == 0.f && own[1] == 0.f && own[2] == 0.f) return false;
+    pos[0] = own[0], pos[1] = own[1], pos[2] = own[2];
+    return true;
+}
 // LoK firelight_tick's pick: the nearest (all in the list burn) strictly within FL_SCAN; -1 none
 static int fl_nearest(const FlFire *f, int n, const float lp[3]) {
     float bd = FL_SCAN * FL_SCAN;
@@ -146,11 +162,25 @@ static void fl_block(const FlFade *s, double now, int k_pct, int reach10, float 
     out[4] = FL_RGB[0], out[5] = FL_RGB[1], out[6] = FL_RGB[2], out[7] = k;
 }
 
+// (review339n F1: above the host guard so firelight_test checks it)
+typedef int (*FlMtxFn)(uint64_t, uint32_t, float[12]);                                // exe sora_totk_actor_mtx
+typedef int (*FlReadFn)(uint64_t, void *, uint32_t);                                  // exe sora_totk_mem_read
+// (s339 tfirere) a fire object's place: fl_place on its model matrix, else its own place actor +0x2b4 through the exe's
+// sora_totk_mem_read (read only after _actor_mtx said the actor is alive). (t337-fire's fireignite.h fi_pos uses it too.)
+static bool fl_pos(FlMtxFn mtx, FlReadFn rd, uint64_t a, uint32_t id, float pos[3]) {
+    float m[12], own[3];
+    if (!mtx || !mtx(a, id, m)) return false;
+    if (m[3] != 0.f || m[7] != 0.f || m[11] != 0.f) return fl_place(m, NULL, pos);
+    // (review339n F1) the own place only for an actor in the world or paused (BaseProc state +0x24 = 4..6), never one
+    // still being built (0..3): its chemical may not be set up yet, and the next step calls into it
+    uint32_t st = 0;
+    if (!rd || !rd(a + 0x24, &st, sizeof st) || st < 4 || st > 6) return false;
+    return rd(a + 0x2b4, own, sizeof own) && fl_place(m, own, pos);
+}
 #ifndef FIRELIGHT_HOST
 // ---- the game side
 typedef int (*FlFindsFn)(const char *, uint64_t *, uint32_t *, char (*)[48], int);   // exe sora_totk_find_actors
 typedef int (*FlChemFn)(uint64_t, uint32_t, int);                                     // exe sora_totk_chem_state
-typedef int (*FlMtxFn)(uint64_t, uint32_t, float[12]);                                // exe sora_totk_actor_mtx
 typedef int (*FlGearFn)(int, uint64_t *, uint32_t *, char *, int);                    // exe sora_totk_link_gear
 typedef void (*FlSendFn)(const float *, int);                                         // exe sora_draw_point_light / _flame_front
 #define FL_CAND 128   // candidates read per name part a scan
@@ -159,6 +189,7 @@ static struct {
     FlFindsFn finds;
     FlChemFn chem;
     FlMtxFn mtx;
+    FlReadFn rd;              // (s339 tfirere) the place fallback of fl_pos; NULL (an older exe) = no fallback, as before
     FlGearFn gear;
     FlSendFn pl, ff;
     FlFire fire[FL_MAX];
@@ -200,6 +231,7 @@ static void fire_init(void) {
     FL.finds = (FlFindsFn)(void *)GetProcAddress(exe, "sora_totk_find_actors");
     FL.chem = (FlChemFn)(void *)GetProcAddress(exe, "sora_totk_chem_state");
     FL.mtx = (FlMtxFn)(void *)GetProcAddress(exe, "sora_totk_actor_mtx");
+    FL.rd = (FlReadFn)(void *)GetProcAddress(exe, "sora_totk_mem_read");
     FL.gear = (FlGearFn)(void *)GetProcAddress(exe, "sora_totk_link_gear");
     FL.pl = (FlSendFn)(void *)GetProcAddress(exe, "sora_draw_point_light");
     FL.ff = (FlSendFn)(void *)GetProcAddress(exe, "sora_draw_flame_front");
@@ -228,9 +260,8 @@ static void fire_scan(double t, const float lp[3]) {
                 if (!fl_name_ok(nm[i])) continue;
                 bool dup = false;
                 for (int j = 0; j < n && !dup; j++) dup = FL.fire[j].actor == a[i];
-                float m[12];
-                if (dup || !FL.mtx(a[i], id[i], m)) continue;
-                float pos[3] = {m[3], m[7], m[11]};
+                float pos[3];
+                if (dup || !fl_pos(FL.mtx, FL.rd, a[i], id[i], pos)) continue;
                 if (fl_d2(pos, lp) > FIRE_DIST * FIRE_DIST) continue;
                 cand++;
                 int st = FL.chem(a[i], id[i], 1);

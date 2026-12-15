@@ -4,7 +4,9 @@ Adapted from MacNativeGames games/totk/scripts/prepare_romfs_backend.py @ b75be8
 MacNativeGames contributors).
 
 Input: <romfs>/index.json ({status, romfs_size, romfs_sha256, files: [{path, offset, size}]}) as tools/extract.py
-writes it, and <romfs>/romfs.bin, whose size must match. Output, both in the build directory (never in the repo):
+writes it, and <romfs>/romfs.bin, whose size must match. With a pin (build_game.py passes the "romfs" entry of
+tools/data/expected-<display version>.json; --expected here) the parsed romfs_sha256 and romfs_size must be the pinned
+ones, else nothing is written. Output, both in the build directory (never in the repo):
 
     romfs-index.bin   TOTKRFS1 layout: header <8sQQ (magic, count, strings offset), count 24-byte rows <QQII (offset,
                       size, name offset, name length including the NUL), then the NUL-terminated names; rows sorted by
@@ -61,12 +63,32 @@ def write_if_changed(path, data):
     path.write_bytes(data)
 
 
-def write(romfs, out):
-    """Write romfs-index.bin and romfs_config.h into out. Returns (file count, index bytes, seconds)."""
+def pin_problem(manifest, pin):
+    """index.json's parsed romfs_sha256 and romfs_size against the pinned RomFS of the game version (the "romfs" entry
+    {size, sha256} of tools/data/expected-<display version>.json). Returns None when they match, else what differs."""
+    got = str(manifest.get('romfs_sha256') or '').lower()
+    want = str(pin.get('sha256') or '').lower()
+    if not want:
+        return 'the pinned RomFS has no sha256'
+    if got != want:
+        return f'romfs_sha256 is {got or "missing"}, the pinned RomFS is {want}'
+    if 'size' in pin and manifest.get('romfs_size') != pin['size']:
+        return f'romfs_size is {manifest.get("romfs_size")}, the pinned RomFS has {pin["size"]} bytes'
+    return None
+
+
+def write(romfs, out, pin=None):
+    """Write romfs-index.bin and romfs_config.h into out. Returns (file count, index bytes, seconds). pin = the "romfs"
+    entry of the version's expected-<display version>.json: the parsed index.json must name that image (pin_problem), else
+    nothing is written and the build stops."""
     t0 = time.monotonic()
     manifest = json.loads((romfs / 'index.json').read_text(encoding='utf-8'))
     if manifest.get('status') != 'pass':
         sys.exit(f'romfs_index: {romfs / "index.json"} does not record a verified extraction')
+    if pin is not None:
+        problem = pin_problem(manifest, pin)
+        if problem:
+            sys.exit(f'romfs_index: {romfs / "index.json"} is not the RomFS this build is for: {problem}')
     image = romfs / 'romfs.bin'
     if not image.is_file() or image.stat().st_size != manifest['romfs_size']:
         sys.exit(f'romfs_index: {image} is missing or its size differs from index.json')
@@ -101,8 +123,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--romfs', type=Path, required=True, help='directory with romfs.bin and index.json')
     ap.add_argument('--out', type=Path, required=True, help='build directory')
+    ap.add_argument('--expected', type=Path,
+                    help='tools/data/expected-<display version>.json: index.json must name its pinned "romfs" image')
     args = ap.parse_args()
-    count, size, dt = write(args.romfs.resolve(), args.out.resolve())
+    pin = json.loads(args.expected.read_text(encoding='utf-8'))['romfs'] if args.expected else None
+    count, size, dt = write(args.romfs.resolve(), args.out.resolve(), pin)
     print(f'romfs index: {count} files, {size:,} bytes, {dt:.1f} s')
 
 

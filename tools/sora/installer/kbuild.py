@@ -258,6 +258,19 @@ class Ctx:
             raise Cancelled()
 
 
+# (s336 melty, Melty review: "an inherited SCCACHE must not choose the compiler wrapper in the managed build") settings the player's
+# environment may hold that would put another program in front of clang or change what clang runs: SCCACHE (build_game.py's
+# compiler-cache hook; it also needs build_game's dev switch --compiler-cache now), CCC_OVERRIDE_OPTIONS (clang rewrites its own
+# command line from it) and COMPILER_PATH (where clang looks for the programs it starts: the linker, the assembler). None of them is
+# passed to a tool the install runs. Nothing else is taken out.
+BUILD_ENV_DROP = ("SCCACHE", "CCC_OVERRIDE_OPTIONS", "COMPILER_PATH")
+
+
+def tool_env(env):
+    """env without BUILD_ENV_DROP (names compared without case, as Windows does)"""
+    return {k: v for k, v in env.items() if k.upper() not in BUILD_ENV_DROP}
+
+
 def run_tool(ctx, step, script, args, parse=None, python=None):
     """script with the TotK install's build-kit python (it has the lifter's packages), output to build-cache/logs/<step>.log and
     line by line to parse; below-normal priority (the player can keep using the PC). -> exit code
@@ -287,6 +300,7 @@ def run_tool(ctx, step, script, args, parse=None, python=None):
     else:
         cmd = [ctx.totk["python"], "-c", RUN_SCRIPT, script] + [str(a) for a in args]
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    env = tool_env(env)          # (s336 melty) no inherited compiler wrapper
     with open(logp, "w", encoding="utf-8", newline="\n") as out:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, text=True,
                              encoding="utf-8", errors="replace", bufsize=1, creationflags=flags, **kw)
@@ -744,8 +758,11 @@ def compile_args(ctx):
 
 def step_compile(ctx):
     phase = ["compile"]
+    why = [""]
 
     def parse(line):
+        if line.startswith("romfs_index:") and not why[0]:
+            why[0] = line.strip()         # (review339m L2) the RomFS pin's reason reaches the player, not only the log
         m = NINJA_LINE.match(line)
         if m:
             ctx.progress("compile", 0.97 * int(m.group(1)) / max(int(m.group(2)), 1), "%s of %s" % (m.group(1), m.group(2)))
@@ -756,8 +773,8 @@ def step_compile(ctx):
     code = ctx.runner(ctx, "compile", os.path.join(ctx.kit, "tools", "build_game.py"), compile_args(ctx), parse)
     exe = os.path.join(build, "totk.exe")
     if code or not os.path.isfile(exe):
-        raise InstallError("Building totk.exe failed (exit code %d). The log is in %s." % (
-            code, os.path.join(ctx.root, brand.BUILD_CACHE, "logs", "compile.log")))
+        raise InstallError("Building totk.exe failed (exit code %d).%s The log is in %s." % (
+            code, (" " + why[0].rstrip(".") + ".") if why[0] else "", os.path.join(ctx.root, brand.BUILD_CACHE, "logs", "compile.log")))
     for n in ("totk.exe", "romfs-index.bin"):
         src, dst = os.path.join(build, n), ctx.guard.path(n)
         if not os.path.isfile(src):
@@ -1051,13 +1068,17 @@ def step_finish(ctx):
 
 def key_finish(ctx):
     # (s328 tmpzip) the version + kind: the Multiplayer launcher carries the release id, and another download over this folder rewrites it
-    return fingerprint("finish-2", ctx.totk["path"], ctx.totk["python"], kgame.LAUNCHER_REV, ctx.manifest.get("version"),
-                       pkgkind.is_multi(ctx.manifest))
+    parts = ("finish-2", ctx.totk["path"], ctx.totk["python"], kgame.LAUNCHER_REV, ctx.manifest.get("version"),
+             pkgkind.is_multi(ctx.manifest))
+    if pkgkind.is_melty(ctx.manifest):      # (s336 melty) the Melty build's launchers differ (no Update .bat); GitHub keys stay as they were
+        parts += ("melty",)
+    return fingerprint(*parts)
 
 
 def current_finish(ctx, r):
     return os.path.isfile(os.path.join(ctx.root, brand.LAUNCHER)) and \
-        (os.path.isfile(os.path.join(ctx.root, brand.MULTI_LAUNCHER)) == pkgkind.is_multi(ctx.manifest))
+        (os.path.isfile(os.path.join(ctx.root, brand.MULTI_LAUNCHER)) == pkgkind.is_multi(ctx.manifest)) and \
+        not (pkgkind.is_melty(ctx.manifest) and os.path.lexists(os.path.join(ctx.root, brand.UPDATER)))
 
 
 STEPS = {"check": (step_check, None, None), "sora": (step_sora, key_sora, current_sora),
@@ -1076,6 +1097,11 @@ heartless.register(PHASES, WEIGHT, STEPS)   # (s324 hltears) the KH2 Heartless b
 # what the install made in root (uninstall removes these; profile/ = saves only on request)
 MADE = ["totk.exe", "romfs-index.bin", "sora_mod.dll", brand.SORA_DATA, brand.BUILD_CACHE, brand.LAUNCHER, brand.UPDATER,
         brand.UNINSTALLER, brand.BUGREPORT, brand.BUGREPORT_PS1, brand.SHORTCUT, brand.MULTI_LAUNCHER, brand.MULTI_SHORTCUT, brand.RECORD, "logs"] + list(totkfind.GAME_FILES) + list(totkfind.GAME_DIRS)
+
+
+def made_files(manifest):
+    """(s336 melty) MADE for this download: the Melty build (pkgkind.is_melty) makes no Update .bat, so its list has none"""
+    return [n for n in MADE if not (n == brand.UPDATER and pkgkind.is_melty(manifest))]
 
 
 def run_all(ctx, only=None):

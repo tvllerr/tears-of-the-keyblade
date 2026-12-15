@@ -96,6 +96,17 @@
     $("b-back").hidden = running || done;
     $("b-folder").hidden = !done;
     $("b-shortcut").hidden = !done;
+    // (s336 melty) " <b>Update ....bat</b> looks for a newer release." from the state: none for the Melty build (no self-updater)
+    const un = $("upd-note");
+    if (un.dataset.upd !== (S.updater || "")) {
+      un.dataset.upd = S.updater || "";
+      un.replaceChildren();
+      if (S.updater) {
+        const b = document.createElement("b");
+        b.textContent = S.updater;
+        un.append(" ", b, " looks for a newer release.");
+      }
+    }
     $("b-playmp").hidden = $("b-shortcutmp").hidden = !(done && S.multiplayer);
     $("b-invite").hidden = !(done && S.multiplayer);      // (s328 tinvite) the multiplayer download only
     $("sect-mp").hidden = $("r-mp").hidden = !S.multiplayer;

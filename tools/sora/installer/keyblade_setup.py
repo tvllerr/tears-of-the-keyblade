@@ -14,7 +14,8 @@ Kairi's installer (its server, guards, lock and folder picker are reused here wi
   kh2bake), lift + compile our totk.exe with the player's build kit, copy the game's side files, write the launchers. Update =
   this release's files into the older folder first, then the same.
 - --sora <folder> (dev shortcut only, never needed): copy Sora's files from a folder that has them instead of baking.
-- Single player only. No network code at all except the update check of selfupdate.py (Update Tears of the Keyblade.bat).
+- Single player only. No network code at all except the update check of selfupdate.py (Update Tears of the Keyblade.bat, the
+  GitHub downloads only: the Melty build has no self-updater, pkgkind.is_melty).
 """
 import argparse
 import collections
@@ -40,6 +41,7 @@ import kbuild  # noqa: E402
 import kgame  # noqa: E402
 import kh2find  # noqa: E402
 import kuninstall  # noqa: E402
+import pkgkind  # noqa: E402  (s336 melty: the Melty build has no Update .bat)
 import totkfind  # noqa: E402
 
 UI = os.path.join(HERE, "ui")
@@ -231,6 +233,7 @@ class State:
                                                           for k, l in kbuild.PHASES],
                     "frac": round(frac, 4), "now": self.now, "elapsed": round(el), "error": self.error, "seq": self.seq,
                     "lines": lines, "installed": self.installed, "multiplayer": self.multiplayer,
+                    "updater": pkgkind.updater(self.manifest),     # (s336 melty) "" = the Melty build: the done screen names no Update .bat
                     "friends": friends.friends_summary(self),
                     "free_gb": round(totkfind.free_gb(self.target), 1), "need_gb": self.need_gb}
 
@@ -280,31 +283,34 @@ class State:
                              cancel=self.cancel_ev, runner=self._runner, sora=self.sora_dev)
             ctx.friends = dict(self.friends, now=self.friends_now)     # (s328 tinvite) kbuild's launcher step: kgame.write_launchers(friends=)
             kbuild.run_all(ctx)
-            with self.lock:
-                self.status, self.installed = "done", True
-                self.now = "%s is ready" % brand.NAME
+            self._finish(status="done", installed=True, now="%s is ready" % brand.NAME)
             friends.flush_friends(self)         # (review328g L7) a Save sent during the run: the launcher gets it too
             self.add_log("[installer] done")
         except kbuild.Cancelled:
-            with self.lock:
-                self.status, self.now = "cancelled", "Stopped. Press Install to carry on where it stopped."
+            self._finish(status="cancelled", now="Stopped. Press Install to carry on where it stopped.")
             self.add_log("[installer] stopped")
             friends.flush_friends(self)
         except (kbuild.InstallError, OSError, RuntimeError) as e:
-            with self.lock:
-                self.status, self.error = "failed", str(e)
+            self._finish(status="failed", error=str(e))
             self.add_log("[installer] FAILED: %s" % e)
             friends.flush_friends(self)
         except Exception as e:  # noqa: BLE001 - shown to the player, never a silent end
             import traceback
             self.add_log(traceback.format_exc())
-            with self.lock:
-                self.status, self.error = "failed", "Something unexpected went wrong: %s" % e
-        finally:
+            self._finish(status="failed", error="Something unexpected went wrong: %s" % e)
+
+    def _finish(self, **fields):
+        """(s339 tflaky) the end of a run: need_gb + t1 + the end status are published in ONE step. Before, status went to
+        "done" first and the finally block refreshed need_gb / t1 afterwards, so a page poll in between saw "done" with the
+        old space number (17.5 GB) and elapsed 0"""
+        try:                            # the disk walk happens before the lock, never while the status says done
             need = self.need_now()
-            with self.lock:
-                self.t1 = time.time()
-                self.need_gb = need
+        except Exception:               # noqa: BLE001 (main s339) never leave the page on "running": the end status comes first
+            need = kbuild.NEED_GB
+        with self.lock:
+            self.need_gb, self.t1 = need, time.time()
+            for k, v in fields.items():
+                setattr(self, k, v)
 
     def cancel(self):
         self.cancel_ev.set()
@@ -627,8 +633,8 @@ def main(argv=None):
                                   "through Steam / the Epic launcher)")
     ap.add_argument("--sora", help="DEV SHORTCUT, never needed: a folder that has Sora's files (sora_model.bin ...): copied "
                                    "instead of baked from KINGDOM HEARTS")
-    ap.add_argument("--update", help="the older Tears of the Keyblade folder to update (selfupdate.py passes it)")
-    ap.add_argument("--totk-python", help="(selfupdate.py) the python that started it; informational")
+    ap.add_argument("--update", help="the older Tears of the Keyblade folder to update (the GitHub downloads' selfupdate.py passes it)")
+    ap.add_argument("--totk-python", help="(the GitHub downloads' selfupdate.py) the python that started it; informational")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--browser", action="store_true", help="dev: open in the default browser, serve until Ctrl+C")
     ap.add_argument("--serve", action="store_true", help="dev / screenshots: only serve (print the URL), until Ctrl+C")

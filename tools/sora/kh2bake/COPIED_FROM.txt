@@ -30,6 +30,10 @@ Tears of the Keyblade never imports from, reads or needs a Legend of Kairi insta
                        nethorse/horse_install.py, test_pesig.py, logo/dev/*, ragmap/dev/*, sounds/dev/*,
                        sounds/mine/cmp_part.py, fxrec/cmpfile.sh, fxrec/phf2proof.py, fxrec/phf2rawcmp.py,
                        kit/rebuild_tools.py.
+                       (s336 melty, Melty's review) In the tree but left out of every PLAYER zip at packing time
+                       (mkzip.py KH2BAKE_PLAYER_SKIP; none is a kit source, sb.kit_stale unchanged): fxrec/cmpone.sh,
+                       fxrec/cmpall.sh, sounds/fetch_vgmstream.py. kh2bake.py vgm_problem says a missing / changed kit
+                       vgmstream-cli in plain words first, so sorabuild's messages that name fetch_vgmstream.py never reach a player.
                        (s328 fxpack, NOT merged yet) the per-kind effect pack mode from Legend of Kairi branch b328-fxpack
                        (D:/SoraBotW/src/wt328-fxpack, commit ac8240fd, off sora-a41 49d56e47): its diff of sb.py (Step opt_not),
                        sorabuild.py (opt_not in load_steps), steps/fx.py (fx_final HLMODE marker), steps/heartless.py (fxpack_hl_*

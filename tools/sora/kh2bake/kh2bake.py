@@ -367,6 +367,44 @@ def lock_before_guard(cfg, full):
     return orig
 
 
+VGM_EXE = ("vgmstream", "vgmstream-cli.exe" if sys.platform == "win32" else "vgmstream-cli")   # = sb.py's kit default
+
+
+def vgm_problem(cfg):
+    """(s336 melty) before a player's bake: the kit's vgmstream-cli (KH2's Ogg Vorbis voices: steps sounds + sfx_heartless) is there and
+    is the pinned build (sorabuild sounds/build_sounds.py VGM_KNOWN; pesig: also with a signature added, as Melty signs it). Without
+    this, sorabuild's own messages would send the player to sounds/fetch_vgmstream.py, a dev tool the release leaves out (mkzip
+    KH2BAKE_PLAYER_SKIP). -> None, or the problem in plain words. A config without "kit" (a dev bake) is not checked."""
+    if not cfg.get("kit"):
+        return None
+    exe = cfg.get("vgmstream") or os.path.join(cfg["kit"], *VGM_EXE)
+    if os.path.isfile(exe):
+        saved = list(sys.path)      # (review336m F2) build_sounds' own import adds 2 more entries: put the whole list back
+        sys.path.insert(0, os.path.join(SBDIR, "sounds"))
+        try:
+            import build_sounds
+            import pesig
+        except ImportError:         # (review339n L1n-2) a kit file missing / quarantined: the same plain line, no traceback
+            build_sounds = None
+        finally:
+            sys.path[:] = saved
+        if build_sounds is None:
+            what = "could not be checked (part of the bake kit is missing)"
+        else:
+            try:
+                if any(pesig.matches(exe, k) for k in build_sounds.VGM_KNOWN):
+                    return None
+                what = "is not the build this release was made with"
+            except OSError:         # (review339m L1) locked / unreadable (an antivirus): the same plain line, no traceback
+                what = "could not be read (an antivirus may be holding it: run the install again first)"
+    else:
+        what = "is missing"
+    # (review336m F3) "refused: " first: the installer page shows a [kh2bake] line only when it matches kbuild.BAKE_ERR
+    return ("refused: the bake kit's vgmstream-cli (it decodes KINGDOM HEARTS' voice files) %s: %s. An antivirus may have removed or "
+            "changed it. Get a fresh copy of the mod (unpack its zip again, or reinstall the mod the way you first got it) and run the install again."
+            % (what, exe))
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--config" not in argv:
@@ -378,6 +416,10 @@ def main(argv=None):
     patch(cfg, tears_only=not named)
     selftest = os.environ.get(SELFTEST_ENV) == "1" and not named and "--list" not in argv
     full = not named and "--list" not in argv and not selftest
+    if full:
+        bad = vgm_problem(cfg)      # (s336 melty) a plain message instead of sorabuild's pointer at a dev tool; before any lock / wipe
+        if bad:
+            raise SystemExit("[kh2bake] " + bad)
     held = lock_before_guard(cfg, full)          # (s336, D3 item 3) the run lock first, then the wipe
     try:
         made_for_guard(cfg, full)                # (s335 hotfix) before any pick / step

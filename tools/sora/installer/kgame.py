@@ -6,7 +6,8 @@ Kairi's gameside.py make_shortcut / desktop_shortcut with its own names).
                                        Sora's bake from sora-data\\ (TOTK_SORA_MODEL / TOTK_SORA_POSE), the driver's + HUD's
                                        + effect files from there too (TOTK_SORA_MOTION / _HITS / _SFX / _HUD / _HUD_CMD / _FX),
                                        the driver DLL loaded once
-  Update Tears of the Keyblade.bat     selfupdate.py with the TotK build kit's python
+  Update Tears of the Keyblade.bat     selfupdate.py with the TotK build kit's python (the GitHub downloads only: the Melty build,
+                                       pkgkind.is_melty, has no self-updater and removes the one an earlier install left)
   Uninstall Tears of the Keyblade.bat  kuninstall.py with that python
   Make bug report.bat (+ make_bug_report.ps1)  one zip of the logs + systeminfo on the Desktop (bugreport.py, LoK's)
   Tears of the Keyblade.lnk            in the folder (and on the Desktop when the player presses the button), the icon of ui/
@@ -464,6 +465,22 @@ def write_bat(path, text):
     os.replace(tmp, path)
 
 
+def remove_stale_updater(root, log=print):
+    """(s336 melty) the Melty build is installed over a folder an earlier GitHub download installed: its Update .bat would start a
+    selfupdate.py the Melty build does not have (and updates of the Melty build come through Melty). Never raises. -> removed?"""
+    bat = os.path.join(root, brand.UPDATER)
+    try:
+        if not os.path.lexists(bat):
+            return False
+        clear_readonly(bat)
+        os.remove(bat)
+    except OSError as e:
+        log("[finish] could not remove %s of an earlier install (%s): delete it by hand, it no longer works" % (brand.UPDATER, e))
+        return False
+    log("[finish] removed %s of an earlier install: updates of this version come through Melty" % brand.UPDATER)
+    return True
+
+
 def write_launchers(root, totk, guard, log=print, manifest=None, friends=None):
     """every launcher of this download. manifest = the release's manifest.json (dict): "multiplayer": true (pkgkind) = the
     multiplayer download: also the Multiplayer launcher (the marked values kept / filled by multi_settings: friends = the Invite
@@ -473,10 +490,13 @@ def write_launchers(root, totk, guard, log=print, manifest=None, friends=None):
         if not bat_ok(p):
             raise RuntimeError("this path cannot go on a launcher line: %s" % p)
     multi = pkgkind.is_multi(manifest)
+    melty = pkgkind.is_melty(manifest)      # (s336 melty) the Melty build: no Update .bat (see below)
     items = [(brand.LAUNCHER, launcher_text(totk)),
              (brand.UPDATER, tool_bat_text(totk["python"], "selfupdate.py", "look for a newer release and update")),
              (brand.UNINSTALLER, tool_bat_text(totk["python"], "kuninstall.py", "remove what the installer made")),
              (brand.BUGREPORT, bugreport.bat_text()), (brand.BUGREPORT_PS1, bugreport.ps_text())]
+    if melty:
+        items = [it for it in items if it[0] != brand.UPDATER]
     nfr, key_set = 0, False
     if multi:
         ms = multi_settings(root, friends)
@@ -503,6 +523,8 @@ def write_launchers(root, totk, guard, log=print, manifest=None, friends=None):
                 os.remove(removed_copy(root))
         except OSError:
             pass
+    if melty:
+        remove_stale_updater(root, log)
     # the log says how many friends and whether a key is set, never the addresses or the key
     log("[finish] launchers: %s%s" % (", ".join(made), " (%d friend address(es), room key %s)" % (nfr, "set" if key_set else "not set yet") if multi else ""))
     return made

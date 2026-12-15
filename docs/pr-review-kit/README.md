@@ -27,6 +27,5 @@ game's behaviour or costs frames on weak hardware.
 The public docs this kit builds on: [docs/architecture.md](../../docs/architecture.md),
 [docs/building.md](../../docs/building.md) ("Checks"), [docs/maxwell.md](../../docs/maxwell.md),
 [docs/settings.md](../../docs/settings.md), [docs/tester-guide.md](../../docs/tester-guide.md), `AGENTS.md`.
-Working with a coding agent: give it this folder and `AGENTS.md` before the first review.
 
 State as of 2026-11-06. The code and `docs/` win over this text where they differ.

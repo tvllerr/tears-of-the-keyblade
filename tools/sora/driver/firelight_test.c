@@ -10,6 +10,20 @@
 static int g_fail, g_n;
 #define CHECK(c, ...) do { g_n++; if (!(c)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+
+// (review339n F1) fl_pos: fake exe exports. g_tm = the matrix _actor_mtx returns, g_ts = BaseProc state at +0x24.
+static float g_tm[12];
+static uint32_t g_ts;
+static int g_reads;
+static int t_mtx(uint64_t a, uint32_t id, float m[12]) { (void)a, (void)id; memcpy(m, g_tm, sizeof g_tm); return 1; }
+static int t_rd(uint64_t at, void *out, uint32_t n) {
+    static const float own[3] = {670.1f, 1578.0f, 1236.6f};
+    g_reads++;
+    if ((at & 0xfff) == 0x24 && n == 4) { memcpy(out, &g_ts, 4); return 1; }
+    if ((at & 0xfff) == 0x2b4 && n == 12) { memcpy(out, own, 12); return 1; }
+    return 0;
+}
+
 static FlFire mk(uint64_t a, const char *n, float x, float y, float z) {
     FlFire f = {.actor = a, .id = (uint32_t)a};
     f.pos[0] = x, f.pos[1] = y, f.pos[2] = z;
@@ -98,6 +112,40 @@ int main(void) {
     fl_block(&s3, 0.0, 200, 60, blk);
     CHECK(fabsf(blk[7] - fl_flicker(0.0)) < 1e-6f, "200 %% x w 0.5");
     CHECK(FIRELIGHT_DEFAULT == 0 || FIRELIGHT_DEFAULT == 1, "default key");
+
+    // (s339 tfirere) fl_place: the model matrix first, the actor's own place when the matrix reads 0 0 0
+    float mm[12] = {1, 0, 0, 670.1f, 0, 1, 0, 1578.0f, 0, 0, 1, 1236.6f}, mz[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    float own[3] = {670.1f, 1578.0f, 1236.6f}, zero[3] = {0, 0, 0}, nan3[3] = {NAN, 1, 1}, far3[3] = {2e7f, 0, 0};
+    float pp[3] = {-1, -1, -1};
+    CHECK(fl_place(mm, NULL, pp) && pp[0] == 670.1f && pp[1] == 1578.0f && pp[2] == 1236.6f, "matrix place, no fallback needed");
+    float other[3] = {1, 2, 3};
+    CHECK(fl_place(mm, other, pp) && pp[0] == 670.1f, "a non-zero matrix wins over the own place");
+    CHECK(!fl_place(mz, NULL, pp), "zero matrix, no fallback (old exe) = no place (as before s339)");
+    CHECK(fl_place(mz, own, pp) && pp[0] == 670.1f && pp[1] == 1578.0f && pp[2] == 1236.6f, "zero matrix -> own place (the sky torch)");
+    CHECK(!fl_place(mz, zero, pp), "zero matrix + zero own place = no place");
+    CHECK(!fl_place(mz, nan3, pp), "non-finite own place refused");
+    CHECK(!fl_place(mz, far3, pp), "absurd own place refused");
+    float my[12] = {1, 0, 0, 0, 0, 1, 0, 5.0f, 0, 0, 1, 0};
+    CHECK(fl_place(my, own, pp) && pp[0] == 0 && pp[1] == 5.0f && pp[2] == 0, "one non-zero column-3 value = the matrix place");
+
+
+    {   // (review339n F1) the own-place fallback only for BaseProc state 4..6
+        float p3[3];
+        memset(g_tm, 0, sizeof g_tm);
+        for (uint32_t st = 0; st <= 11; st++) {
+            g_ts = st;
+            bool ok = fl_pos((FlMtxFn)t_mtx, (FlReadFn)t_rd, 0x10000, 1, p3);
+            char msg[96];
+            snprintf(msg, sizeof msg, "zero matrix, state %u -> own place %s", st, (st >= 4 && st <= 6) ? "used" : "refused");
+            CHECK(ok == (st >= 4 && st <= 6), "%s", msg);
+        }
+        g_ts = 6;
+        CHECK(fl_pos((FlMtxFn)t_mtx, (FlReadFn)t_rd, 0x10000, 1, p3) && p3[0] == 670.1f, "paused sky torch (state 6) -> its own place");
+        CHECK(!fl_pos((FlMtxFn)t_mtx, NULL, 0x10000, 1, p3), "older exe (no mem_read) + zero matrix = no place, as before");
+        g_tm[3] = 1.f, g_tm[7] = 2.f, g_tm[11] = 3.f, g_ts = 1, g_reads = 0;
+        CHECK(fl_pos((FlMtxFn)t_mtx, (FlReadFn)t_rd, 0x10000, 1, p3) && p3[0] == 1.f && p3[2] == 3.f && g_reads == 0,
+              "a real matrix = its place, no memory read, whatever the state (as before)");
+    }
 
     printf("firelight_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;

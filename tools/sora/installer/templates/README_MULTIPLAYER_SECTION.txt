@@ -2,6 +2,8 @@
 README_MULTIPLAYER_SECTION (D:/SoraBotW/src/sw-a41 tools/installer), with Tears' port, ZeroTier named too and NO join codes.
 Not shipped by itself: the main session pastes it into "README - tester build.txt" (multiplayer zip only: change its line
 "Single player only" and its "No co-op / multiplayer" line) at RC time. V = the release.
+(s336 melty) For the MELTY build (mkzip --melty) leave out the sentence "Update.bat stays on your download." and the two zip
+names (Melty lists its own downloads): it has no Update .bat, and mkzip refuses a Melty README that names one.
 
 WHICH DOWNLOAD?
 Every release has two downloads. Pick one:

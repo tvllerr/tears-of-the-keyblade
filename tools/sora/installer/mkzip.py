@@ -8,6 +8,16 @@
                           the co-op driver (SORA_TOTK_NET=1 sh tools/sora/build_driver.sh: udpnet_markers kind udp); the zip is
                           Tears-of-the-Keyblade-<v>-multiplayer.zip. Without it: the single-player download (a DLL with no UDP net,
                           the old zip name, no "multiplayer" key). A DLL of the other kind stops the build before anything is written.
+        [--melty --public-repo <clone of the public repo> [--public-commit <rev>]]
+                          (s336 melty, Melty's review) the MELTY build of either kind (pkgkind.py): no self-updater (selfupdate.py +
+                          sigcheck.py left out, pkgkind.MELTY_SKIP; its install writes no Update .bat), manifest.json "melty": true,
+                          the zip Tears-of-the-Keyblade-<v>[-multiplayer]-melty.zip. Exact source: manifest.json "commit" is the
+                          PUBLIC commit (the clone's HEAD or --public-commit), which must be on a pushed branch of that clone
+                          (refs/remotes: push + git fetch first), and this tree must be that commit's source: no uncommitted or
+                          untracked file under SOURCE_PATHS, HEAD's files there = the public commit's (export-ignore'd
+                          tools/sora/melty aside), and every packed file = its blob in the public commit (check_public_source,
+                          packed_problems). Build bin/sora_mod.dll + the runtime libraries from this same clean HEAD.
+                          Steps: DESIGN.md "The Melty build".
 
   The two runtime libraries (TotK Recomp's runtime + Sora's draw pass) are built from this tree the way TotK Recomp's own
   tools/make_release.py runtime_lib() builds them (one per CPU level, x86-64-v3 and v2):
@@ -60,6 +70,12 @@ TOOLS_DIRS = ["data"]                       # data/: expected-v<version>.json (b
 RUNTIME_SUFFIXES = {".h", ".inc", ".ico"}   # = make_release.RUNTIME_SUFFIXES
 KH2BAKE_SRC = os.path.normpath(os.path.join(HERE, "..", "kh2bake"))
 KH2BAKE_DEV = {"pin_expect.py", "COPIED_FROM.txt", "dev"}     # tools/sora/kh2bake files that stay on the dev PC
+# (s336 melty, Melty's review: "remove dev-only files from the player zip") sorabuild dev tools left out at PACKING time: the tree keeps
+# Legend of Kairi's copy byte for byte (COPIED_FROM.txt), and none of them is a kit source (sb.KIT_SRC: cs/*, hud/hudbake,
+# fx/trigjson and fxrec's FXREC_SRC / KH2MOT_SRC .c/.h only), so sb.kit_stale is unchanged. cmpone.sh = an effect compare with dev
+# PC paths; cmpall.sh runs cmpone.sh; fetch_vgmstream.py downloads vgmstream-cli (the release's kit/kh2 has the pinned one, and
+# kh2bake.vgm_problem stops a bake in plain words before sorabuild could point a player at this file)
+KH2BAKE_PLAYER_SKIP = {"sorabuild/fxrec/cmpone.sh", "sorabuild/fxrec/cmpall.sh", "sorabuild/sounds/fetch_vgmstream.py"}
 KIT_SKIP = ("tools/installer_host/",)       # Legend of Kairi's installer host: not used by Tears
 
 # (s320 kh2bake) kh2_lint: nothing baked from or extracted out of KINGDOM HEARTS may ship (the player bakes it on their PC).
@@ -97,9 +113,14 @@ def install_side(repo):
     return sorted(x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip())
 
 
+_COPIED = None       # (s336 melty) {release path: source path} of one build_folder run (packed_problems)
+
+
 def copy(src, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copy2(src, dst)
+    if _COPIED is not None:
+        _COPIED[os.path.abspath(dst)] = os.path.abspath(src)
 
 
 def copy_dir(src, dst, keep=lambda rel: True):
@@ -116,7 +137,7 @@ def copy_kh2bake(out, src=KH2BAKE_SRC):
     """(s320 baketest, split out of copy_kh2) tools/kh2bake as the release has it (test_bakelaunch.py starts the bake from this
     very copy) -> its folder"""
     tk = os.path.join(out, "tools", "kh2bake")
-    copy_dir(src, tk, lambda r: r.split("/")[0] not in KH2BAKE_DEV and not r.endswith(".pyc"))
+    copy_dir(src, tk, lambda r: r.split("/")[0] not in KH2BAKE_DEV and r not in KH2BAKE_PLAYER_SKIP and not r.endswith(".pyc"))
     return tk
 
 
@@ -170,7 +191,105 @@ def kh2_lint(out):
     return bad
 
 
-def kind_mismatch(multi, dll, version, zip_path=None, kind=None):
+# (s336 melty, Melty's review: "push the exact source") the paths a Melty zip's source check compares: everything mkzip packs
+# from this tree (recomp/, runtime/, tools/, LICENSE, THIRD_PARTY_NOTICES.md) + the sources of the DLL (tools/sora/driver,
+# third_party/legend-of-kairi) and of the runtime libraries (runtime/)
+SOURCE_PATHS = ("LICENSE", "THIRD_PARTY_NOTICES.md", "recomp", "runtime", "tools", "third_party")
+EXPORT_SKIP = ("tools/sora/melty/",)    # .gitattributes export-ignore: dev only, never in the public tree
+
+
+def git(repo, *args):
+    try:
+        r = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except OSError as e:
+        raise SystemExit("mkzip: git did not run (%s)" % e)
+    if r.returncode:
+        raise SystemExit("mkzip: git %s in %s: %s" % (" ".join(args[:3]), repo, (r.stderr or r.stdout).strip()[:300]))
+    return r.stdout
+
+
+def tree_blobs(repo, rev):
+    """{path: blob sha1} of rev under SOURCE_PATHS, export-ignore'd paths left out"""
+    out = {}
+    for ln in git(repo, "ls-tree", "-r", "--full-tree", rev, "--", *SOURCE_PATHS).splitlines():
+        meta, _, path = ln.partition("\t")
+        parts = meta.split()
+        if len(parts) == 3 and parts[1] == "blob" and not path.startswith(EXPORT_SKIP):
+            out[path] = parts[2]
+    return out
+
+
+def blob_sha(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def check_public_source(repo, public, rev="HEAD"):
+    """(s336 melty) -> (the public commit, [problems]): the commit is on a pushed branch of the public clone (a refs/remotes ref
+    holds it: no network here, so `git fetch` the clone first), this tree has no uncommitted / untracked file under SOURCE_PATHS,
+    and its HEAD's files there are the public commit's (the export is `git archive <dev commit>` + the public README, so the source
+    files keep their blobs)."""
+    if not public or not os.path.isdir(public):
+        return "", ["--public-repo %s is not a folder (a clone of the public repo)" % public]
+    commit = git(public, "rev-parse", "--verify", rev + "^{commit}").strip()
+    bad = []
+    if not git(public, "for-each-ref", "--contains", commit, "--format=%(refname)", "refs/remotes").strip():
+        bad.append("the public commit %s is on no pushed branch of %s (push it, then git fetch, and pack again)" % (commit[:12], public))
+    dirty = [ln for ln in git(repo, "status", "--porcelain", "--untracked-files=all", "--", *SOURCE_PATHS).splitlines()
+             if ln[3:].strip('"') and not ln[3:].strip('"').startswith(EXPORT_SKIP)]
+    if dirty:
+        bad.append("this tree has %d uncommitted or untracked file(s) under %s, e.g. %s" % (len(dirty), ", ".join(SOURCE_PATHS), dirty[0][3:]))
+    dev, pub = tree_blobs(repo, "HEAD"), tree_blobs(public, commit)
+    diff = sorted(p for p in set(dev) | set(pub) if dev.get(p) != pub.get(p))
+    if diff:
+        bad.append("this tree's HEAD and the public commit %s differ in %d file(s), e.g. %s" % (commit[:12], len(diff), ", ".join(diff[:5])))
+    return commit, bad
+
+
+def packed_problems(out, repo, public, commit, copied):
+    """(s336 melty) every release file copied out of this tree has the bytes of its blob in the public commit (git's text files are
+    stored with LF: a CRLF working copy, *.cmd / *.ps1 / *.bat, is compared with LF line ends too). Only SOURCE_PATHS files are
+    compared: a DLL / runtime library built inside the tree (game/, build/: git-ignored) is a built output like one built outside
+    it (review336m F1). -> [problems]"""
+    pub = tree_blobs(public, commit)
+    root, bad = os.path.normcase(os.path.abspath(repo)) + os.sep, []
+    for dst, src in sorted(copied.items()):
+        if not os.path.normcase(os.path.abspath(src)).startswith(root):
+            continue        # the DLL, the runtime libraries, the bake kit: built / made outside the tree
+        rel = os.path.relpath(src, repo).replace(os.sep, "/")
+        if not any(rel == p or rel.startswith(p + "/") for p in SOURCE_PATHS):
+            continue        # (review336m F1) built inside the tree: game/sora_mod.dll (build_driver.sh's default), build/...
+        with open(dst, "rb") as f:
+            data = f.read()
+        want = pub.get(rel)
+        if want not in (blob_sha(data), blob_sha(data.replace(b"\r\n", b"\n"))):
+            bad.append("%s (from %s) is %s in the public commit" % (os.path.relpath(dst, out).replace(os.sep, "/"), rel,
+                                                                    "not" if want is None else "different"))
+    return bad
+
+
+UPDATER_WORDS = (brand.UPDATER, "Update.bat", "selfupdate")
+# (s336 melty) a --readme's @UPDATES@: the GitHub downloads' line as the tester README had it; the Melty build has no Update .bat
+GITHUB_UPDATES = 'Updates: run "%s".' % brand.UPDATER
+MELTY_UPDATES = "Updates come through Melty."
+
+
+def melty_lint(out):
+    """(s336 melty) -> [problems]: the Melty build has no self-updater file (pkgkind.MELTY_SKIP)"""
+    bad = []
+    for d, dirs, fs in os.walk(out):
+        for n in fs:
+            if n in pkgkind.MELTY_SKIP:
+                bad.append(os.path.relpath(os.path.join(d, n), out).replace(os.sep, "/") + "  (the self-updater: not in the Melty build)")
+    return bad
+
+
+def readme_problems(text):
+    """(s336 melty) -> [problems]: a Melty build's README names no Update .bat / selfupdate (it has none: updates come through Melty)"""
+    hit = [w for w in UPDATER_WORDS if text and w.lower() in text.lower()]
+    return ["the README names %s: the Melty build has no self-updater (updates come through Melty)" % hit[0]] if hit else []
+
+
+def kind_mismatch(multi, dll, version, zip_path=None, kind=None, melty=False):
     """(s328 tmpzip, LoK mkzip.kind_mismatch) -> [problems]: the DLL must be the one of the download being built (single player =
     no UDP net, multiplayer = the SORA_TOTK_NET=1 driver with the UDP room) and the zip must have the name Update looks for
     (pkgkind.win_asset). kind: tests (udpnet_markers.kind)"""
@@ -185,13 +304,21 @@ def kind_mismatch(multi, dll, version, zip_path=None, kind=None):
                    "SORA_TOTK_NET=1 build_driver.sh, with --multiplayer)" % (
                        dll, "a multiplayer DLL" if got == "udp" else "a DLL without UDP net" if got == "none" else got,
                        pkgkind.label(multi)))
-    if zip_path and os.path.basename(zip_path) != pkgkind.win_asset(version, multi):
-        bad.append("the zip is named %s, but Update Tears of the Keyblade looks for %s for the %s download of %s (the name is part "
-                   "of what is signed)" % (os.path.basename(zip_path), pkgkind.win_asset(version, multi), pkgkind.label(multi), version))
+    if zip_path and os.path.basename(zip_path) != pkgkind.win_asset(version, multi, melty):
+        if melty:           # (s336 melty) no updater looks for it: the name only tells the kinds apart
+            bad.append("the zip is named %s, but the %s download of %s is %s" % (os.path.basename(zip_path), pkgkind.label(multi, True),
+                                                                               version, pkgkind.win_asset(version, multi, True)))
+        else:
+            bad.append("the zip is named %s, but Update Tears of the Keyblade looks for %s for the %s download of %s (the name is part "
+                       "of what is signed)" % (os.path.basename(zip_path), pkgkind.win_asset(version, multi), pkgkind.label(multi), version))
     return bad
 
 
-def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2src=KH2BAKE_SRC, readme=None, multi=False):
+def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2src=KH2BAKE_SRC, readme=None, multi=False,
+                 melty=False, public=None, public_rev="HEAD", source_check=None, packed_check=None):
+    """melty (s336) = the Melty build: public = the public clone; source_check / packed_check = tests' stand-ins of
+    check_public_source / packed_problems"""
+    global _COPIED
     if os.path.exists(out) and os.listdir(out):
         raise SystemExit("mkzip: %s is not empty" % out)
     for n in ("libtotkrt.a", "libtotkrt-v2.a"):
@@ -206,11 +333,23 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
     if readme:              # (s320 tester) a plain-words note for the folder's top (in the manifest; check_content + kh2_lint see it)
         if not readme.lower().endswith(".txt") or not os.path.isfile(readme):
             raise SystemExit("mkzip: --readme %s is not a .txt file" % readme)
-        text = open(readme, encoding="utf-8").read().replace("@VERSION@", version)      # the one placeholder
+        text = open(readme, encoding="utf-8").read().replace("@VERSION@", version)      # the placeholders: @VERSION@, @UPDATES@
+        text = text.replace("@UPDATES@", MELTY_UPDATES if melty else GITHUB_UPDATES)    # (s336 melty) how updates come, per kind
         todo = [ln for ln in text.splitlines() if "@TODO@" in ln]                         # (s324 relprep) a spot left to fill
         if todo:            # (checked before anything is copied)
             raise SystemExit("mkzip: --readme %s still has %d @TODO@ line(s), fill them first: %s" % (readme, len(todo), todo[0][:100]))
+    if melty:               # (s336 melty) before anything is copied: the README, then the exact public source
+        bad = readme_problems(text)
+        if bad:
+            raise SystemExit("mkzip: nothing was packed:\n  " + "\n  ".join(bad))
+        pub_commit, bad = (source_check or check_public_source)(repo, public, public_rev)
+        if bad:
+            raise SystemExit("mkzip: the Melty build must come from a pushed public commit; nothing was packed:\n  " + "\n  ".join(bad))
+        if commit and commit != pub_commit:
+            raise SystemExit("mkzip: --commit %s is not the public commit %s (leave --commit out for the Melty build)" % (commit, pub_commit))
+        commit = pub_commit
     os.makedirs(out, exist_ok=True)
+    _COPIED = {} if melty else None
     kit = os.path.join(out, "kit")
     copy_dir(os.path.join(repo, "recomp"), os.path.join(kit, "recomp"), lambda r: r.endswith((".py", ".txt")))
     for f in TOOLS_FILES:
@@ -225,7 +364,8 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
         copy(os.path.join(libs, n), os.path.join(kit, "runtime", n))
     copy(dll, os.path.join(out, "bin", "sora_mod.dll"))
     copy_dir(HERE, os.path.join(out, "tools", "installer"),
-             lambda r: r.split("/")[0] not in DEV_ONLY and not os.path.basename(r).startswith("test_"))
+             lambda r: r.split("/")[0] not in DEV_ONLY and not os.path.basename(r).startswith("test_")
+             and not (melty and r in pkgkind.MELTY_SKIP))     # (s336 melty) the Melty build: no self-updater
     copy(os.path.join(HERE, "templates", "Install %s.cmd" % brand.NAME), os.path.join(out, "Install %s.cmd" % brand.NAME))
     for n, dst in (("LICENSE", "LICENSE.txt"), ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md")):
         if os.path.isfile(os.path.join(repo, n)):
@@ -235,6 +375,11 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
     if readme:              # (the text was read + checked above)
         with open(os.path.join(out, os.path.basename(readme)), "w", encoding="utf-8", newline="\r\n") as f:
             f.write(text)                                                                 # CRLF: Notepad on any Windows
+    copied, _COPIED = _COPIED, None
+    if melty:               # (s336 melty) the packed sources = the public commit's blobs; no self-updater file
+        bad = melty_lint(out) + (packed_check or packed_problems)(out, repo, public, commit, copied)
+        if bad:
+            raise SystemExit("mkzip: the Melty build does not match the public commit %s:\n  %s" % (commit[:12], "\n  ".join(bad[:20])))
     files = {}
     for d, dirs, fs in os.walk(out):
         dirs.sort()
@@ -250,6 +395,8 @@ def build_folder(out, version, dll, libs, repo=REPO, commit="", kh2kit=None, kh2
            "game_version": brand.GAME_VERSION, "channel": brand.CHANNEL, "commit": commit, "single_player": not multi, "files": files}
     if multi:               # (s328 tmpzip) no key = single player (pkgkind.is_multi): the single-player manifest stays as it was
         man["multiplayer"] = True
+    if melty:               # (s336 melty) no key = a GitHub download (pkgkind.is_melty): their manifests stay as they were
+        man["melty"] = True
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(man, f, indent=1)
     check(out, repo)
@@ -277,8 +424,8 @@ def check(out, repo=REPO):
     print("mkzip: check_content: no hit")
 
 
-def write_zip(out, zpath, version, multi=False):
-    top = pkgkind.zip_top(version, multi)
+def write_zip(out, zpath, version, multi=False, melty=False):
+    top = pkgkind.zip_top(version, multi, melty)
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for d, dirs, fs in os.walk(out):
             dirs.sort()
@@ -301,14 +448,23 @@ def main(argv=None):
     ap.add_argument("--multiplayer", action="store_true",
                     help="(s328 tmpzip) the multiplayer download: the SORA_TOTK_NET=1 DLL, manifest.json multiplayer: true, the zip "
                          "name %s" % pkgkind.win_asset("<v>", True))
+    ap.add_argument("--melty", action="store_true",
+                    help="(s336) the Melty build: no self-updater, manifest.json melty: true, the zip name %s; needs --public-repo"
+                         % pkgkind.win_asset("<v>", False, True))
+    ap.add_argument("--public-repo", help="(--melty) a clone of the public repo, fetched: its commit becomes the manifest's commit")
+    ap.add_argument("--public-commit", default="HEAD", help="(--melty) the public commit (default: the clone's HEAD)")
     a = ap.parse_args(argv)
-    if a.zip and os.path.basename(a.zip) != pkgkind.win_asset(a.version, a.multiplayer):
-        raise SystemExit("mkzip: the zip must be named %s (the name is part of what is signed)" % pkgkind.win_asset(a.version, a.multiplayer))
+    if a.zip and os.path.basename(a.zip) != pkgkind.win_asset(a.version, a.multiplayer, a.melty):
+        raise SystemExit("mkzip: the zip must be named %s%s" % (pkgkind.win_asset(a.version, a.multiplayer, a.melty),
+                                                               "" if a.melty else " (the name is part of what is signed)"))
+    if a.melty and not a.public_repo:
+        raise SystemExit("mkzip: --melty needs --public-repo <clone of the public repo> (Melty checks the source at the manifest's commit)")
     man = build_folder(os.path.abspath(a.out), a.version, a.dll, a.runtime_libs, commit=a.commit, kh2kit=a.kh2kit,
-                       readme=a.readme, multi=a.multiplayer)
-    print("mkzip: %s %s (%s), %d files" % (brand.NAME, a.version, pkgkind.label(a.multiplayer), len(man["files"])))
+                       readme=a.readme, multi=a.multiplayer, melty=a.melty, public=a.public_repo, public_rev=a.public_commit)
+    print("mkzip: %s %s (%s), %d files%s" % (brand.NAME, a.version, pkgkind.label(a.multiplayer, a.melty), len(man["files"]),
+                                             ", public commit %s" % man["commit"] if a.melty else ""))
     if a.zip:
-        write_zip(os.path.abspath(a.out), a.zip, a.version, a.multiplayer)
+        write_zip(os.path.abspath(a.out), a.zip, a.version, a.multiplayer, a.melty)
     return 0
 
 
