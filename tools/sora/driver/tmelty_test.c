@@ -154,6 +154,19 @@ static void pilot_cmd(int number, int kind, const char *action) {
     PL.q[PL.nq++] = c;
 }
 
+// (s346 tdie) the game's side of die / the respawn (sora_totk_meltynote.h TMX)
+static struct { int set_n, last_set, set_ret, leader_n, leader_n0, place_n, place_k; bool have, menu; unsigned warps; float lead[3]; } FL;
+static int fake_set_life(int32_t life) { FL.set_n++, FL.last_set = life; return FL.set_ret; }
+static bool fake_leader(const float feet[3], int *slot, float out[3], const char **name) {
+    FL.leader_n++;
+    if (!FL.have) return false;
+    *slot = 1, memcpy(out, FL.lead, sizeof FL.lead), *name = "Kairi";
+    return true;
+}
+static bool fake_place(int slot) { FL.place_n++, FL.place_k = slot; return true; }
+static unsigned fake_warps(void) { return FL.warps; }
+static bool fake_menu(void) { return FL.menu; }
+
 static int g_fail, g_n;
 #define CHECK(c, ...) do { g_n++; if (!(c)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static bool streq(const char *a, const char *b) { return a && b && !strcmp(a, b); }
@@ -470,6 +483,206 @@ int main(void) {
         pilot_cmd(9, SORA_MELTY_PILOT_ACT, "jump");
         o = tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
         CHECK(!o.press && last_report(9) == -1, "Melty off: no command taken");
+    }
+    // ---- (s346 tdie + review347) act pause = one + press (arrived at the press); die = life 0 once, TotK's own death, nothing
+    // written back; the Continue press; the respawn placement after TotK's own reload only; act <other> still failed
+    {
+        float feet[3] = {0, 0, 0}, cfz[2] = {0, 1};
+        uint64_t t = 5000000;
+        memset(&PL, 0, sizeof PL), memset(&FL, 0, sizeof FL), g_log[0] = 0;
+        NET.melty = true, PL.on = 1;
+        TMX.set_life = fake_set_life, TMX.leader = fake_leader, TMX.place = fake_place, TMX.warps = fake_warps, TMX.menu_open = fake_menu;
+        TmnLife in = {.world = true, .loading = false, .free = true, .life = 12, .gameover = false};
+        // act pause: moving, one + press on the next driven update, arrived then, never again
+        pilot_cmd(20, SORA_MELTY_PILOT_ACT, "pause");
+        tmn_respawn_tick(&in, t);
+        TmnPad o = tmn_pilot(false, 0.016f, feet, 0, cfz, t);
+        CHECK(last_report(20) == SORA_MELTY_PILOT_MOVING && !(o.press & TMN_BTN_PLUS), "act pause: moving; not driving, no camp: no press yet");
+        o = tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(o.press == TMN_BTN_PLUS && last_report(20) == SORA_MELTY_PILOT_ARRIVED, "act pause: the + press (bit 10), arrived %llx", (unsigned long long)o.press);
+        o = tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(o.press == 0, "act pause: one press only");
+        // M2: the camp is open (no driven update): a second pause presses + at once (it closes the camp)
+        FL.menu = true;
+        pilot_cmd(30, SORA_MELTY_PILOT_ACT, "pause");
+        o = tmn_pilot(false, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(o.press == TMN_BTN_PLUS && last_report(30) == SORA_MELTY_PILOT_ARRIVED, "pause while the camp is open: + at once, arrived");
+        // M2: a goto behind the camp (never driven): failed after 15 s, not stuck
+        pilot_cmd(31, SORA_MELTY_PILOT_GOTO, NULL);
+        PL.q[PL.nq - 1].z = 5;
+        tmn_pilot(false, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(last_report(31) == SORA_MELTY_PILOT_MOVING, "goto behind the camp: moving");
+        for (int i = 0; i < 1000; i++) tmn_pilot(false, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(last_report(31) == SORA_MELTY_PILOT_FAILED && g_tmn_np.mode == NP_NONE, "goto not driven for 15 s: failed, let go");
+        FL.menu = false;
+        // M2: a pause never pressed (no driven update, no camp) fails after 15 s; a newer command ends a pending pause idle
+        pilot_cmd(32, SORA_MELTY_PILOT_ACT, "pause");
+        tmn_pilot(false, 0.016f, feet, 0, cfz, t += 16);
+        for (int i = 0; i < 1000; i++) o = tmn_pilot(false, 0.016f, feet, 0, cfz, t += 16);
+        o = tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(last_report(32) == SORA_MELTY_PILOT_FAILED && !(o.press & TMN_BTN_PLUS), "pause unpressed 15 s: failed, never pressed later");
+        pilot_cmd(33, SORA_MELTY_PILOT_ACT, "pause");
+        tmn_pilot(false, 0.016f, feet, 0, cfz, t += 16);
+        pilot_cmd(34, SORA_MELTY_PILOT_STAY, NULL);
+        tmn_pilot(false, 0.016f, feet, 0, cfz, t += 16);
+        o = tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(last_report(33) == SORA_MELTY_PILOT_IDLE && !(o.press & TMN_BTN_PLUS), "a newer command ends the pending pause idle: no press");
+        // act <other>: still NetPilot's "failed"
+        unsigned f0 = g_tmn_np.failed;
+        pilot_cmd(21, SORA_MELTY_PILOT_ACT, "dance");
+        tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(last_report(21) == SORA_MELTY_PILOT_FAILED && g_tmn_np.failed == f0 + 1, "act dance: failed (LoK's NetPilot answer)");
+        // M3: die while TotK is not in free play (an event / screen): waits, no write
+        in.free = false;
+        pilot_cmd(22, SORA_MELTY_PILOT_DIE, NULL);
+        tmn_respawn_tick(&in, t += 16), tmn_pilot(false, 0.016f, feet, 0, cfz, t);
+        tmn_respawn_tick(&in, t += 16), tmn_pilot(false, 0.016f, feet, 0, cfz, t);
+        CHECK(last_report(22) == SORA_MELTY_PILOT_MOVING && FL.set_n == 0 && TMN.die_want == 22, "die taken: moving, nothing written outside free play");
+        in.free = true;
+        tmn_respawn_tick(&in, t += 16), tmn_pilot(true, 0.016f, feet, 0, cfz, t);
+        CHECK(FL.set_n == 1 && FL.last_set == 0 && TMN.die_num == 22, "free play: life 0 written once (sora_totk_link_set_life(0))");
+        // TotK's own death: life reads 0 -> arrived; the BEAT death note from tmn_life; nothing written while dead / Game Over / loading
+        in.life = 0;
+        tmn_life(in.life, true, 1);
+        tmn_respawn_tick(&in, t += 16), tmn_pilot(false, 0.016f, feet, 0, cfz, t);
+        CHECK(last_report(22) == SORA_MELTY_PILOT_ARRIVED && noted("beat death 0 ") && TMN.rs == TMN_RS_DEAD, "die arrived, BEAT death, respawn waits");
+        int presses = 0;
+        in.gameover = true;
+        for (int i = 0; i < 600; i++) {   // 9.6 s of the Game Over screen
+            tmn_respawn_tick(&in, t += 16);
+            o = tmn_pilot(false, 0.016f, feet, 0, cfz, t);
+            if (o.press & TMN_BTN_A) presses++;
+        }
+        CHECK(presses == 3 && strstr(g_log, "FALLBACK PRESS A"), "Game Over: the logged Continue press after 3 s, again each 3 s (%d)", presses);
+        in.gameover = false, in.loading = true, in.free = false, in.world = false, in.life = -1;   // TotK's own load
+        for (int i = 0; i < 100; i++) tmn_respawn_tick(&in, t += 16), tmn_pilot(false, 0.016f, feet, 0, cfz, t);
+        CHECK(FL.set_n == 1 && FL.place_n == 0 && FL.leader_n == 0, "dead / Game Over / loading: no write back, no placement asked");
+        // M3: back in the world but an event runs (no free play): not the death's end yet
+        in.world = true, in.loading = false, in.life = 12;
+        for (int i = 0; i < 100; i++) tmn_respawn_tick(&in, t += 16);
+        CHECK(!TMN.rs_end && FL.place_n == 0, "the reload's event: not the death's end");
+        // the reload is over: settle, then the placement asked (the friend 12 m away: the warp to a friend)
+        in.free = true;
+        FL.lead[0] = 12, FL.lead[1] = 0, FL.lead[2] = 0, FL.have = true;
+        tmn_respawn_tick(&in, t += 16);
+        CHECK(TMN.rs_end && FL.place_n == 0, "the death's end seen; settling");
+        for (int i = 0; i < 100; i++) tmn_respawn_tick(&in, t += 16);
+        CHECK(FL.place_n == 1 && FL.place_k == 1 && TMN.rs == TMN_RS_WARP && strstr(g_log, "12.00 m away: asked the warp"), "placement asked, beside slot 1 (%d)", FL.place_n);
+        // M3: the warp never starts (refused): asked again after 4 s, at most 3 asks inside 10 s; an unrelated later load is not "placed"
+        for (int i = 0; i < 900; i++) tmn_respawn_tick(&in, t += 16);   // 14.4 s
+        CHECK(FL.place_n == 3 && TMN.rs == TMN_RS_NONE && strstr(g_log, "the warp never started (3 ask(s)"), "refused warp: 3 asks in 10 s, then Link stays (%d)", FL.place_n);
+        unsigned placed0 = TMN.placed;
+        in.loading = true, in.world = false;
+        tmn_respawn_tick(&in, t += 16);
+        in.loading = false, in.world = true;
+        for (int i = 0; i < 100; i++) tmn_respawn_tick(&in, t += 16);
+        CHECK(TMN.placed == placed0, "a later load of his own is not counted as placed");
+        // the warp that starts: its own load, then the distance said
+        FL.place_n = 0, g_log[0] = 0;
+        in.life = 0, in.gameover = true;
+        tmn_respawn_tick(&in, t += 16);
+        in.gameover = false, in.life = 12;
+        for (int i = 0; i < 100; i++) tmn_respawn_tick(&in, t += 16);
+        FL.warps++;   // (twp_fire: TotK's fast travel taken)
+        tmn_respawn_tick(&in, t += 16);
+        CHECK(FL.place_n == 1 && strstr(g_log, "the warp started"), "a warp that starts: said");
+        in.loading = true, in.world = false, in.free = false;
+        tmn_respawn_tick(&in, t += 16);
+        in.loading = false, in.world = true, in.free = true, feet[0] = in.feet[0] = 11;
+        tmn_respawn_tick(&in, t += 16);
+        CHECK(FL.place_n == 1 && TMN.rs == TMN_RS_NONE && strstr(g_log, "after the warp: Kairi 1.00 m away"), "after the warp: the distance said, asked once");
+        CHECK(FL.set_n == 1, "life written once in all");
+        // M1: life 0 and back without TotK's Game Over or a reload (Heartless / Mickey write life back): no placement
+        g_log[0] = 0, FL.place_n = 0, FL.leader_n0 = FL.leader_n, feet[0] = in.feet[0] = 0;
+        in.life = 0;
+        tmn_respawn_tick(&in, t += 16);
+        in.life = 1;
+        for (int i = 0; i < 100; i++) tmn_respawn_tick(&in, t += 16);
+        CHECK(FL.leader_n == FL.leader_n0 && FL.place_n == 0 && TMN.rs == TMN_RS_NONE && strstr(g_log, "without TotK's Game Over or reload: not a death"),
+              "life back without TotK's death: no placement");
+        // a player's own death (no die, autopilot off) with the friend 2 m away: no press, no move, "beside already"
+        PL.on = 0, g_log[0] = 0, TMN.die_driven = false;
+        in.life = 0, FL.lead[0] = 2;
+        tmn_respawn_tick(&in, t += 16);
+        in.gameover = true, presses = 0;
+        for (int i = 0; i < 600; i++) {
+            tmn_respawn_tick(&in, t += 16);
+            if (tmn_pilot(false, 0.016f, feet, 0, cfz, t).press & TMN_BTN_A) presses++;
+        }
+        CHECK(presses == 0, "a player's own death, autopilot off: no Continue press (he presses it)");
+        in.gameover = false, in.life = 12;
+        for (int i = 0; i < 100; i++) tmn_respawn_tick(&in, t += 16);
+        CHECK(FL.place_n == 0 && strstr(g_log, "beside Kairi already: 2.00 m"), "friend within 4 m: no move, distance said");
+        // L4: Game Over presses restart per death (3 s wait again), and running out is said once
+        PL.on = 1, g_log[0] = 0;
+        in.life = 0, in.gameover = true, presses = 0;
+        for (int i = 0; i < 1300; i++) {   // 20.8 s: 5 presses (3, 6, 9, 12, 15 s), then "no more presses"
+            tmn_respawn_tick(&in, t += 16);
+            if (tmn_pilot(false, 0.016f, feet, 0, cfz, t).press & TMN_BTN_A) presses++;
+        }
+        CHECK(presses == TMN_GO_PRESS_MAX && strstr(g_log, "no more presses"), "5 presses at most, then said once (%d)", presses);
+        in.gameover = false, in.loading = true, in.world = false, in.free = false;   // the reload, then a 2nd death inside the settle
+        tmn_respawn_tick(&in, t += 16);
+        in.loading = false, in.world = true, in.free = true, in.life = 12;
+        tmn_respawn_tick(&in, t += 16);
+        in.life = 0, in.gameover = true, presses = 0;
+        unsigned d0 = TMN.deaths;
+        for (int i = 0; i < 200; i++) {   // 3.2 s
+            tmn_respawn_tick(&in, t += 16);
+            if (tmn_pilot(false, 0.016f, feet, 0, cfz, t).press & TMN_BTN_A) presses++;
+        }
+        CHECK(TMN.deaths == d0 + 1 && presses == 1, "a 2nd death in the settle: counted, the 3 s wait again (%d presses)", presses);
+        in.gameover = false, in.life = 12;
+        // L5: out of the room in the middle of a death: dropped
+        in.life = 0;
+        tmn_respawn_tick(&in, t += 16);
+        NET.melty = false;
+        tmn_respawn_tick(&in, t += 16);
+        CHECK(TMN.rs == TMN_RS_NONE && !TMN.die_driven, "out of the room: the respawn state dropped");
+        NET.melty = true, in.life = 12;
+        tmn_respawn_tick(&in, t += 16);
+        // die refused by the exe: failed at once
+        FL.set_ret = -1;
+        pilot_cmd(23, SORA_MELTY_PILOT_DIE, NULL);
+        tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        tmn_respawn_tick(&in, t += 16);
+        CHECK(last_report(23) == SORA_MELTY_PILOT_FAILED, "die refused by the exe: failed");
+        // die written but no death (life stays): failed after 5 s, nothing written back
+        FL.set_ret = 12;
+        int sets = FL.set_n;
+        pilot_cmd(24, SORA_MELTY_PILOT_DIE, NULL);
+        tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        for (int i = 0; i < 400; i++) tmn_respawn_tick(&in, t += 16), tmn_pilot(true, 0.016f, feet, 0, cfz, t);
+        CHECK(last_report(24) == SORA_MELTY_PILOT_FAILED && FL.set_n == sets + 1 && FL.last_set == 0, "no death in 5 s: failed, no write back");
+        // L1: a die taken, autopilot off before its write: failed, nothing written
+        sets = FL.set_n, in.free = false;
+        pilot_cmd(25, SORA_MELTY_PILOT_DIE, NULL);
+        tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        PL.on = 0;
+        tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        in.free = true;
+        tmn_respawn_tick(&in, t += 16);
+        CHECK(last_report(25) == SORA_MELTY_PILOT_FAILED && FL.set_n == sets, "autopilot off before the write: failed, nothing written");
+        PL.on = 1;
+        // L2: a die taken behind a menu (paused ticks only) for 6 s: failed there, never written later
+        pilot_cmd(26, SORA_MELTY_PILOT_DIE, NULL);
+        for (int i = 0; i < 380; i++) tmn_pilot(false, 0.016f, feet, 0, cfz, t += 16);
+        tmn_respawn_tick(&in, t += 16);
+        CHECK(last_report(26) == SORA_MELTY_PILOT_FAILED && FL.set_n == sets, "die 6 s old: failed in the paused tick, no late write");
+        // L3: a die written, a newer command next: the die ends (idle: its death not read yet)
+        pilot_cmd(27, SORA_MELTY_PILOT_DIE, NULL);
+        tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        tmn_respawn_tick(&in, t += 16);
+        pilot_cmd(28, SORA_MELTY_PILOT_STAY, NULL);
+        tmn_pilot(true, 0.016f, feet, 0, cfz, t += 16);
+        CHECK(last_report(27) == SORA_MELTY_PILOT_IDLE && TMN.die_num == 0, "a written die ended by a newer command: idle");
+        // the key off: the death is still the game's, no placement
+        TMN.respawn_key = 1, g_log[0] = 0, FL.leader_n0 = FL.leader_n;
+        in.life = 0, in.gameover = true;
+        tmn_respawn_tick(&in, t += 16);
+        in.gameover = false, in.life = 12;
+        for (int i = 0; i < 100; i++) tmn_respawn_tick(&in, t += 16);
+        CHECK(FL.leader_n == FL.leader_n0 && !strstr(g_log, "beside"), "TOTK_SORA_MELTY_RESPAWN=0: no placement");
     }
 
     printf("tmelty_test: %d checks, %d failed\n", g_n, g_fail);

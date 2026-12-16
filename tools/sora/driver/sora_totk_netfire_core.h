@@ -25,3 +25,17 @@ static inline int tnf_gate(bool brk_on, bool driven, bool loading, bool wo_ready
 // explosive barrel ('x': LoK's remote fire never runs bb_spell; its blast here would hurt the enemies near it a second time,
 // on top of his own barrel's blast that shared HP already brings), never a tree / trunk / switch (the blade's only)
 static inline bool tnf_kind_ok(char kind) { return kind == 'b'; }
+// (s337 tfire) the gate with Sora's fire ignite (TOTK_SORA_FIRE_IGNITE, sora_totk_fireignite.h): LoK's remote wave lights the fire
+// objects in reach on this game too. ign_on false = tnf_gate exactly (*do_brk = the old "go on"). ign_on true: no world here
+// (not driven / loading) = -1; else 0, the fire objects lit, and the breakables part only when it can run (*do_brk).
+static inline int tnf_gate_ign(bool ign_on, bool brk_on, bool driven, bool loading, bool wo_ready, bool *do_brk) {
+    if (!ign_on) {
+        int g = tnf_gate(brk_on, driven, loading, wo_ready);
+        *do_brk = g == 0;
+        return g;
+    }
+    *do_brk = false;
+    if (!driven || loading) return -1;
+    *do_brk = brk_on && wo_ready;
+    return 0;
+}

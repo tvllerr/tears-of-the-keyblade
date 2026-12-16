@@ -558,6 +558,7 @@ __declspec(dllimport) void sora_draw_actor_pose(int id, int slot, float clock, c
 #include "sora_totk_light.h"   // (s321 dream: Sora's body light by TotK's hour, LoK sora_light.h; TOTK_SORA_LIGHT_TOD default 1)
 #pragma clang diagnostic pop
 #include "sora_totk_firelight.h" // (s323 fire: LoK's fire light on Sora + flames in front, LoK firelight / flamefront; TOTK_SORA_FIRE_LIGHT / _FLAME_FRONT)
+#include "sora_totk_fireignite.h" // (s337 tfire: LoK fire world, Sora's Fire lights campfires / pots / torches; TOTK_SORA_FIRE_IGNITE)
 #include "sora_totk_mickey.h"  // (s321 m1: KH2's Mickey rescue, LoK sora_mickey.h + sora_mkchoice.h; TOTK_SORA_MICKEY; LAST: it chains the hooks above)
 #include "sora_totk_aircombo.h" // (s322 aircombo: LoK's air combo on the servo: jump starts, ground -> air entries, the land cut; TOTK_SORA_AIRCOMBO)
 #include "sora_totk_ghost.h"   // (s321 ghost: LoK's water ghost, Sora + the party; TOTK_SORA_GHOST default 35 = LoK's)
@@ -703,7 +704,7 @@ static void sora_mod_frame_body(void) {
     // (s320 fixrev, review #1: orbs_init in the chain, after levels (TL.on) + drive (g_orb_drive_gain): its "munny" sidecar
     // hook exists before the first world update reads the slot's sidecar; orbs_tick's lazy start stays as a guard)
     // (fixrev #8: g_combo_kb_hook = the Keyblade's own Combo Plus / Air Combo Plus, always, LoK ab_combo_lim)
-    if (!g_calls++) init_once(), combo_init(), hits_init(), hurt_init(), tgt_init(), levels_init(), wv_init(), magic_init(), kbt_init(), g_combo_kb_hook = kbt_combo_lim, kbm_init(), abt_init(), cht_init(), guard_init(), moves_init(), mimic_init(), camp_init(), abilcmd_init(), items_init(), drive_init(), orbs_init(), seek_init(), kbthrow_init(), kbthrow_chain(), kbbeam_init(), nofall_init(), move_init(), gear_init(), kbtog_init(), bstance_init(), outfit_init(), bdodge_init(), airhold_init(), ribbon_init(), kbribbon_init(), kbfx_init(), dream_init(), light_init(), invsora_init(), padhip_init(), mickey_init(), party_init(), summon_init(), plimit_init(), g_pl_pvoice = plimit_pvoice, sumlimit_init(), abilfx_init(), aircombo_init(), def_init(), cust_init(), t0_init(), magic2_init(), growth_init(), fire_init(), repel_init(), kbspan_init(), bow_init(), bow_chain(), holdshow_init(), skate_init(), heartless_init();
+    if (!g_calls++) init_once(), combo_init(), hits_init(), hurt_init(), tgt_init(), levels_init(), wv_init(), magic_init(), kbt_init(), g_combo_kb_hook = kbt_combo_lim, kbm_init(), abt_init(), cht_init(), guard_init(), moves_init(), mimic_init(), camp_init(), abilcmd_init(), items_init(), drive_init(), orbs_init(), seek_init(), kbthrow_init(), kbthrow_chain(), kbbeam_init(), nofall_init(), move_init(), gear_init(), kbtog_init(), bstance_init(), outfit_init(), bdodge_init(), airhold_init(), ribbon_init(), kbribbon_init(), kbfx_init(), dream_init(), light_init(), invsora_init(), padhip_init(), mickey_init(), party_init(), summon_init(), plimit_init(), g_pl_pvoice = plimit_pvoice, sumlimit_init(), abilfx_init(), aircombo_init(), def_init(), cust_init(), t0_init(), magic2_init(), growth_init(), fire_init(), fi_init(), repel_init(), kbspan_init(), bow_init(), bow_chain(), holdshow_init(), skate_init(), heartless_init();
     diag_tick();   // (s323 screens: LoK dg_tick on the last update's flags; key off = nothing)
     diag_playing();   // (s323 screens: LoK g_dg_playing, before any return: no idle motion = E1 after 30 s)
     if (!g_ready) return;
@@ -917,6 +918,7 @@ static void sora_mod_frame_body(void) {
     kbfx_tick(p, kh);       // (s321 kbfx: LoK kbfx_shed per blade after the ribbon + the "[kbfx]" set lines; key off = nothing)
     hud_tick(t, wf);   // step 10: KH2's HUD (Link's life, hidden in events / loads / menus)
     light_tick(t);     // (s321 dream: LoK's time-of-day light block to the exe, TOTK_SORA_LIGHT_TOD=1; off = nothing)
+    fi_tick(t);        // (s337 tfire: the ignite read-backs; key off = nothing)
     fire_tick(t, p);   // (s323 fire: LoK firelight_tick + flamefront_tick; keys off = nothing)
     ghost_tick(v);     // (s321 ghost: Sora's ghost from Link's water, before the party reads its surface; off = nothing)
     party_update(kh, p, v, wf, t, g_sora_shown);   // (s321 p1: Donald + Goofy follow / fight / draw, TOTK_SORA_PARTY=1; off = nothing)

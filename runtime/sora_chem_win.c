@@ -51,6 +51,17 @@ static uint64_t chem_of(uint64_t actor) {
 }
 
 static uint8_t g_ch_cpu_save[sizeof(Cpu)];
+// one guest call fn(a0, a1, a2) on the game thread's Cpu (saved + restored); 1 = called, *r = x0
+static int ch_call3(uint64_t fn, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t *r) {
+    Cpu *c = kern_cpu();
+    if (!c || !rt_dispatch_lookup(fn)) return 0;
+    memcpy(g_ch_cpu_save, c, sizeof(Cpu));
+    c->sp = ((c->sp - 0x400) & ~15ull) - 0x100;
+    uint64_t x = rt_call(c, fn, 3, a0, a1, a2);
+    memcpy(c, g_ch_cpu_save, sizeof(Cpu));
+    if (r) *r = x;
+    return 1;
+}
 // one guest call fn(a0, a1) on the game thread's Cpu (saved + restored); 1 = called, *r = x0
 static int ch_call(uint64_t fn, uint64_t a0, uint64_t a1, uint64_t *r) {
     Cpu *c = kern_cpu();
@@ -98,6 +109,56 @@ SORA_API int sora_totk_chem_wind(uint64_t actor, uint32_t id, float out[3]) {
         if (!(v[i] == v[i]) || v[i] > 1e4f || v[i] < -1e4f) return -1;
     memcpy(out, v, 12);
     return 1;
+}
+
+// (s337 tfire, fixed s339 tfirere) TotK's own "ignite" request on <actor> (Legend of Kairi linkpos.c linkpos_fire_ignite:
+// Sora's Fire sets a campfire / pot / torch burning). VERIFIED static (s339 tfirere, Ghidra on the s318 project + capstone):
+// the AI node OneShotChemicalRequestIgnite = vtable main+0x37daf00 (name slot +0x48 = main+0x250cb48 -> the string at
+// main+0x2bed8ea); its run slot +0xd0 = main+0x250cab0 does chem = main+0xb2b7ec(actor) (= chem_of) and
+// main+0x1b34a44(chem, 2, -1). That walks the element list (head chem+0x40, next pointer at node+8, link offset s32 chem+0x54;
+// -1 = every element) and calls main+0x18dcf64(body+0x50, 2), body = [element+0x10]: when u16 [+0x40] bit 0 (GUESS: "can
+// burn") is set it stores byte [+0x36] = 2 (a requested state; 0xff = none, read at main+0x18dd3ec; state 2 = burning, the
+// value QueryChemicalIsBurning main+0x26236c compares at body+0x7d) and u32 [+0x44] |= 2. The game's own uses of the same
+// call: the arrow that passes through fire ("ShootableArrow_IsAdditionalArrowBurn", main+0x1d1ed1c), message 0x69060000
+// (main+0x242ed70), and more (main+0x324fe8, 0x1d9ab40, 0x1c97a90, 0x22f45dc). s337 called main+0x1b35038 instead: that is
+// the run slot of the NEXT-LOWER vtable main+0x37dadd8 = OneShotChemicalRequestDry (string main+0x2bfe26b), which is why
+// 81+ s337 / s339 requests never burned anything. Before the call (read only, as LoK skips a material without its burnable
+// bit): the elements are walked here and counted by that bit 0; none = nothing to do. (s339 tfire3c, review339f L1) Only an
+// actor that runs: BaseProc state +0x24 == 4 and no delete (bit 17) / sleep (bit 21) request in its request word +0x28 (S324
+// WAKE table: 0x20000 delete request, 0x200000 sleep request, static RE; VERIFIED live that a paused state-6 torch never consumed
+// the request, s339 tfirere): a paused / asleep / half-built one's chemical is not updated, so the request would linger and
+// could light it much later.
+// Returns LoK's codes: 1 = TotK's burning query read true right after the call (NOT proof: s339 tfire3 r2 had 1 on a
+// FireWoodDie that never burned; the caller's read-back decides), 2 = asked (the request is set; TotK acts on it at its next
+// chemical update), 0 = nothing to do (burning already / no element can burn), -1 = not callable (not 1.4.3, gone, not
+// running, a delete / sleep request pending, no chemical component, the guest call not dispatchable). No thread check here:
+// the callers (the driver's update) run on the game thread.
+#define CH_IGNITE_FN 0x1b34a44ull       // main+: (chem, u8 state, int idx) the request; 2 = burning, -1 = every element
+#define CH_IGNITE_STATE 2
+#define CH_ELEM_MAX 64                  // (a walk cap: a chemical has a handful of elements)
+#define CH_REQ 0x28                     // u32 BaseProc request word (bits 0..10 pause reasons, see S324_HELPER_WAKE.md)
+#define CH_REQ_NOIGN ((1u << 17) | (1u << 21))   // (review339f L1) delete / sleep requested: no ignite
+SORA_API int sora_totk_ignite(uint64_t actor, uint32_t id) {
+    if (rt_game_version != 143 || !alive(actor, id)) return -1;
+    if (d(actor + CH_STATE) != 4 || (d(actor + CH_REQ) & CH_REQ_NOIGN)) return -1;   // (s339 tfire3c: running only)
+    uint64_t chem = chem_of(actor), r = 0;
+    if (!chem) return -1;
+    uint64_t head = chem + 0x40, p = q(chem + 0x48);
+    int64_t off = (int32_t)d(chem + 0x54);
+    int can = 0, n = 0;
+    while (p && p != head && n < CH_ELEM_MAX) {
+        uint64_t el = p - (uint64_t)off, body = q(el + 0x10);
+        if (ok(body + 0x90, 2) && (*(volatile const uint16_t *)(uintptr_t)(body + 0x90) & 1)) can++;
+        p = q(p + 8), n++;
+    }
+    if (p != head) return -1;   // (a list that did not close: not walked by the game either way; refused)
+    if (!can) return 0;
+    if (!ch_call(MOD_MAIN_BASE + CH_STATE_FN[1], chem, (uint64_t)(int64_t)-1, &r)) return -1;
+    if (r & 1) return 0;        // (burning already)
+    // (exactly the AI node's call; s337's extra main+0xb2b804(chem, 10, -1) is gone: the node does not make it)
+    if (!ch_call3(MOD_MAIN_BASE + CH_IGNITE_FN, chem, CH_IGNITE_STATE, 0xffffffffull, NULL)) return -1;
+    if (!ch_call(MOD_MAIN_BASE + CH_STATE_FN[1], chem, (uint64_t)(int64_t)-1, &r)) return 2;
+    return (r & 1) ? 1 : 2;
 }
 
 // Every live actor whose name CONTAINS <sub> (LoK fireup_at: strstr(name, "FireWood") / "CookSet"), pool order, up to max:

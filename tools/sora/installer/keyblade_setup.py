@@ -159,6 +159,7 @@ class State:
         self.prog = {k: 0.0 for k, _ in kbuild.PHASES}
         self.pstate = {k: "wait" for k, _ in kbuild.PHASES}
         self.now = ""
+        self.side, self.side_now, self.main_now = set(), {}, ""   # (s340 overlap) progress: kbuild Ctx.side + the texts of both
         self.t0 = self.t1 = None
         self.error = ""
         self.cancel_ev = threading.Event()
@@ -239,16 +240,32 @@ class State:
 
     # -------------------------------------------------------------------------------------------- the run
     def progress(self, phase, frac, text):
+        side = getattr(self, "side", None) or ()      # (s340 overlap) kbuild's Ctx.side: steps running beside the main line
         with self.lock:
             for k, _ in kbuild.PHASES:          # every phase before this one is done
                 if k == phase:
                     break
-                if self.pstate[k] != "done":
+                if self.pstate[k] != "done" and k not in side:
                     self.pstate[k], self.prog[k] = "done", 1.0
             self.prog[phase] = max(0.0, min(1.0, frac))
             self.pstate[phase] = "done" if frac >= 1.0 else "run"
             lbl = dict(kbuild.PHASES)[phase]
-            self.now = lbl + (" - " + text if text else "")
+            if not side and not self.side_now:
+                self.now = self.main_now = lbl + (" - " + text if text else "")
+                return
+            # (s340 overlap) two steps at once: the main line's text + "at the same time: <the bake's>"
+            if phase in side:
+                if frac >= 1.0:
+                    self.side_now.pop(phase, None)
+                else:
+                    self.side_now[phase] = lbl + (" - " + text if text else "")
+            else:
+                self.side_now.pop(phase, None)
+                self.main_now = lbl + (" - " + text if text else "")
+            also = [t for k, t in self.side_now.items() if k in side]
+            if not also:
+                self.side_now.clear()
+            self.now = self.main_now + ("  +  at the same time: " + "; ".join(also) if also else "")
 
     def start(self):
         with self.lock:
@@ -261,6 +278,7 @@ class State:
             self.cancel_ev = threading.Event()
             self.prog = {k: 0.0 for k, _ in kbuild.PHASES}
             self.pstate = {k: "wait" for k, _ in kbuild.PHASES}
+            self.side, self.side_now, self.main_now = set(), {}, ""
         self.save_choices()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -282,6 +300,7 @@ class State:
             ctx = kbuild.Ctx(self.target, self.totk["path"], self.kh2["path"], log=self.add_log, progress=self.progress,
                              cancel=self.cancel_ev, runner=self._runner, sora=self.sora_dev)
             ctx.friends = dict(self.friends, now=self.friends_now)     # (s328 tinvite) kbuild's launcher step: kgame.write_launchers(friends=)
+            self.side = ctx.side                # (s340 overlap) progress() reads which steps run beside the main line
             kbuild.run_all(ctx)
             self._finish(status="done", installed=True, now="%s is ready" % brand.NAME)
             friends.flush_friends(self)         # (review328g L7) a Save sent during the run: the launcher gets it too
@@ -314,8 +333,12 @@ class State:
 
     def cancel(self):
         self.cancel_ev.set()
-        p = getattr(getattr(self, "ctx", None), "proc", None)
+        c = getattr(self, "ctx", None)
+        p = getattr(c, "proc", None)
         if p is not None:
+            if kbuild.overlap.active(c):    # (s340 review A2) beside the KH2 bake: the whole tool tree (overlap.kill_tree)
+                kbuild.overlap.kill_tree(p)
+                return
             try:
                 p.kill()            # a quiet build step stops now, not at its next output line
             except OSError:

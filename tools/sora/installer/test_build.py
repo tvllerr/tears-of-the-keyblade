@@ -3,6 +3,7 @@ install and the KINGDOM HEARTS folder are never changed, the commands the bake +
 unchanged, the bake's pins, the --sora dev shortcut, the launchers, the uninstaller.   python tools/sora/installer/test_build.py"""
 import json
 import os
+os.environ["TOK_OVERLAP"] = "0"   # (s342) this file pins the OLD step order; overlap ON (the default) is test_overlap.py's
 import shutil
 import sys
 import threading

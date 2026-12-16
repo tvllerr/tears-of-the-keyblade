@@ -338,6 +338,9 @@ static bool (*g_mg_aim)(uint64_t target, float at[3]);
 // (s332 tfirefar, the co-op driver's sora_totk_netfire.h with TOTK_SORA_NET_FIRE=1; NULL = as before) LoK fire_world's
 // net_fire_note: each Fire wave's centre (Sora's feet), last wave, radius / height in metres, to the friends' games
 static void (*g_mg_fire_net)(const float c[3], bool last, float r, float h);
+// (s337 tfire, sora_totk_fireignite.h with TOTK_SORA_FIRE_IGNITE=1; NULL = as before) LoK fire_world's fire objects: each Fire
+// wave lights the campfires / pots / torches within 2.6 m of Sora's feet (c), last = the third wave
+static void (*g_mg_fire_ign)(const float c[3], bool last);
 static void (*g_mg_on_dg)(int atkp);   // (s320 drive: a spell hit's atkp key for the Drive gauge, sora_totk_drive.h dg_hit)
 static int mg_lv(void) { int l = g_mg_level ? g_mg_level() : 1; return l < 1 ? 1 : l > 99 ? 99 : l; }
 static int mg_mag(void) { return g_mg_mag ? g_mg_mag() : MG_SORA_MAG; }
@@ -549,6 +552,8 @@ static void spell_tick(float kh, const float feet[3]) {
                     g_mg_world(0, o->pos, SP_FIRE_R[o->tier] * KH_SCALE, SP_FIRE_H[o->tier] * KH_SCALE, 2 * SP_FIRE_H[o->tier] * KH_SCALE);
                 if (g_mg_extra)   // (s324 hltears: LoK hl_spell(kind, power, pos, r, -h, 2 h))
                     g_mg_extra(0, last ? SP_FIRE_LAST[o->tier] : 50, o->pos, SP_FIRE_R[o->tier] * KH_SCALE, -SP_FIRE_H[o->tier] * KH_SCALE, 2 * SP_FIRE_H[o->tier] * KH_SCALE);
+                if (g_mg_fire_ign)   // (s337 tfire: LoK fire_world_body's fire objects, each wave)
+                    g_mg_fire_ign(o->pos, last);
                 if (g_mg_fire_net)   // (s332 tfirefar: LoK fire_world's net_fire_note, after brk_spell / bb_spell)
                     g_mg_fire_net(o->pos, last, SP_FIRE_R[o->tier] * KH_SCALE, SP_FIRE_H[o->tier] * KH_SCALE);
                 if (g_mg_log) LOG("magic: fire wave %d at t %.0f: %d enemies near, %d hit (r %d cm)", w, t0, n, hit, SP_FIRE_R[o->tier]);

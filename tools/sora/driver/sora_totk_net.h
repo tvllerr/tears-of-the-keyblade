@@ -356,6 +356,10 @@ static void tnet_frame(void) {
 // title, PAUSED = the paused tick (TotK's pause / a menu stops the player update), LOADING, DEAD, FOCUSED (sora_totk_meltynote.h
 // tmn_flags). Round 1's AIR flag is gone: LoK sets none (nor CUTSCENE / COMBAT). Melty driver only.
 static int tnet_note_flags(bool paused) { return tmn_flags(camp_busy(), g_tmn_title, paused, NET.loading, NET.dead); }
+// (review347 M3) TotK's fast travels started so far (sora_totk_netwarp.h twp_fire counts each one the EventMgr took)
+static unsigned tnet_melty_warps(void) { return TWP.nwarps; }
+// (review347 M2) the KH2 camp is open: act pause's + goes out at once then (it closes the camp)
+static bool tnet_melty_menu(void) { return camp_busy(); }
 
 // the exe's test pad (sora_input.h sora_totk_test_stick / _press, looked up as the seek aid does: an older exe lacks them)
 static void (*g_tmn_stick)(int32_t lx, int32_t ly, int reads);
@@ -365,6 +369,7 @@ static uint64_t g_tmn_frame, g_tmn_last_ms;
 static void tnet_melty_pilot(bool driven, const float feet[3], const float cf[2], uint64_t now) {
     float dt = g_tmn_last_ms && now > g_tmn_last_ms ? (float)(now - g_tmn_last_ms) / 1000.0f : 0;
     g_tmn_last_ms = now;
+    TMX.menu_open = tnet_melty_menu;   // (review347 M2: the paused tick may come first)
     TmnPad o = tmn_pilot(driven, dt, feet, S.face, cf, now);
     if (!g_tmn_pad_looked && (o.stick || o.press)) {
         HMODULE exe = GetModuleHandleW(NULL);
@@ -390,6 +395,17 @@ static void tnet_melty_notes(bool world, bool playing, int32_t life, const float
     tmn_act_tick(A.special == SP_ATTACK);
     bool jump = g_tnet_drove && S.ph == PH_JUMP;
     tmn_jump_tick(jump, jump && gw_jump_motion() == MOT_HIGH_JUMP);
+    // (s346 tdie) die's write, TotK's Game Over Continue, the respawn beside the leader (sora_totk_meltynote.h tmn_respawn_tick)
+    if (!TMX.set_life) TMX.set_life = sora_totk_link_set_life, TMX.leader = tmn_leader_near, TMX.place = twp_ask, TMX.warps = tnet_melty_warps;
+    unsigned wf = sora_totk_world_flags();
+    // (review347 M3) free = no event / load / screen: sora_totk_gameover.h gameover_frame's test (wf & 7)
+    TmnLife lf = {.world = world, .loading = !world || (wf & SORA_WORLD_LOADING), .free = world && !(wf & 7), .life = world ? (int)life : -1};
+    if (world) memcpy(lf.feet, p, sizeof lf.feet);
+    if (NET.melty && world && (life == 0 || TMN.rs == TMN_RS_DEAD) && (wf & SORA_WORLD_SCREEN)) {
+        char scr[512];
+        lf.gameover = sora_totk_screens(scr, sizeof scr) > 0 && go_screen_open(scr);
+    }
+    tmn_respawn_tick(&lf, now);
     tnet_melty_pilot(g_tnet_drove, p, cam ? cf : NULL, now);
 }
 #endif

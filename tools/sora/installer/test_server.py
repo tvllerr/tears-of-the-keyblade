@@ -4,6 +4,7 @@ import argparse
 import http.client
 import json
 import os
+os.environ["TOK_OVERLAP"] = "0"   # (s342) this file pins the OLD step order; overlap ON (the default) is test_overlap.py's
 import sys
 import threading
 import time

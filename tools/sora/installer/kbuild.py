@@ -7,6 +7,8 @@ install and the player's KINGDOM HEARTS folder are only read (Guard refuses any 
            with the release's kit/kh2 = its kit; work files in <root>/build-cache/kh2bake/work). Every file is then checked
            (the game's own load checks) and compared with the release's pins (tools/kh2bake/expect.json). No Legend of Kairi
            needed. Dev shortcut only (--sora <folder>): copy the files from a folder that has them instead of baking.
+           (s340 overlap, ON by default since s343; TOK_OVERLAP=0 = off) runs the bake beside lift ... worldobj and waits for it before logo
+           (overlap.py: which steps, the RAM rule, failures, stops).
   lift     recomp/gen.py of OUR kit (TotK Recomp's lifter + Sora's patch site in patches-v143.txt) lifts the player's exefs
            into <root>/build-cache/gen (a re-run lifts only the chunks whose inputs changed)
   compile  tools/build_game.py of OUR kit compiles that C with the player's build kit (clang, deps, ninja, PGO profile: only
@@ -69,6 +71,7 @@ import gear
 import kgame
 import kh2find
 import logo
+import overlap
 import pkgkind
 import heartless
 import shrines
@@ -191,7 +194,15 @@ def read_record(root):
     return totkfind._read_json(os.path.join(root, brand.RECORD)) or {}
 
 
+REC_LOCK = threading.RLock()   # (s340 overlap) the record is written from the bake's thread too: one writer at a time
+
+
 def write_record(guard, rec):
+    with REC_LOCK:
+        _write_record(guard, rec)
+
+
+def _write_record(guard, rec):
     p = guard.path(brand.RECORD)
     tmp = p + ".part"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
@@ -252,6 +263,8 @@ class Ctx:
         self.guard = Guard(self.root, (totk, kh2, sora))
         self.rec = read_record(self.root)
         self.manifest = totkfind._read_json(os.path.join(self.release, "manifest.json")) or {}
+        self.overlap = overlap.enabled()   # (s340 overlap) TOK_OVERLAP=1: the KH2 bake beside lift + compile (overlap.py)
+        self.side = set()                  # (s340 overlap) the steps running beside the main line now (the page shows both)
 
     def check_cancel(self):
         if self.cancel.is_set():
@@ -307,6 +320,7 @@ def run_tool(ctx, step, script, args, parse=None, python=None):
         ctx.proc = p
         if getattr(ctx, "on_proc", None):
             ctx.on_proc(p)          # the installer puts it into its kill-on-close job
+        tracked = overlap.active(ctx) and overlap.track(p)   # (s340 review A2) beside the bake: a job of its own (kill_tree)
         try:
             for line in p.stdout:
                 out.write(line)
@@ -314,10 +328,15 @@ def run_tool(ctx, step, script, args, parse=None, python=None):
                 if parse:
                     parse(line.rstrip())
                 if ctx.cancel.is_set():
-                    p.kill()
+                    if overlap.active(ctx):   # (s340 review A2) beside the bake: the whole tool tree, never only the python
+                        overlap.kill_tree(p)
+                    else:
+                        p.kill()
             code = p.wait()
         finally:
             ctx.proc = None
+            if tracked:
+                overlap.untrack(p)
     ctx.log("[%s] %s: exit code %d (log %s)" % (step, os.path.basename(script), code, logp))
     ctx.check_cancel()
     return code
@@ -677,16 +696,18 @@ def check_sora_bake(ctx, dst, work):
             p = ctx.guard.check(os.path.join(dst, *rel.split("/")))
             if os.path.isfile(p):
                 os.remove(p)
-        again = sorted(bad) == sorted(ctx.rec.get("bake_bad") or [])
-        ctx.rec["bake_bad"] = sorted(bad)
-        write_record(ctx.guard, ctx.rec)
+        with REC_LOCK:               # (s340 overlap: the main line may write the record at the same time)
+            again = sorted(bad) == sorted(ctx.rec.get("bake_bad") or [])
+            ctx.rec["bake_bad"] = sorted(bad)
+            write_record(ctx.guard, ctx.rec)
         if again:
             raise InstallError("Some of Sora's files still did not come out right after baking them again: this PC seems to "
                                "bake them differently. Please attach the files in %s to an issue on github.com/tvllerr/tears-of-the-keyblade/issues. (%d file(s): %s)" % (
                                    os.path.join(work, "logs"), len(bad), ", ".join(bad[:3])))
         raise InstallError("Some of Sora's files did not come out right; press Install again to bake them again. (%d file(s): %s)"
                            % (len(bad), ", ".join(bad[:3])))
-    ctx.rec.pop("bake_bad", None)
+    with REC_LOCK:
+        ctx.rec.pop("bake_bad", None)
     ctx.log("[sora] %d files baked from your KINGDOM HEARTS (%s) and checked" % (len(files), ctx.kh2.get("build") or "?"))
     return {"mode": "bake", "kh2": ctx.kh2.get("build", ""), "files": files}
 
@@ -727,7 +748,8 @@ def step_lift(ctx):
         ctx.progress("lift", min(0.95, n[0] / 400.0), "")
     code = ctx.runner(ctx, "lift", os.path.join(ctx.kit, "recomp", "gen.py"),
                       ["--exefs", ctx.totk["exefs"], "--out", gen,
-                       "--patches", os.path.join(ctx.kit, "recomp", "patches-%s.txt" % brand.VTAG)], parse)
+                       "--patches", os.path.join(ctx.kit, "recomp", "patches-%s.txt" % brand.VTAG)]
+                      + overlap.tool_jobs(ctx, "lift", overlap.LIFT_WORKER_MB), parse)   # (s340: [] unless the bake runs beside)
     if code:
         raise InstallError("Turning the game's code into C failed (exit code %d). The log is in %s." % (
             code, os.path.join(ctx.root, brand.BUILD_CACHE, "logs", "lift.log")))
@@ -770,7 +792,8 @@ def step_compile(ctx):
             phase[0] = "link"
             ctx.progress("compile", 0.97, "linking")
     build = os.path.join(ctx.root, brand.BUILD_CACHE, "build")
-    code = ctx.runner(ctx, "compile", os.path.join(ctx.kit, "tools", "build_game.py"), compile_args(ctx), parse)
+    code = ctx.runner(ctx, "compile", os.path.join(ctx.kit, "tools", "build_game.py"),
+                      compile_args(ctx) + overlap.tool_jobs(ctx, "compile", overlap.COMPILE_JOB_MB), parse)   # (s340, as lift)
     exe = os.path.join(build, "totk.exe")
     if code or not os.path.isfile(exe):
         raise InstallError("Building totk.exe failed (exit code %d).%s The log is in %s." % (
@@ -1104,6 +1127,37 @@ def made_files(manifest):
     return [n for n in MADE if not (n == brand.UPDATER and pkgkind.is_melty(manifest))]
 
 
+def _record_step(ctx, steps, pid, key, res, t0):
+    if key:
+        res.update(key=key, finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), seconds=round(time.time() - t0, 1))
+        with REC_LOCK:
+            steps[pid] = res
+            write_record(ctx.guard, ctx.rec)
+
+
+def _run_step(ctx, pid, steps, beside=False):
+    """one step of run_all: skipped when its key and outputs are unchanged; beside (s340 overlap) = started in a thread of its
+    own -> the overlap.Overlap to join, else None"""
+    fn, keyf, curf = STEPS[pid]
+    key = keyf(ctx) if keyf else None
+    old = steps.get(pid) or {}
+    if key and old.get("key") == key and curf(ctx, old):
+        ctx.log("[%s] up to date" % pid)
+        ctx.progress(pid, 1.0, "up to date")
+        return None
+    if beside:
+        ok, why = overlap.decide()        # (s340 review A1) once: enough memory for the bake beside the build, else the old order
+        if ok:
+            return overlap.Overlap(ctx, pid).run(fn, lambda c, res, t0: _record_step(c, steps, pid, key, res, t0))
+        ctx.log(why)
+    ctx.progress(pid, 0.0, "")
+    t0 = time.time()
+    res = fn(ctx) or {}
+    _record_step(ctx, steps, pid, key, res, t0)
+    ctx.progress(pid, 1.0, "")
+    return None
+
+
 def run_all(ctx, only=None):
     """every step in order; a step whose key and outputs are unchanged is skipped. Raises InstallError / Cancelled."""
     ctx.rec.setdefault("format", 1)
@@ -1113,25 +1167,25 @@ def run_all(ctx, only=None):
                    sora=os.path.abspath(ctx.sora_path) if ctx.sora_path else "")
     steps = ctx.rec.setdefault("steps", {})
     kgame.clear_build_id(ctx.root)       # (s321 zipfix, LoK) until every step finished the launcher refuses to start
-    for pid, _ in PHASES:
-        if only and pid not in only:
-            continue
-        ctx.check_cancel()
-        fn, keyf, curf = STEPS[pid]
-        key = keyf(ctx) if keyf else None
-        old = steps.get(pid) or {}
-        if key and old.get("key") == key and curf(ctx, old):
-            ctx.log("[%s] up to date" % pid)
-            ctx.progress(pid, 1.0, "up to date")
-            continue
-        ctx.progress(pid, 0.0, "")
-        t0 = time.time()
-        res = fn(ctx) or {}
-        if key:
-            res.update(key=key, finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), seconds=round(time.time() - t0, 1))
-            steps[pid] = res
-            write_record(ctx.guard, ctx.rec)
-        ctx.progress(pid, 1.0, "")
+    # (s340 overlap) TOK_OVERLAP=1, a full run, a bake (not the --sora copy): the bake runs in a thread beside the BAKE_FREE
+    # steps and is joined before the first other one (overlap.py). Off: ov stays None = exactly the old loop.
+    side = ctx.overlap and not only and not ctx.sora_path
+    ov = None
+    try:
+        for pid, _ in PHASES:
+            if only and pid not in only:
+                continue
+            if ov is not None and pid not in overlap.BAKE_FREE:
+                o, ov = ov, None
+                o.join(pid)              # raises the bake's error (the record already has what finished)
+            ctx.check_cancel()
+            ov = _run_step(ctx, pid, steps, side and pid == overlap.SIDE) or ov
+    except BaseException as e:           # noqa: BLE001 - (s340) only with the bake running beside: stop it, raise the first error
+        if ov is None:
+            raise
+        ov.fail(e)
+    if ov is not None:                   # (a run that ended on BAKE_FREE steps: not a full run today, kept safe)
+        ov.join("the end")
     ctx.rec["done"] = True
     write_record(ctx.guard, ctx.rec)
     if not only:                         # (s321 zipfix, LoK write_build_id after verify: a full run only)
